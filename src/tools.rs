@@ -108,6 +108,7 @@ impl Toolset {
                 };
                 json!({"path":path,"start":start,"lines":self.snapshot(refresh)?.checked_excerpt(path,start,limit,expected)?})
             }
+            "git_fingerprint" => json!(Git.fingerprint(&self.root)?),
             "git_state" => json!(Git.changes(&self.root)?),
             _ => bail!("unknown tool"),
         })

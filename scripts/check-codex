@@ -123,6 +123,7 @@ with tempfile.TemporaryDirectory(prefix=".aos-test-", dir=Path.home()) as tmp:
                 "find_symbols",
                 "find_references",
                 "trace_symbols",
+                "git_fingerprint",
             } <= tools.keys()
 
             def call(number, name, **args):
@@ -150,6 +151,12 @@ with tempfile.TemporaryDirectory(prefix=".aos-test-", dir=Path.home()) as tmp:
             assert row["symbols"][query["query"]]["lines"] == [1, 2]
             content = call(105, "read_excerpt", path=row["path"], expected_sha256=row["sha256"])
             assert len(content["lines"]) == 2
+            before = call(106, "git_fingerprint")
+            assert before["changes"] == 1 and len(before["sha256"]) == 64
+            file = root / row["path"]
+            file.write_text(file.read_text().replace("demo()", "show()"))
+            after = call(107, "git_fingerprint")
+            assert after["unverified"] == 0 and before["sha256"] != after["sha256"]
             print("Harness tool invocation verified. No hosted turn started.", flush=True)
         finally:
             p.terminate()

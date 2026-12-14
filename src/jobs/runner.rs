@@ -1,9 +1,9 @@
-use super::{Job, Store, Task};
+use super::{Job, Store, Task, commands, verification};
 use crate::{
     project::resolve,
     system::{Metrics, Paths, Sampler},
 };
-use anyhow::{Context, Result, ensure};
+use anyhow::{Context, Result};
 use rustix::process::{Pid, Signal, kill_process_group};
 use std::{fs, path::Path, process::Stdio, time::Duration};
 use tokio::{
@@ -14,62 +14,6 @@ use tokio::{
 };
 
 const LOG_BYTES: usize = 8192;
-const GIT: &[&str] = &[
-    "-c",
-    "core.fsmonitor=false",
-    "-c",
-    "core.hooksPath=/dev/null",
-    "-c",
-    "protocol.allow=never",
-];
-fn commands(task: Task, root: &Path, slots: usize) -> Result<Vec<Command>> {
-    let git = |args: &[&str]| {
-        let mut cmd = Command::new("git");
-        cmd.args(GIT)
-            .args(args)
-            .env("GIT_OPTIONAL_LOCKS", "0")
-            .env("GIT_NO_LAZY_FETCH", "1")
-            .env("GIT_TERMINAL_PROMPT", "0");
-        cmd
-    };
-    Ok(match task {
-        Task::CheckDiff => vec![
-            git(&["diff", "--check", "--no-ext-diff", "--no-textconv", "--"]),
-            git(&[
-                "diff",
-                "--check",
-                "--cached",
-                "--no-ext-diff",
-                "--no-textconv",
-                "--",
-            ]),
-        ],
-        Task::VerifyGit => vec![git(&[
-            "fsck",
-            "--no-dangling",
-            "--connectivity-only",
-            "--no-progress",
-        ])],
-        Task::TestRust => {
-            let slots = slots.min(crate::system::build_cap());
-            ensure!(
-                root.join("Cargo.toml").is_file() && root.join("Cargo.lock").is_file(),
-                "Rust tests require Cargo.toml and Cargo.lock"
-            );
-            let mut cmd = Command::new("cargo");
-            cmd.args(["test", "--locked", "--quiet", "--jobs", &slots.to_string()])
-                .env("RUST_TEST_THREADS", slots.to_string())
-                .env("CARGO_TERM_COLOR", "never");
-            vec![cmd]
-        }
-        Task::Map => {
-            let mut cmd = Command::new(std::env::current_exe()?.with_file_name("aos"));
-            cmd.arg("map");
-            vec![cmd]
-        }
-    })
-}
-
 /// Continue draining even after the cap. A noisy process must never hang on
 /// a full pipe or grow the worker heap with unbounded output.
 async fn collect(mut pipe: impl AsyncRead + Unpin) -> String {
@@ -158,7 +102,9 @@ pub async fn execute(
         120
     });
     let mut log = String::new();
-    for cmd in commands(job.task, &root, metrics.parallelism())? {
+    let steps = commands::plan(job.task, &root, metrics.parallelism())?;
+    let before = (job.task == Task::TestRust).then(|| verification::observe(&root));
+    for cmd in steps {
         if store.stopping(&job.id)? {
             return Ok((false, "Cancelled before start".into()));
         }
@@ -167,6 +113,13 @@ pub async fn execute(
         if !ok {
             return Ok((false, log));
         }
+    }
+    if let Some(before) = before {
+        return Ok(verification::compare(
+            before,
+            verification::observe(&root),
+            log,
+        ));
     }
     Ok((true, log))
 }

@@ -1,7 +1,9 @@
 //! Small durable queue for explicit, named work. The worker is independent
 //! of the interactive service so reconnecting or replacing the UI is safe.
+mod commands;
 mod runner;
 mod store;
+mod verification;
 
 use anyhow::{Result, bail};
 pub use runner::{execute, run_worker};

@@ -25,7 +25,8 @@ pub trait VersionControl {
 
 pub struct Git;
 
-pub(super) fn git(root: &Path, args: &[&str], max: usize) -> Result<Vec<u8>> {
+/// Shared by the read-only CLI, MCP, console and queued Git checks.
+pub(crate) fn inspection(root: &Path) -> Command {
     let mut cmd = Command::new("git");
     for var in [
         "GIT_DIR",
@@ -47,8 +48,15 @@ pub(super) fn git(root: &Path, args: &[&str], max: usize) -> Result<Vec<u8>> {
             "core.hooksPath=/dev/null",
             "-c",
             "core.untrackedCache=false",
-        ])
-        .args(args);
+            "-c",
+            "protocol.allow=never",
+        ]);
+    cmd
+}
+
+pub(super) fn git(root: &Path, args: &[&str], max: usize) -> Result<Vec<u8>> {
+    let mut cmd = inspection(root);
+    cmd.args(args);
     let (status, data) = super::process::capture(&mut cmd, max, Duration::from_secs(8))?;
     ensure!(status.success(), "Git could not inspect this working tree");
     Ok(data)

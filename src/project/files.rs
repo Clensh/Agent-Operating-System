@@ -92,7 +92,8 @@ pub(super) fn open_relative(root: &File, path: &str, directory: bool) -> Result<
     Ok(parent.expect("validated nonempty path"))
 }
 
-pub(super) fn read_into(root: &File, path: &str, bytes: &mut Vec<u8>) -> Result<()> {
+pub(super) fn read_data(root: &File, path: &str, bytes: &mut Vec<u8>) -> Result<bool> {
+    use std::os::unix::fs::PermissionsExt;
     bytes.clear();
     let file = open_relative(root, path, false)?;
     let meta = file.metadata()?;
@@ -102,10 +103,13 @@ pub(super) fn read_into(root: &File, path: &str, bytes: &mut Vec<u8>) -> Result<
     );
     bytes.reserve(meta.len() as usize + 1);
     file.take((MAX_FILE_BYTES + 1) as u64).read_to_end(bytes)?;
-    ensure!(
-        bytes.len() <= MAX_FILE_BYTES && !bytes.contains(&0),
-        "binary or oversized file"
-    );
+    ensure!(bytes.len() <= MAX_FILE_BYTES, "oversized file");
+    Ok(meta.permissions().mode() & 0o111 != 0)
+}
+
+pub(super) fn read_into(root: &File, path: &str, bytes: &mut Vec<u8>) -> Result<()> {
+    read_data(root, path, bytes)?;
+    ensure!(!bytes.contains(&0), "binary file");
     Ok(())
 }
 

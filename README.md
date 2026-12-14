@@ -29,6 +29,7 @@ aos grep 'fn dispatch'
 aos context src/protocol.rs
 aos read src/protocol.rs 10
 aos git
+aos fingerprint
 aos review
 aos history src/protocol.rs
 aos worktree investigate
@@ -42,6 +43,10 @@ Use `aos refs NAME` to find whole identifiers, including declarations, mentions 
 Use `aos trace NAME[,NAME...] [DIRECTORY] [CURSOR]` before changing several related identifiers. The `trace_symbols` MCP tool accepts a `symbols` array of 1–12 distinct names. It scans files once per page and groups matches by file, with a SHA-256 digest, likely test paths and matching line counts. Each symbol includes up to eight sample lines and eight likely declaration locations. The samples contain line numbers only. Comments and strings count. Use `aos refs` or `read_excerpt` to check the code. Follow `next` with the same names in the same order and the same directory. Check `skipped` for unreadable files and `project_map.excluded` for paths removed by the inventory filter.
 
 `aos worktree` creates a sibling checkout from a specific commit. `aos pr` compares GitHub's PR head with local HEAD before and after the request. Both are explicit CLI operations. The MCP tools are read-only and local. All repositories remain standard Git working trees.
+
+Use `aos fingerprint` or the read-only `git_fingerprint` tool at the Git root to compare a checkout before and after a task. It combines the revision, staging information and contents of changed and untracked files. A null digest means the comparison is incomplete. Conflicts, dirty submodules, links, excluded paths and files over 512 KiB can cause this. The reader stops at 512 records or 16 MiB of data. It treats renames as deletion and addition. A status report above 2 MiB returns an error.
+
+A successful queued Rust test includes both the revision and the matching SHA-256 digest when available. If the fingerprints differ or HEAD changed, the job fails with a request to rerun. If Git cannot supply a complete comparison, the output reports that limitation alongside Cargo's result. Ignored files, toolchains and modifications reverted between observations are outside this check. A match alone cannot establish that a cached test result is reusable.
 
 The Rust worker records accepted jobs in SQLite, prevents duplicate submissions by request ID and marks interrupted jobs for review. Checks run as the workspace user. Only run builds for code you trust. This release has a single workspace trust boundary. It is unsuitable for hosting mutually untrusted tenants.
 
