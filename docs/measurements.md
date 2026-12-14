@@ -2,6 +2,14 @@
 
 Measured on 14 December 2026 on a small VPS shared with existing applications. These are engineering measurements for a particular build. They do not predict model latency, hosted token throughput or performance on another machine.
 
+## CI and agent checks in 0.7.0
+
+The Mac ran its own [CI manifest](../.aos/ci.json) using the GitHub Actions entry point and passed 126 Rust and 42 Python tests. The Linux build passed 129 Rust and 42 Python tests natively on the VPS. Both include formatting and lint checks in the project pipeline. The CI console fixtures covered live log updates, resource usage, progress, the slowest group, disconnection, responsive layouts and both themes in Chromium, WebKit and Firefox.
+
+[All 19 native runners](../scripts/check-runners) passed three paths on Linux. Each completed an ordinary queued check, a queued fingerprinted pipeline initialized with `--scratch-mib 32` and an independent group. The groups used tmpfs. The Go test wrote a marker for each execution. Zig's build runner had to execute its tests on each invocation and reject a separate cached-only result. Rust, Go and Node rejected empty or fully skipped suites in the negative checks. These are compatibility checks. A successful runner probe supplies no speed guarantee for other projects.
+
+The [execution report](benchmarks/0.7.0.md) compares time and CPU with identical named project checks across variants. It also covers overlap of waiting work, memory-backed files, copy-on-write and a separate upstream Go test failure. See the [reproduction guide](test-execution.md#reproduce-the-comparisons) for the workloads and their limits.
+
 ## CI and agent checks in 0.6.0
 
 The Mac ran its own [four-step CI graph](../.aos/ci.json) using the GitHub Actions entry point. Formatting, strict Clippy, syntax checks, 100 Rust tests and 41 Python tests passed. Linux passed 103 Rust tests and 41 Python tests with a local copy of the locked dependencies. The release executables also ran these checks in disposable workspaces on the VPS.

@@ -2,6 +2,23 @@
 
 Agent OS runs on Ubuntu 24.04 LTS. The useful comparison is how quickly a specific job finishes on the same machine. Agent OS can schedule independent work, shorten a dependency chain's idle time, share file reads and move a build into review time. It cannot change a provider's response time or the CPU's peak throughput.
 
+## Agent OS 0.7.0 test execution
+
+On the same two-vCPU VPS, **171 tests took 1.96 seconds** with adaptive scheduling and private temporary files in RAM. Direct execution took **3.93 seconds** and a fixed two-worker pool took **2.93 seconds**. Across twelve rounds, the RAM-backed configuration finished ahead of both alternatives every time. The median time saving within each pair against direct execution was 48%. The new configuration used 19% less CPU time, measured separately. Both configurations ran all named tests. Compilation time is excluded.
+
+| Same Linux tests and inputs | Median wall time | Median CPU time |
+| --- | ---: | ---: |
+| One binary at a time with two Rust test threads | 3.93 s | 4.16 s |
+| Two independent groups on disk | 2.93 s | 4.02 s |
+| Adaptive groups on disk | 2.81 s | 3.77 s |
+| Adaptive groups with disposable RAM storage | 1.96 s | 3.36 s |
+
+Giving every runner RAM storage in a separate twelve-round comparison brought direct execution to **2.79 seconds** and the fixed pool to **2.11 seconds**. Adaptive scheduling with private scratch took **1.91 seconds**, 9.9% less time than the fixed pool by the ratio of medians. It beat the fixed pool in ten of twelve rounds. Temporary storage accounts for a large part of the improvement above.
+
+With perfect overlap of that last row's CPU work, two vCPUs could do it in about 1.68 seconds. That is a workload estimate. An indivisible computation, disk operation or timer can still determine when a test finishes. The effect on an individual test depends on what that test does.
+
+See [the measurements and limitations](benchmarks/0.7.0.md), [raw observations](benchmarks/0.7.0.json) and [reproduction steps](test-execution.md#reproduce-the-comparisons) for the one-CPU and Mac comparisons, an individual Rust search test, mixed Go workloads and storage-heavy integration tests.
+
 ## Agent OS 0.6.0 CI
 
 On a two-vCPU AMD EPYC VPS, four equal SHA-256 jobs took **302 ms** through CI and **300 ms** with two direct workers. CI used an average of **1.905 CPU cores** out of two available. That is CPU time divided by wall time, about 95% of the quota on this workload. It does not measure the percentage of peak processor instructions, memory bandwidth or disk throughput. The direct workers had lower p95 latency.
