@@ -8,7 +8,7 @@ In **Projects**, choose a trusted checkout, pick a check and press **Run**. Use 
 | `aos check diff` | Run Git's whitespace and conflict-marker check on both unstaged and staged changes. |
 | `aos check git` | Check Git object connectivity with `git fsck --connectivity-only`. |
 | `aos check rust` | Run `cargo test --locked` with bounded compiler and test parallelism. Requires a lockfile. |
-| `aos check python` | Run `python3 -B -m unittest discover`. Use `.venv/bin/python` if present and start discovery in `tests/` if it exists. |
+| `aos check python` | Run `python3 -B -m unittest discover`. Use `.venv/bin/python` if present. Start discovery in `tests/` when Python files or packages are detected there. |
 | `aos check npm` | Run `npm --offline test` with `CI=true`. The project supplies its own test command. Install dependencies separately. |
 | `aos check pytest` | Run pytest without bytecode writes or its cache plugin, using the local virtual environment when present. |
 | `aos check node` | Run the built-in Node test runner with bounded concurrency. |
@@ -23,9 +23,17 @@ In **Projects**, choose a trusted checkout, pick a check and press **Run**. Use 
 | `aos check zig` | Run the build file’s `test` step with bounded parallelism. |
 | `aos check elixir` | Run Mix tests in the test environment with Hex offline and bounded schedulers. |
 
-A Python project can be a single test file. The console detects root-level `test*.py` for unittest and `test_*.py` or `*_test.py` for pytest. It also checks for `tests/` and common Python manifests. Filename discovery for Python and .NET shares one scan of up to 512 root entries. If discovery misses a file in a larger directory, run the underlying test command in that trusted checkout.
+A Python project can be a single test file. The console detects root-level `test*.py` for unittest and `test_*.py` or `*_test.py` for pytest. It checks for Python files and packages in the first 512 entries of `tests/` and for common root Python manifests. Filename discovery for Python and .NET shares one scan of up to 512 root entries. If discovery misses a file in a larger directory, run the underlying test command in that trusted checkout.
 
 Only run tests in projects you trust. Tests and their lifecycle scripts run as the owner of the workspace. The npm offline option applies to npm's package access. Project code can still use the network. A passing command only establishes the result of that command. Check discovery and coverage for your project.
+
+## Choose tests for a change
+
+Run `aos test-plan` or call `verification_plan`. This read-only operation matches changed extensions to root runners, looks for likely tests by name and follows up to three levels of local imports. The `checks` list reports blockers such as a missing Cargo lockfile or npm test script. Review `analysis.partial`, `review_full_suite`, removed files and nested packages. Dynamic dependencies, build configuration and code outside the scan can require more tests.
+
+When the Git observation is complete, unblocked checks include an argument list pinned to that observation. Inspect the project and run the relevant commands from the terminal. Check `aos capabilities` for current tool availability and resource holds.
+
+Node must report a positive TAP pass count. Go output consisting only of packages with no test files and standard Rust output reporting only empty suites fail when the complete log is available. Mixed suites can still pass. Custom harnesses and clipped output can hide missing tests. Inspect the expected test count even after success.
 
 ## Pin a test to an edit
 
@@ -52,6 +60,12 @@ For a retry across an unreliable connection, generate a UUID before the first su
 A test has a 20-minute command limit. Other commands have two minutes each. If the worker crashes after claiming a task it records an interruption on recovery and leaves any later requests in order. A busy host can defer a heavy test while still accepting a map or diff check. [Resource limits and storage](operations.md)
 
 **Duration** measures worker execution after the job is claimed, including any Git comparisons. It excludes queue and connection delays. The worker uses a monotonic clock and reports whole milliseconds in `elapsed_ms`. Older records and interrupted checks can lack this field. The console estimates their duration from the recorded timestamps when possible.
+
+## Locate a failure
+
+Run `aos diagnose UUID` for a job in this project, or `aos diagnose < ../build.log` for a log up to 96 KiB. The read-only `build_diagnostics` tool accepts either `job_id` or `log`. It groups repeated locations, filters paths against the current inventory, and returns present-day snippets and file hashes. It omits arbitrary log messages and outside paths.
+
+For stored jobs, inspect `job.log_clipped` and `job.matches_requested_inputs`. A false value for the latter means the checkout has changed. A null value means no digest comparison was possible. Read the underlying log and confirm each location in the current files. After an edit, ask for a new plan and verify the new fingerprint.
 
 ## Hand off a result
 

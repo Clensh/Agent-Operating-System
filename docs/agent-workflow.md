@@ -7,11 +7,19 @@ Run these commands in the Agent OS terminal under the workstation account. For q
 ```sh
 aos guide
 aos capabilities
+aos tools
+aos tools read_ranges
 aos resources
 aos update status
 ```
 
-Codex and Claude Code use the same local `aos mcp` server. Its 18 tools are read-only. The installed command inventory and current project markers are available through `workspace_capabilities`. Check `host_resources` before parallel builds. Terminal actions run as the workstation user, subject to the harness’s normal permissions. A new session gets shared operating instructions if its global instructions file is absent. Existing instructions remain untouched.
+Codex and Claude Code use the same local `aos mcp` server. Its 31 tools are read-only. The installed command inventory and current project markers are available through `workspace_capabilities`. Check `host_resources` before parallel builds. Terminal actions run as the workstation user, subject to the harness’s normal permissions. A new session gets shared operating instructions if its global instructions file is absent. Existing instructions remain untouched.
+
+Use `aos tools TOOL` for one complete input schema and `aos call TOOL` to invoke it with JSON on stdin. The CLI and MCP share one catalog. Supply an empty object for a tool without arguments.
+
+```sh
+echo '{"path":"src/lib.rs","ranges":[{"start":1,"end":3},{"start":6}]}' | aos call read_ranges
+```
 
 ## Read related files together
 
@@ -26,11 +34,31 @@ aos batch <<'JSON'
 JSON
 ```
 
-The same JSON works with the MCP `batch` tool. Up to 16 reads share one inventory. Identical calls reuse their result. Check each result in input order for errors and continuation tokens. Files can change between reads. For multiple identifiers, prefer `aos trace first,second` to scan the text once.
+The same JSON works with the MCP `batch` tool. Group up to 16 independent reads. Identical calls reuse their result. A batch that only requests known files checks the literal paths together. Compatible `search_code`, `find_symbols` and `find_references` requests share disk reads. The result includes `scans_saved`. Each query keeps its own limit and cursor. Check each result in input order for errors and continuation tokens. Files can change between reads. For multiple identifiers, prefer `aos trace first,second` to scan the text once.
 
-Keep the MCP connection open when navigating a project. For a known file at the terminal, `aos read PATH` returns the first page with its SHA-256. A single read, outline or guarded edit asks Git about just that literal path. `aos context PATH` builds an inventory to find related files and likely tests. Use `aos outline PATH` for declarations and `aos read PATH LINE SHA256` for the next page of the original text. The outline labels the parser used. A lexical match can be a comment or string. Continue a large outline with `aos outline PATH OFFSET SHA256`.
+Keep the MCP connection open when navigating a project. A cold read of a known file can work even if a full map would exceed the 250,000-path, 32 MiB name or current memory budget. A later project-wide request always checks the full inventory. On Linux, a watched inventory expires after 30 seconds. Partial watch coverage uses a three-second expiry. A quiet connection releases the expired inventory and can be reused. Request `refresh: true` to force a new listing.
+
+Use `aos lines PATH 1-3,9,20-24 [SHA256]` for up to 16 ranges and 80 distinct lines from one version. A range has a one-based inclusive start and end. Check `truncated_lines` for lines longer than 400 characters.
+
+For a known file at the terminal, `aos read PATH` returns the first page with its SHA-256. A single read, outline or guarded edit asks Git about just that literal path. `aos context PATH` builds an inventory to find related files and likely tests. Use `aos outline PATH` for declarations and `aos read PATH LINE SHA256` for the next page of the original text. The outline labels the parser used. A lexical match can be a comment or string. Continue a large outline with `aos outline PATH OFFSET SHA256`.
 
 For semantic results, run `aos inspect PATH LINE COLUMN SHA256` on a symbol in a trusted checkout. Lines and UTF-16 columns start at 1. This starts one language server on demand for Rust, Python, C, C++, Go, JavaScript, TypeScript or Swift. It returns project-local locations and hover text where available, checks the file hash again and stops the server. Check `reference_scope` before editing. A server with a cold index, particularly SourceKit, may only return highlights in this file. Those results say `file` and `partial: true`. An empty result says `unavailable`. Even a `workspace` result can miss references during indexing. Cross-check with `aos refs NAME` and run the relevant tests.
+
+## Scope the change before editing
+
+| Question | Command | What to check |
+| --- | --- | --- |
+| Which package owns this code? | `aos packages` | Each file counts toward the nearest marked package. Follow `next` with the returned inventory hash. |
+| Where does this module get its inputs? | `aos deps PATH` | Each resolved import has a target and line. Check unresolved and skipped entries. |
+| Who depends on this file? | `aos impact PATH 3` | Follow each `via` and `line` to verify one likely import chain. Supply a package directory on larger trees. |
+| Does another file repeat this code? | `aos duplicates PATH START END` | Select 2–32 lines and at least 16 bytes. The search trims each line's ends, preserves identifiers and literals, and excludes the selected occurrence. |
+| Where did this change originate? | `aos blame PATH LINE COUNT` | A null revision marks a local change. The digest covers the current file. |
+| What did I stage? | `aos hunks PATH staged` | Default scope is unstaged. Verify clipped and binary changes with Git. Continue by offset and patch digest. |
+| What else changed upstream? | `aos compare origin/main` | Compares committed tips from a unique local merge base. The default tip is HEAD. Shared paths flag possible overlap. A partial response can miss paths. |
+
+Import hints cover common single-line forms in JavaScript and TypeScript, Python, Rust, C-family headers, Ruby, Zig, CSS and PHP. Dynamic imports, aliases, build configuration, generated files and other languages can leave gaps. Reverse analysis stops after 4,096 candidate files, 16 MiB, 16,384 edges or about 350 ms. Depth is 1–4. Check `partial` and use the language server and real tests before deciding a change is safe.
+
+Branch comparison accepts HEAD, a full commit ID, a local branch, a local remote-tracking ref or a tag. Use full names such as `refs/heads/main` when a tag has the same short name. The result identifies the two resolved commits and their merge base. Fetch separately through an authorized terminal if the local refs are out of date. Use `aos git` and `aos review` for working files.
 
 ## Preview an edit and reject a stale write
 
@@ -51,9 +79,26 @@ aos review
 git diff --check
 ```
 
-Review the preview before applying. On Linux the file watcher can reuse its path list across a completed guarded replacement. Reads still reopen the file. Changes to ignore rules or Git metadata, ordinary moves and incomplete event sequences invalidate the list. Ambiguous, overlapping, stale or unsafe replacements fail. On a conflict, reread the file and inspect any recovery path in the error. This operation only changes one file. Use a separate Git worktree when tasks need independent checkouts. `aos worktree NAME` creates a sibling checkout. `aos pr` inspects GitHub’s current PR for the local revision with the signed-in GitHub CLI.
+Review the preview before applying. On Linux the file watcher can reuse its path list across a completed guarded replacement. Reads still reopen the file. Changes to ignore rules or Git metadata, ordinary moves and incomplete event sequences invalidate the list. Ambiguous, overlapping, stale or unsafe replacements fail. On a conflict, reread the file and inspect any recovery path in the error. The `edit` command changes one file.
+
+For changes across 1–12 files, put one such object per distinct path in an `edits` array. Use the same input for the read-only `preview_edits` tool and the approved terminal command. Keep the serialized request within 128 KiB, including the protocol envelope. Each target must be an existing small regular file with one link. Each original string must occur exactly once, and replacements must be disjoint.
+
+```sh
+aos patch < ../edits.json
+aos patch --apply < ../edits.json
+git diff --check
+aos test-plan
+```
+
+The terminal locks the originals and stages every replacement before publishing. A conflict triggers a reverse pass that restores earlier files only while both versions still match. Each file switches atomically. Another process can observe a partially published set. After an interruption or incomplete rollback, inspect both the named file and the indicated `.aos-edit-*` sibling before making another change. Preserve unrelated work and compare with Git.
+
+Use a separate Git worktree when tasks need independent checkouts. `aos worktree NAME` creates a sibling checkout. `aos pr` inspects GitHub’s current PR for the local revision with the signed-in GitHub CLI.
 
 ## Run independent commands and verify the result
+
+Check `aos resources` for current headroom and `aos storage [DIRECTORY [AREA]]` for space occupied by outputs such as `target`, `node_modules`, `.venv` and `.git`. Storage inspection only counts files under the named folder's direct output directories. It skips symbolic links, counts hard links once per request and returns no inner filenames. A request can stop at 32,768 entries, 24 levels or about 250 ms. If `partial` is set, inspect one area at a time. Reflinks, compression and snapshots affect how much space can actually be recovered. The tool never deletes files.
+
+Use `plan_commands` or `aos plan < ../plan.json` for a dry run. The forecast shows dependency waves under the planner's current resource limits. A preview never starts a subprocess. Send the reviewed input to `aos run` from the terminal to execute it.
 
 ```sh
 aos run <<'JSON'
@@ -65,7 +110,14 @@ aos run <<'JSON'
 JSON
 ```
 
-The plan accepts 1–24 steps. Give each a unique ID and an argument array. Dependencies must point to earlier IDs. A failed prerequisite skips its dependants. Independent tasks may finish. Parallelism defaults to two and is limited to eight and the available CPUs. The default deadlines are 30 seconds per step and two minutes per plan, each configurable up to 20 minutes. Output keeps a bounded beginning and end. Arguments receive no implicit shell expansion. These commands have normal user access and can change files. A timeout cannot undo a write.
+The plan accepts 1–24 steps. Give each a unique ID and an argument array. Dependencies must point to earlier IDs. A failed prerequisite skips its dependants. Independent tasks may finish. Parallelism defaults to two, with a ceiling of eight. Each independent step normally reserves a CPU and 128 MiB. A smaller host can still run one unestimated step. The scheduler checks local CPU quota, affinity, available memory, task slots and pressure. It revisits headroom as steps finish. The default deadlines are 30 seconds per step and two minutes per plan, each configurable up to 20 minutes. Output keeps a bounded beginning and end. Arguments receive no implicit shell expansion. These commands have normal user access and can change files. A timeout cannot undo a write.
+
+Optional reservations make plans more precise.
+
+- Use `threads` for CPU-heavy steps. It also suggests the job count to common toolchains, preserving smaller numeric environment limits.
+- Use `cpu_millicores` from 1 to 1,000 only for single-threaded steps that spend time waiting. Two steps at 100 millicores each fit a 250-millicore budget if there is enough memory.
+- Set `memory_mib` from a measured peak with margin. These values guide admission. Child processes can exceed them, and kernel limits still apply.
+- Give steps that share a writable directory the same `exclusive` label. A label applies within one plan. Use separate worktrees to isolate independent agents.
 
 For long tests use the [durable queue](checks.md). A file hash protects one edit. The repository fingerprint from `aos fingerprint` protects a queued test. Check `aos evidence` against the final Git inputs.
 

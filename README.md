@@ -2,7 +2,7 @@
 
 A private workstation for running T3 Code, hosted Codex and Claude Code, Git and verification jobs on a VPS or an x86-64 PC. Start a desktop only when a task needs one. Disconnect your laptop and come back to the same work.
 
-**0.4 runs directly on Ubuntu 24.04 LTS.** It uses the host kernel, systemd and hardware drivers, sets `agent-os.target` as the default boot target and adds an independently signed release channel. The native installation preserves existing host services. The Debian image in `os/host` is a separate staging option. There is no bare-metal ISO or custom kernel in this release.
+**0.5 runs directly on Ubuntu 24.04 LTS.** It uses the host kernel, systemd and hardware drivers, sets `agent-os.target` as the default boot target and adds an independently signed release channel. The native installation preserves existing host services. The Debian image in `os/host` is a separate staging option. There is no bare-metal ISO or custom kernel in this release.
 
 ## Open your workstation
 
@@ -18,11 +18,16 @@ See the [installation and recovery guide](docs/operations.md) for a new host, th
 
 The same Rust implementation serves the `aos` command, project tools in the console and a local MCP server registered with Codex and Claude. Run in a Git working tree. Start with the [agent workflow](docs/agent-workflow.md). The [shared check queue](docs/checks.md) has 15 language runners. The console shows which match the selected checkout.
 
+Version 0.5 adds resource-aware command plans and expands the read-only catalog from 18 to 31 tools. An agent can follow imports from a changed file to likely tests, locate a failing assertion, preview a multi-file repair, then verify the exact Git inputs. Use the terminal to apply edits and the terminal or authenticated console to run checks. See [the measured costs and limits](docs/performance.md).
+
 ```sh
 aos guide
 aos capabilities
+aos tools
 aos resources
+aos storage . target
 aos map
+aos packages
 aos tree src
 aos find router
 aos symbols dispatch
@@ -31,16 +36,21 @@ aos trace dispatch,serve src
 aos grep 'fn dispatch'
 aos outline src/protocol.rs
 aos context src/protocol.rs
+aos lines src/protocol.rs 1-3,10
+aos deps src/protocol.rs
+aos impact src/protocol.rs 3
 aos read src/protocol.rs 10
 aos git
 aos fingerprint
 aos review
+aos hunks src/protocol.rs
+aos test-plan
 aos history src/protocol.rs
 aos worktree investigate
 aos pr
 ```
 
-`aos tree` lists a directory without loading its descendants. `aos review` reports staged and unstaged line counts separately, with explicit binary markers. For a stable read, pass the SHA-256 from `file_context`, `trace_symbols` or a code search’s `file_hashes[path]` to `read_excerpt` as `expected_sha256`. Continue at `next` with the same hash. Check `truncated_lines` before relying on long lines. The terminal equivalent is `aos read PATH FIRST_LINE SHA256`.
+`aos tree` pages through immediate children using the sorted path list. `aos review` reports staged and unstaged line counts separately, with explicit binary markers. For a stable read, pass the SHA-256 from `file_context`, `trace_symbols` or a code search’s `file_hashes[path]` to `read_excerpt` as `expected_sha256`. Continue at `next` with the same hash. Check `truncated_lines` before relying on long lines. The terminal equivalent is `aos read PATH FIRST_LINE SHA256`.
 
 Use `aos refs NAME` to find whole identifiers, including declarations, mentions in comments and test code. Verify what each reference means. Restrict `refs`, `symbols` or `grep` to a directory to avoid scanning unrelated packages. To continue, pass the returned `next` token after the directory, as in `aos refs dispatch src "$next"`. Use `.` for the whole tree. A page may be empty and still have a continuation. A change to the visible path list or a change to the file being resumed partway through invalidates the cursor. Restart after edits to other files. A multi-page search observes live files and skipped files remain unverified.
 
@@ -67,7 +77,7 @@ Use Rust 1.91 or later, Git, OpenSSH and Python 3.12 or later. Run `./scripts/te
 | Area | Source |
 | --- | --- |
 | Project inventory, search, context and Git | [src/project](src/project) |
-| Agent protocol and tool definitions | [src/protocol.rs](src/protocol.rs), [src/tools.rs](src/tools.rs), [tool schemas](src/tools/schema.rs) |
+| Agent protocol and tool definitions | [src/protocol.rs](src/protocol.rs), [src/tools.rs](src/tools.rs), [catalog](src/tools/catalog.rs), [tool schemas](src/tools/schema.rs) |
 | Console, job queue and host sampling | [src/console](src/console), [src/jobs](src/jobs), [src/system](src/system) |
 | Web client and Mac launcher | [web](web), [client/mac](client/mac) |
 | Native host, services and release manager | [os/native](os/native), [os/runtime](os/runtime), [os/update](os/update) |

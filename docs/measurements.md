@@ -2,6 +2,44 @@
 
 Measured on 14 December 2026 on a small VPS shared with existing applications. These are engineering measurements for a particular build. They do not predict model latency, hosted token throughput or performance on another machine.
 
+## Agent tools and workload limits in 0.5.0
+
+The fast suites passed 80 Rust and 37 Python tests on the Mac and 83 Rust and 37 Python tests on Linux. They include conflicting edits and rollback, paged Git diffs, stale cursors, import cycles, diagnostic path filtering, and resource changes between launches. The [paired performance report](performance.md) measures local command and MCP latency separately.
+
+The Linux checks ran as the workstation user in disposable directories on the VPS. Each resource test ran inside a separate systemd service with CPU, memory and task limits. Swap was disabled for that service. The table shows peak simultaneous steps for eight independent 50 ms waits. A step in the last column requested 100 millicores and 16 MiB. Default steps make a more conservative reservation.
+
+| CPU quota | Memory ceiling | Task limit | Default peak | Peak with estimates |
+| ---: | ---: | ---: | ---: | ---: |
+| 0.25 CPU | 96 MiB | 24 | 1 | 2 |
+| 0.25 CPU | 512 MiB | 100 | 1 | 2 |
+| 1 CPU | 64 MiB | 16 | 1 | 2 |
+| 1.5 CPUs | 768 MiB | 64 | 1 | 8 |
+| 2 CPUs | 96 MiB | 24 | 1 | 4 |
+| 2 CPUs | 512 MiB | 10 | 1 | 1 |
+| 2 CPUs | 768 MiB | 64 | 2 | 8 |
+
+These are limits on individual jobs inside a running machine. The native installation still requires at least 3 GiB of RAM. Each [capacity run](../scripts/check-capacity) checked the observed caps, forecast, completion and input order. An impossibly large final reservation had to stop the entire plan before the first command wrote a marker. A separate simulation put two six-thread builds under a ten-task ceiling, then reduced free memory while one build ran. The planner admitted one smaller step and rejected the second until the next sample.
+
+### Verify a repair and recover from limits
+
+- [Failure and recovery](../scripts/check-agent-flow) used a real worker and a private queue. An import led to a failing Python assertion. The same project could retrieve the location and a different project could not. The test previewed and applied a two-file fix, confirmed that the earlier diagnosis was stale, rejected a job pinned to old inputs and matched the final successful test to the working tree.
+- [Runner checks](../scripts/check-runners) exercised all 15 language runners. Deliberately empty Node, Rust and Go projects also had to fail. The repair flow and the Python, pytest, Ruby and PHP fixtures ran under a separate 0.5 CPU, 448 MiB and 48-task limit.
+- [Codex integration](../scripts/check-codex) started a temporary signed-out app server, discovered all 31 tools and called each one. Claude Code also connected to the same build through stdio in an empty home. Neither test sent a hosted model request.
+- [Language server checks](../scripts/check-inspect) verified a definition, hover text, two locations and rejection of an old hash in eight languages. Swift reported current-file highlights as partial. Rust, Go, Python, C, C++, JavaScript and TypeScript reported workspace references. An [isolated Firefox check](../scripts/check-browser) submitted a local form, checked the DOM and verified the size and permissions of the resulting image. Neither check requires a shared desktop.
+- [Oversized inventory](../scripts/check-capacity) ran with `--large`. A 250,001-entry index exceeded the full map cap. A paged read of a known file worked, including in the same batch as the rejected map. A private file stayed excluded.
+
+To repeat on an installed workstation, run the following as the workspace user in the source checkout. The capacity flags check limits already imposed by Linux. They do not set limits. The compiler fixtures use a separate home and can take several minutes.
+
+```sh
+aos_bin=$(command -v aos)
+python3 -B scripts/check-agent-flow "$aos_bin"
+python3 -B scripts/check-codex "$aos_bin"
+python3 -B scripts/check-inspect "$aos_bin"
+python3 -B scripts/check-browser "$aos_bin"
+python3 -IB scripts/check-capacity "$aos_bin" --large
+python3 -B scripts/check-runners "$aos_bin"
+```
+
 ## Package reporting in 0.4.3
 
 The Mac console's update action retrieved 0.4.2 from the stable channel. The worker switched after idle with the T3 process and boot ID unchanged. The previous updater left the development inventory tagged with the old release. All 15 runners remained available but the console lost its package list until a channel check repopulated it.
