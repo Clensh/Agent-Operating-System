@@ -2,6 +2,7 @@
 //! is a separate read-only entry point with no switch that can start a task.
 mod cache;
 mod execute;
+mod history;
 mod inputs;
 mod manifest;
 mod prepare;
@@ -25,11 +26,18 @@ struct Request {
     pipeline: Pipeline,
     scope: Scope,
     order: Vec<usize>,
+    history: Option<history::History>,
 }
 
 impl Request {
-    fn load(root: &Path, base: Option<&str>, prime: Option<&Overlay>) -> Result<Self> {
+    fn load(
+        root: &Path,
+        base: Option<&str>,
+        prime: Option<&Overlay>,
+        learn: Option<&Paths>,
+    ) -> Result<Self> {
         let mut pipeline = Pipeline::load(root)?;
+        let history = learn.and_then(|paths| history::History::load(root, paths, &mut pipeline));
         let mut scope = Scope::select(&mut pipeline, root, base);
         if let Some(changes) = prime {
             prepare::select(&mut pipeline, changes)?;
@@ -40,6 +48,7 @@ impl Request {
             pipeline,
             scope,
             order,
+            history,
         })
     }
 
@@ -64,13 +73,14 @@ impl Request {
 }
 
 pub(crate) fn preview(root: &Path, base: Option<&str>, worker: bool) -> Result<Value> {
-    let request = Request::load(root, base, None)?;
+    let request = Request::load(root, base, None, Some(&Paths::from_env()))?;
     let mut result = request
         .scheduler(if worker { Budget::worker } else { Budget::ci })?
         .preview()?;
     result["target"] = json!(if worker { "queue" } else { "terminal" });
     result["steps"] = json!(request.pipeline.plan.steps.iter().zip(&request.pipeline.recipes)
         .map(|(s,r)|json!({"id":s.id,"runner":r.runner.map(|t|t.name().trim_start_matches("test_")),
+        "estimate_ms":r.estimate_ms,"observed_ms":r.observed_ms,
         "after":s.after,"prepare":r.prepare.is_some(),"auto_threads":r.elastic,"inputs":r.inputs.len()})).collect::<Vec<_>>());
     Ok(request.describe(result))
 }
@@ -119,7 +129,12 @@ pub(crate) async fn run(root: &Path, paths: &Paths, options: Options<'_>) -> Res
         .map(|input| proposed(root, input))
         .transpose()?
         .unwrap_or_default();
-    let request = Request::load(root, base, prime.then_some(&overlay))?;
+    let request = Request::load(
+        root,
+        base,
+        prime.then_some(&overlay),
+        (!fresh && !prime).then_some(paths),
+    )?;
     let guard = request.scope.fingerprint.as_deref();
     if let Some(hash) = expected {
         ensure!(
@@ -160,6 +175,12 @@ pub(crate) async fn run(root: &Path, paths: &Paths, options: Options<'_>) -> Res
                 result["reason"] = json!("Git inputs changed during execution");
             }
         }
+    }
+    if result["ok"] == true
+        && request.scope.info["full"] == true
+        && let Some(history) = &request.history
+    {
+        let _ = history.record(root, pipeline, &result);
     }
     result["preparation_only"] = json!(prime);
     result["wall_ms"] = json!(started.elapsed().as_millis());

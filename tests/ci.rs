@@ -199,3 +199,58 @@ fn action_preserves_failures_and_treats_the_base_and_build_output_as_data() {
     assert!(log.contains("failed  failing") && log.contains("skipped  downstream"));
     assert!(log.contains("::warning::example"));
 }
+
+#[test]
+fn successful_graph_learns_costs_but_never_skips_work_or_owns_the_checkout() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("repo");
+    let cache = dir.path().join("private");
+    write(
+        &root,
+        json!({"version":1,"parallelism":1,"steps":[
+            {"id":"fixed","argv":["true"],"estimate_ms":1},
+            {"id":"short","argv":["sh","-c","echo short >> ran"]},
+            {"id":"long","argv":["sh","-c","echo long >> ran; sleep 0.05"]}
+        ]}),
+    );
+    let invoke = |args: &[&str]| {
+        let run = Command::new(env!("CARGO_BIN_EXE_aos"))
+            .current_dir(&root)
+            .env("XDG_CACHE_HOME", &cache)
+            .env("AOS_CONFIG", root.join("config"))
+            .arg("ci")
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(run.status.success(), "{run:?}");
+        serde_json::from_slice::<Value>(&run.stdout).unwrap()
+    };
+    let cold = invoke(&["plan"]);
+    assert!(!cache.exists());
+    assert_eq!(cold["priority"][0], "short");
+    invoke(&["run"]);
+    let warm = invoke(&["plan"]);
+    assert_eq!(warm["steps"][0]["estimate_ms"], 1);
+    assert!(warm["steps"][0]["observed_ms"].is_null());
+    assert!(warm["steps"][2]["observed_ms"].as_u64().unwrap() >= 20);
+    assert_eq!(warm["priority"][0], "long");
+    let next = invoke(&["run"]);
+    assert_eq!(next["priority"], warm["priority"]);
+    assert_eq!(
+        fs::read_to_string(root.join("ran")).unwrap(),
+        "short\nlong\nlong\nshort\n"
+    );
+    let path = cache
+        .join("agent-os/ci-v1/timings")
+        .read_dir()
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    fs::write(&path, "{").unwrap();
+    assert_eq!(invoke(&["plan"])["priority"], cold["priority"]);
+    let fresh = invoke(&["run", "--fresh"]);
+    assert_eq!(fresh["priority"], cold["priority"]);
+    assert_eq!(fs::read_to_string(path).unwrap(), "{");
+}

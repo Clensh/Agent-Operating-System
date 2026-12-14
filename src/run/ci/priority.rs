@@ -7,7 +7,7 @@ pub(super) fn order(pipeline: &Pipeline) -> Vec<usize> {
     let mut remaining: Vec<_> = pipeline
         .recipes
         .iter()
-        .map(|r| r.estimate_ms.unwrap_or(100))
+        .map(|r| r.estimate_ms.or(r.observed_ms).unwrap_or(100))
         .collect();
     let mut downstream = vec![0; remaining.len()];
     for (i, parents) in pipeline.deps.iter().enumerate().rev() {

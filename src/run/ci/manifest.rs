@@ -47,6 +47,7 @@ pub(super) struct Recipe {
     pub elastic: bool,
     pub inputs: Vec<String>,
     pub estimate_ms: Option<u64>,
+    pub observed_ms: Option<u64>,
 }
 
 pub(super) struct Pipeline {
@@ -153,6 +154,7 @@ impl Pipeline {
                 elastic,
                 inputs: decl.inputs.unwrap_or_default(),
                 estimate_ms: decl.estimate_ms,
+                observed_ms: None,
             });
         }
         let plan = Plan {

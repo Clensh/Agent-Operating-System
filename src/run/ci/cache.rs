@@ -42,7 +42,15 @@ pub(super) struct Entry {
     pub waited: bool,
 }
 
-fn private_dir(path: &Path) -> Result<()> {
+pub(super) fn storage(path: &Path, root: &Path) -> Result<PathBuf> {
+    let parent = path
+        .ancestors()
+        .find(|p| p.exists())
+        .context("no cache parent")?;
+    ensure!(
+        !path.starts_with(root) && !parent.canonicalize()?.starts_with(root),
+        "set XDG_CACHE_HOME outside this checkout"
+    );
     fs::DirBuilder::new()
         .recursive(true)
         .mode(0o700)
@@ -54,18 +62,14 @@ fn private_dir(path: &Path) -> Result<()> {
             && meta.uid() == rustix::process::geteuid().as_raw(),
         "expected private CI storage"
     );
-    Ok(())
+    let dir = path.canonicalize()?;
+    ensure!(!dir.starts_with(root), "cache redirected into checkout");
+    Ok(dir)
 }
 
 impl Cache {
     pub fn open(paths: &Paths, root: &Path) -> Result<Self> {
-        let dir = base(paths);
-        private_dir(&dir)?;
-        let dir = dir.canonicalize()?;
-        ensure!(
-            !dir.starts_with(root),
-            "set XDG_CACHE_HOME outside this checkout"
-        );
+        let dir = storage(&base(paths), root)?;
         ensure!(
             available(&dir)? > 96 * MIB,
             "insufficient disk space for CI artifacts"
