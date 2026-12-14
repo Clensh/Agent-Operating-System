@@ -40,17 +40,18 @@ impl Budget {
 
     pub fn tests(window: &mut IoWindow) -> (Self, bool) {
         let mut limits = Limits::current();
-        let quiet = window.quiet(limits.io_stalls);
-        let recovered = quiet
-            && limits.io_pressure > 5.
-            && limits.io_pressure <= 20.
-            && limits.memory_pressure <= 2.;
+        let recovery = window.max_lanes(limits.io_stalls).filter(|_| {
+            limits.io_pressure > 5. && limits.io_pressure <= 20. && limits.memory_pressure <= 2.
+        });
         // This estimate is private to the suite. Never change host telemetry
         // or relax memory, CPU or process limits during a recovery.
-        if recovered {
+        if recovery.is_some() {
             limits.io_pressure = 0.;
         }
-        (Self::sample(64, limits, true), recovered)
+        (
+            Self::sample(recovery.unwrap_or(64), limits, true),
+            recovery.is_some(),
+        )
     }
 
     pub fn worker() -> Self {

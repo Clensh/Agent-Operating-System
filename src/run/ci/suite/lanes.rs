@@ -98,18 +98,27 @@ impl Lanes {
                 .unwrap_or_default();
             self.previous = Instant::now();
             let previous = self.requested;
+            let pressure = budget.io_pressure_10s > 5. || budget.memory_pressure_10s > 2.;
+            // After a pressure-limited launch, two working threads can
+            // saturate two CPUs. Retain the recovered width until capacity
+            // shrinks or a live sample indicates contention.
+            let floor = if !pressure && load.percent.is_some() {
+                capacity.min(previous)
+            } else {
+                self.base
+            };
             self.requested = target(
-                self.base,
+                floor,
                 self.ceiling,
                 self.requested,
                 load.percent,
                 running_before_wake >= self.allowed && self.allowed >= self.requested,
-                budget.io_pressure_10s > 5. || budget.memory_pressure_10s > 2.,
+                pressure,
             );
             self.interval = if self.requested > previous {
                 self.increases += 1;
                 QUICK
-            } else if self.requested == self.base {
+            } else if self.requested == self.base && !pressure {
                 STEADY
             } else {
                 Duration::from_millis(100)

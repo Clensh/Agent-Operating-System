@@ -1,38 +1,52 @@
-//! The ten-second average outlives the disk work that produced it. During
-//! a test suite compare the kernel's cumulative full-stall counters too.
+//! A ten-second average can outlive a disk stall. Compare the recent
+//! full-stall fraction at the host and each enclosing cgroup separately.
 use std::time::{Duration, Instant};
 
 #[derive(Default, Debug, Clone, Copy)]
 pub(in crate::system) struct Counters {
-    scopes: u64,
-    micros: u128,
+    scopes: u16,
+    micros: [u64; 16],
     unknown: bool,
 }
 
 impl Counters {
     pub fn add(&mut self, level: usize, total: Option<u64>) {
         if let Some(us) = total
-            && level < u64::BITS as usize
+            && let Some(counter) = self.micros.get_mut(level)
         {
             self.scopes |= 1 << level;
-            // A stall can be counted by the service and its parents. The
-            // sum is a conservative upper bound on the worst recent stall.
-            self.micros += us as u128;
+            *counter = us;
         } else {
             self.unknown = true;
         }
     }
 
-    fn quiet_since(self, old: Self, elapsed: Duration) -> bool {
-        !self.unknown
-            && !old.unknown
-            && self.scopes != 0
-            && self.scopes == old.scopes
-            && elapsed >= Duration::from_millis(25)
-            && self
-                .micros
-                .checked_sub(old.micros)
-                .is_some_and(|us| us * 100 <= elapsed.as_micros() * 2)
+    fn max_lanes(self, old: Self, elapsed: Duration) -> Option<usize> {
+        if self.unknown
+            || old.unknown
+            || self.scopes == 0
+            || self.scopes != old.scopes
+            || elapsed < Duration::from_millis(25)
+        {
+            return None;
+        }
+        // The same disk wait can appear in the child, slice and host. Use
+        // the worst fraction. A reset in any one scope invalidates the sample.
+        let mut worst = 0;
+        for (now, before) in self.micros.iter().zip(old.micros) {
+            worst = worst.max(now.checked_sub(before)?);
+        }
+        let scaled = u128::from(worst) * 100;
+        let us = elapsed.as_micros();
+        if scaled <= us * 2 {
+            Some(64)
+        } else if scaled <= us * 10 {
+            // One disk waiter can block a serial queue. Allow a second
+            // independent group but forbid a wider fan-out in this band.
+            Some(2)
+        } else {
+            None
+        }
     }
 }
 
@@ -40,11 +54,11 @@ impl Counters {
 pub(crate) struct IoWindow(Option<(Instant, Counters)>);
 
 impl IoWindow {
-    pub(in crate::system) fn quiet(&mut self, counters: Counters) -> bool {
+    pub(in crate::system) fn max_lanes(&mut self, counters: Counters) -> Option<usize> {
         let now = Instant::now();
         self.0
             .replace((now, counters))
-            .is_some_and(|(then, old)| counters.quiet_since(old, now - then))
+            .and_then(|(then, old)| counters.max_lanes(old, now - then))
     }
 }
 
@@ -52,23 +66,33 @@ impl IoWindow {
 mod tests {
     use super::*;
     #[test]
-    fn require_recent_quiet_across_the_same_host_and_service_counters() {
+    fn only_a_consistent_recent_sample_can_relax_the_disk_cap() {
         let mut start = Counters::default();
         start.add(0, Some(3000));
         start.add(2, Some(9000));
         let span = Duration::from_millis(100);
         let mut current = start;
-        current.micros += 1800;
-        assert!(current.quiet_since(start, span));
-        assert!(!current.quiet_since(start, Duration::from_millis(10)));
-        assert!(!start.quiet_since(current, span));
-        current.micros += 300;
-        assert!(!current.quiet_since(start, span));
+        current.add(0, Some(4_800));
+        current.add(2, Some(10_800));
+        assert_eq!(current.max_lanes(start, span), Some(64));
+        assert_eq!(current.max_lanes(start, Duration::from_millis(10)), None);
+        current.add(0, Some(13_000));
+        assert_eq!(current.max_lanes(start, span), Some(2));
+        current.add(0, Some(13_001));
+        assert_eq!(current.max_lanes(start, span), None);
+        current.add(0, Some(2_999)); // reset despite a higher total
+        assert_eq!(current.max_lanes(start, span), None);
         current = start;
         current.add(1, Some(0));
-        assert!(!current.quiet_since(start, span));
+        assert_eq!(current.max_lanes(start, span), None);
         current.add(3, None);
-        assert!(!current.quiet_since(current, span));
-        assert!(!Counters::default().quiet_since(Counters::default(), span));
+        assert_eq!(current.max_lanes(current, span), None);
+        let mut deep = start;
+        deep.add(16, Some(0));
+        assert_eq!(deep.max_lanes(deep, span), None);
+        assert_eq!(
+            Counters::default().max_lanes(Counters::default(), span),
+            None
+        );
     }
 }
