@@ -1,5 +1,6 @@
 //! Foreground commands live in the caller's cgroup. The durable worker may
 //! have entirely different limits. Never size a local build from host RAM alone.
+use super::capacity::stalls::IoWindow;
 use super::capacity::{Limits, MIB, pressure};
 use serde::Serialize;
 use std::{fs, path::Path};
@@ -35,6 +36,21 @@ impl Budget {
 
     pub fn ci() -> Self {
         Self::sample(64, Limits::current(), true)
+    }
+
+    pub fn tests(window: &mut IoWindow) -> (Self, bool) {
+        let mut limits = Limits::current();
+        let quiet = window.quiet(limits.io_stalls);
+        let recovered = quiet
+            && limits.io_pressure > 5.
+            && limits.io_pressure <= 20.
+            && limits.memory_pressure <= 2.;
+        // This estimate is private to the suite. Never change host telemetry
+        // or relax memory, CPU or process limits during a recovery.
+        if recovered {
+            limits.io_pressure = 0.;
+        }
+        (Self::sample(64, limits, true), recovered)
     }
 
     pub fn worker() -> Self {
@@ -119,9 +135,9 @@ impl Limits {
     pub(super) fn current() -> Self {
         let mut limits = Self {
             memory_pressure: pressure(Path::new("/proc/pressure/memory")),
-            io_pressure: pressure(Path::new("/proc/pressure/io")),
             ..Default::default()
         };
+        limits.observe_io(0, Path::new("/proc/pressure/io"));
         let Ok(group) = fs::read_to_string("/proc/self/cgroup") else {
             return limits;
         };

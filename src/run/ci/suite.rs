@@ -175,6 +175,7 @@ impl Execution<'_, '_> {
             history.stage(key, costs, elapsed.as_millis() as u64);
         }
         let mut page = outcomes.finish(&cases, setup, elapsed, lanes.increases, learned);
+        page["suite"]["io_recoveries"] = json!(lanes.recoveries);
         if let Some(seed) = seed {
             page["suite"]["fixture"] = seed.report();
         }

@@ -3,6 +3,7 @@ mod capabilities;
 mod capacity;
 pub(crate) use budget::Budget;
 pub use capabilities::capabilities;
+pub(crate) use capacity::stalls::IoWindow;
 pub mod github;
 mod metrics;
 mod mode;

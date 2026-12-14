@@ -102,11 +102,11 @@ def compare(work, args):
         test = step | ({"scratch_mib": 64} if scratch else {})
         config.write_text(json.dumps({"version": 1, "steps": [test]}))
 
-    def ci(command):
+    def ci(command, previous=False):
         proc = subprocess.run(
-            [args.binary, "ci", command],
+            [args.previous if previous else args.binary, "ci", command],
             cwd=project,
-            env=env,
+            env={**env, "XDG_CACHE_HOME": str(work / "previous")} if previous else env,
             capture_output=True,
             timeout=1200,
             check=False,
@@ -119,10 +119,15 @@ def compare(work, args):
 
     write(False)
     plan = ci("plan")
-    slots = plan["thread_plan"]["test"]
+    budget = plan["budget"]
+    slots = args.slots or plan["thread_plan"]["test"]
+    if slots > (budget["cpu_millicores"] + 999) // 1000:
+        raise ValueError("requested baseline slots exceed available CPUs")
     conventional = [case(group, logs, slots) for group in groups]
     reference = None
     samples = {k: [] for k in ("conventional", "fixed_pool", "adaptive", "scratch")}
+    if args.previous:
+        samples.update(previous_adaptive=[], previous_scratch=[])
     variants = list(samples)
     for trial in range(args.trials):
         # Rotate and reverse order so a variant does not always get a cold or busy host.
@@ -132,10 +137,18 @@ def compare(work, args):
         for name in order:
             for group in groups:
                 (logs / group["id"]).unlink(missing_ok=True)
-            write(name == "scratch")
+            write(name.endswith("scratch"))
+            # Keep diagnostics outside the measured interval for every strategy.
+            budget = ci("plan")["budget"]
+            sample = {
+                "trial": trial,
+                "io_avg10": budget["io_pressure_10s"],
+                "memory_avg10": budget["memory_pressure_10s"],
+                "cpu_limit": budget["command_parallelism"],
+                "memory_mib": budget["command_memory_mib"],
+            }
             previous = cpu()
             start = time.monotonic_ns()
-            sample = {"trial": trial}
             if name in ("conventional", "fixed_pool"):
                 durations = (
                     direct(conventional, 1, env)
@@ -143,7 +156,7 @@ def compare(work, args):
                     else direct(commands, slots, env)
                 )
             else:
-                job = ci("run")["steps"][0]
+                job = ci("run", name.startswith("previous_"))["steps"][0]
                 suite = job["suite"]
                 if not job["ok"] or suite["passed"] != len(groups):
                     raise RuntimeError("incomplete suite")
@@ -151,6 +164,9 @@ def compare(work, args):
                 sample.update(
                     execution_ms=suite["execution_ms"],
                     peak=suite["peak_parallelism"],
+                    threads=job["threads"],
+                    increases=suite["adaptive_increases"],
+                    recoveries=suite.get("io_recoveries", 0),
                     learned=suite["learned"],
                     backend=job.get("scratch", "default"),
                 )
@@ -190,6 +206,18 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("binary", nargs="?", type=executable, default="aos")
     parser.add_argument("--trials", type=int, default=8)
+    parser.add_argument(
+        "--previous",
+        type=executable,
+        help="also measure an earlier suite-capable aos build",
+    )
+    parser.add_argument(
+        "--slots",
+        type=int,
+        choices=range(1, 65),
+        metavar="N",
+        help="fixed direct concurrency, at most the host CPU allocation",
+    )
     args = parser.parse_args()
     if not 1 <= args.trials <= 100:
         parser.error("use 1–100 trials")

@@ -1,7 +1,10 @@
 //! Sample only while work is waiting. A slow or blocked test can lend its
 //! CPU time without giving up memory, process slots or its position on disk.
 use super::spec::Suite;
-use crate::{run::admission::EXTRA_MIB, system::Budget};
+use crate::{
+    run::admission::EXTRA_MIB,
+    system::{Budget, IoWindow},
+};
 use anyhow::{Result, ensure};
 use std::time::{Duration, Instant};
 
@@ -17,6 +20,9 @@ pub(super) struct Lanes {
     previous: Instant,
     interval: Duration,
     sample: Option<crate::system::CpuSample>,
+    stalls: IoWindow,
+    started_under_io_pressure: bool,
+    pub recoveries: usize,
     pub increases: usize,
 }
 
@@ -29,16 +35,18 @@ impl Lanes {
         scratch: u64,
         count: usize,
     ) -> Result<Self> {
-        let budget = Budget::ci();
+        let mut stalls = IoWindow::default();
+        let (budget, _) = Budget::tests(&mut stalls);
         let cost = suite.case_memory_mib;
         let reserved = step_memory + (threads as u64 - 1) * EXTRA_MIB - scratch;
         let cap = suite
             .max_parallelism
             .unwrap_or(64)
             .min(count)
-            .min((reserved / cost) as usize)
-            .min(budget.hinted_parallelism);
-        let base = threads.min(cap).min(budget.command_parallelism);
+            .min((reserved / cost) as usize);
+        // Keep the reservation separate from the transient admission cap.
+        // A slow sample during discovery must not freeze the suite at one.
+        let base = threads.min(cap);
         let may_lend = elastic && suite.adaptive.unwrap_or(true) && budget.cpu_millicores >= 1000;
         let ceiling = if may_lend { cap.min(base * 3) } else { base };
         let sample = (ceiling > base)
@@ -53,6 +61,9 @@ impl Lanes {
             previous: Instant::now(),
             interval: if sample.is_some() { QUICK } else { STEADY },
             sample,
+            stalls,
+            started_under_io_pressure: budget.io_pressure_10s > 5.,
+            recoveries: 0,
             increases: 0,
         };
         this.cap(budget, 0)?;
@@ -65,8 +76,13 @@ impl Lanes {
 
     pub fn refresh(&mut self, active: usize, running_before_wake: usize) -> Result<()> {
         if self.previous.elapsed() >= self.interval || (active == 0 && self.allowed == 0) {
-            let budget = Budget::ci();
-            let cap_millis = budget.cpu_millicores.min(self.base * 1000);
+            let (budget, recovered) = Budget::tests(&mut self.stalls);
+            let capacity = if self.started_under_io_pressure {
+                self.ceiling.min(budget.command_parallelism).max(self.base)
+            } else {
+                self.base
+            };
+            let cap_millis = budget.cpu_millicores.min(capacity * 1000);
             let load = self
                 .sample
                 .as_mut()
@@ -89,7 +105,11 @@ impl Lanes {
             } else {
                 Duration::from_millis(100)
             };
+            let old = self.allowed;
             self.cap(budget, active)?;
+            if recovered && self.allowed > old {
+                self.recoveries += 1;
+            }
         }
         Ok(())
     }

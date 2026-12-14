@@ -2,6 +2,7 @@
 //! The kernel's limits remain authoritative. Do not count resident file cache
 //! twice, or a completed build can prevent the next one from ever starting.
 use std::{fs, path::Path};
+pub(super) mod stalls;
 
 pub(super) const MIB: u64 = 1 << 20;
 pub(super) const SLICE: &str = "/sys/fs/cgroup/agentos.slice";
@@ -35,16 +36,20 @@ fn headroom(path: &Path) -> Option<u64> {
     Some(ceiling.saturating_sub(used.saturating_sub(cached)))
 }
 
+fn full_stall(path: &Path) -> Option<(f64, Option<u64>)> {
+    let data = fs::read_to_string(path).ok()?;
+    let fields = data.lines().find(|line| line.starts_with("full "))?;
+    let value = |key| {
+        fields
+            .split_ascii_whitespace()
+            .find_map(|s| s.strip_prefix(key))
+    };
+    let avg = value("avg10=")?.parse().ok()?;
+    Some((avg, value("total=").and_then(|s| s.parse().ok())))
+}
+
 pub(super) fn pressure(path: &Path) -> f64 {
-    fs::read_to_string(path)
-        .unwrap_or_default()
-        .lines()
-        .find(|line| line.starts_with("full "))
-        .and_then(|line| {
-            line.split_whitespace()
-                .find_map(|s| s.strip_prefix("avg10=")?.parse().ok())
-        })
-        .unwrap_or(0.)
+    full_stall(path).map_or(0., |(avg, _)| avg)
 }
 
 fn quota(s: &str) -> Option<usize> {
@@ -62,9 +67,17 @@ pub(super) struct Limits {
     pub millicores: Option<usize>,
     pub memory_pressure: f64,
     pub io_pressure: f64,
+    pub io_stalls: stalls::Counters,
 }
 
 impl Limits {
+    pub fn observe_io(&mut self, level: usize, path: &Path) {
+        if let Some((avg, total)) = full_stall(path) {
+            self.io_pressure = self.io_pressure.max(avg);
+            self.io_stalls.add(level, total);
+        }
+    }
+
     // At every level subtract the usage of that same cgroup. Sibling usage
     // matters at an ancestor, and must never be subtracted from the child twice.
     pub(super) fn hierarchy(&mut self, mount: &Path, relative: &Path) {
@@ -75,7 +88,7 @@ impl Limits {
         {
             return;
         }
-        for suffix in relative.ancestors() {
+        for (i, suffix) in relative.ancestors().enumerate() {
             let path = mount.join(suffix);
             let read = |key| fs::read_to_string(path.join(key)).ok();
             let number = |key| read(key)?.trim().parse::<u64>().ok();
@@ -88,7 +101,7 @@ impl Limits {
             self.memory_pressure = self
                 .memory_pressure
                 .max(pressure(&path.join("memory.pressure")));
-            self.io_pressure = self.io_pressure.max(pressure(&path.join("io.pressure")));
+            self.observe_io(i + 1, &path.join("io.pressure"));
         }
     }
 
