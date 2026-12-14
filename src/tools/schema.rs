@@ -22,6 +22,13 @@ pub fn definitions() -> Vec<Value> {
     let spans = json!({"type":"array","minItems":1,"maxItems":16,"items":{
         "type":"object","properties":{"start":number,"end":number},"required":["start"],"additionalProperties":false
     }});
+    let change = json!({
+        "type":"object", "required":["old","new"], "additionalProperties":false,
+        "properties":{"old":{"type":"string","minLength":1},"new":{"type":"string"}}
+    });
+    let edits = json!({"edits":{"type":"array","minItems":1,"maxItems":crate::project::MAX_EDITS,
+        "items":{"type":"object","required":["path","expected_sha256","changes"],"additionalProperties":false,
+            "properties":{"path":file,"expected_sha256":digest,"changes":{"type":"array","minItems":1,"maxItems":64,"items":change}}}}});
     let batch = json!({
         "refresh":refresh,
         "calls":{"type":"array","minItems":1,"maxItems":super::batch::MAX_CALLS,
@@ -32,6 +39,7 @@ pub fn definitions() -> Vec<Value> {
         ("host_resources","Inspect disk reserve, available build slots, memory and I/O pressure, and Agent OS service counters before launching work. No processes started.",json!({}),json!([])),
         ("workspace_capabilities","Discover available OS commands, programming languages, resource limits, desktop state and project checks. Works outside a repository. No programs are launched.",json!({}),json!([])),
         ("batch","Combine 1–16 independent Agent OS reads in one call. Supply calls with tool and optional arguments. Shares inventory and compatible text scans, coalesces duplicates and returns one result or error per input in order. Files can change between reads. No nested batches, writes or shell commands.",batch,json!(["calls"])),
+        ("preview_edits","Validate exact replacements across up to 12 existing text files and return predicted hashes and changed lines. Each old string must occur once in its original file. Never writes. Use the same input with aos patch --apply only from an approved terminal.",edits,json!(["edits"])),
         ("file_outline","List declarations, scopes and line numbers for a file. Check the parser and follow next as offset with expected_sha256. Lexical fallback is incomplete.",json!({"path":{"type":"string"},"refresh":refresh,"limit":limit,"offset":{"type":"integer","minimum":0},"expected_sha256":{"type":"string","pattern":"^[a-f0-9]{64}$"}}),json!(["path"])),
         ("workspace_storage","Estimate logical and allocated bytes in known build, dependency and Git folders directly below this workspace or package. No child names, no deletions. Check partial and retry a specific area.",json!({"directory":scoped["directory"],"area":{"type":"string","enum":crate::project::storage::AREAS},"refresh":refresh}),json!([])),
         ("project_map","Count files by folder and extension, locate manifests and entrypoints in this Git workspace.",json!({"refresh":refresh}),json!([])),

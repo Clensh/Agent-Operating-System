@@ -76,6 +76,17 @@ def exercise(root, call):
     digest = row["sha256"]
     assert call("search_code", query="demo")["file_hashes"][path] == digest
     assert call("file_context", path=path)["sha256"] == digest
+    preview = call(
+        "preview_edits",
+        edits=[
+            {
+                "path": path,
+                "expected_sha256": digest,
+                "changes": [{"old": "demo()", "new": "example()"}],
+            }
+        ],
+    )
+    assert not preview["applied"] and preview["files"][0]["after_sha256"] != digest
     content = call("read_excerpt", path=path, expected_sha256=digest)
     assert len(content["lines"]) == 2 and content["sha256"] == digest
     lines = call(

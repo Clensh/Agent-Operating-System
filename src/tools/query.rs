@@ -47,6 +47,7 @@ pub(super) fn query<'a>(
             .transpose()
     };
     Ok(match name {
+        "preview_edits" => crate::project::patch(root, args.clone(), false)?,
         "workspace_capabilities" => crate::system::capabilities(root),
         "host_resources" => crate::system::resources(root),
         "file_outline" => snapshot()?.outline(

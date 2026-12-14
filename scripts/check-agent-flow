@@ -85,10 +85,26 @@ def check(home, binary, env):
         "expected_sha256": line["sha256"],
         "changes": [{"old": "n + n", "new": "n * n"}],
     }
-    assert (
-        aos("edit", data=edit)["after_sha256"]
-        == aos("edit", "--apply", data=edit)["after_sha256"]
-    )
+    extend_test = {
+        "path": test,
+        "expected_sha256": aos("lines", test, "6")["sha256"],
+        "changes": [
+            {
+                "old": "self.assertEqual(square(4), 16)",
+                "new": "self.assertEqual(square(4), 16)\n        self.assertEqual(square(-3), 9)",
+            }
+        ],
+    }
+    patch = {"edits": [edit, extend_test]}
+    preview = aos("call", "preview_edits", data=patch)
+    assert not preview["applied"]
+    assert preview["files"][0]["after_sha256"] == aos("edit", data=edit)["after_sha256"]
+    fresh = aos("patch", "--apply", data=patch)
+    assert fresh["applied"]
+    assert [row["after_sha256"] for row in fresh["files"]] == [
+        row["after_sha256"] for row in preview["files"]
+    ]
+    assert "square(-3)" in (root / test).read_text()
     assert (root / source).read_text() == correct
     assert aos("diagnose", failed["id"])["job"]["matches_requested_inputs"] is False
     stale = aos(*command[1:])

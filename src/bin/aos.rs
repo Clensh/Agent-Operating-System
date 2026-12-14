@@ -113,13 +113,18 @@ fn main() -> Result<()> {
         "desktop" | "browser" | "inspect" => {
             return agent_os::system::terminal::host(&command, &args.collect::<Vec<_>>());
         }
-        "edit" => {
+        "edit" | "patch" => {
             let apply = match args.next().as_deref() {
                 None => false,
                 Some("--apply") if args.next().is_none() => true,
-                _ => bail!("expected aos edit [--apply]"),
+                _ => bail!("expected aos {command} [--apply]"),
             };
-            let result = agent_os::project::edit_file(&env::current_dir()?, input()?, apply)?;
+            let execute = if command == "edit" {
+                agent_os::project::edit_file
+            } else {
+                agent_os::project::patch
+            };
+            let result = execute(&env::current_dir()?, input()?, apply)?;
             println!("{result}");
             return Ok(());
         }
@@ -166,7 +171,7 @@ fn main() -> Result<()> {
         }
         "-h" | "--help" | "help" => {
             println!(
-                "Agent OS {VERSION} · terminal tools\n  aos guide\n  aos capabilities\n  aos tools [TOOL]\n  aos call TOOL < arguments.json\n  aos resources\n  aos batch < request.json\n  aos plan < plan.json\n  aos run [--plan] < plan.json\n  aos edit [--apply] < edit.json\n  aos inspect PATH LINE COLUMN [SHA256]\n  aos desktop --help\n  aos browser --help\n  aos update status | check"
+                "Agent OS {VERSION} · terminal tools\n  aos guide\n  aos capabilities\n  aos tools [TOOL]\n  aos call TOOL < arguments.json\n  aos resources\n  aos batch < request.json\n  aos plan < plan.json\n  aos run [--plan] < plan.json\n  aos edit [--apply] < edit.json\n  aos patch [--apply] < edits.json\n  aos inspect PATH LINE COLUMN [SHA256]\n  aos desktop --help\n  aos browser --help\n  aos update status | check"
             );
             println!(
                 "Agent OS {VERSION} · run from a Git working directory\n  aos map\n  aos storage [DIRECTORY [AREA]]\n  aos packages [DIRECTORY [OFFSET INVENTORY_SHA256]]\n  aos test-plan\n  aos diagnose [JOB_ID]  (or pipe a log on stdin)\n  aos tree [DIRECTORY] [CURSOR]\n  aos find TEXT\n  aos grep TEXT [DIRECTORY] [CURSOR]\n  aos read PATH [FIRST_LINE [SHA256]]\n  aos symbols NAME [DIRECTORY] [CURSOR]\n  aos refs NAME [DIRECTORY] [CURSOR]\n  aos trace NAME[,NAME...] [DIRECTORY] [CURSOR]\n  aos context PATH\n  aos deps PATH [SHA256]\n  aos impact PATH [DEPTH [DIRECTORY [SHA256]]]\n  aos outline PATH [OFFSET SHA256]\n  aos duplicates PATH START END [DIRECTORY [CURSOR [SHA256]]]\n  aos lines PATH 1-3,9 [SHA256]\n  aos history [PATH]\n  aos blame PATH [LINE [COUNT [SHA256]]]\n  aos hunks PATH [staged|unstaged [OFFSET PATCH_SHA256]]\n  aos git\n  aos fingerprint\n  aos evidence\n  aos review\n  aos worktree NAME\n  aos pr\n  aos mcp\n{}",

@@ -1,17 +1,19 @@
-//! A guarded replacement of one ordinary text file. Only the local CLI may
-//! commit changes. Never evaluate edits as shell, patch or regular expressions.
+//! Plan exact, SHA-pinned edits against original bytes. Only the terminal
+//! can apply a plan. Never interpret replacements as shell or regex syntax.
+mod stage;
 use super::{
     Index,
     files::{self, MAX_FILE_BYTES},
 };
 use anyhow::{Context, Result, ensure};
-use rustix::fs::{self, AtFlags, Mode, OFlags, RenameFlags};
+use rustix::fs;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{
-    fs::{File, Metadata, Permissions},
-    io::{Read, Write},
-    os::unix::fs::{MetadataExt, PermissionsExt},
+    fs::{File, Metadata},
+    io::Read,
+    os::unix::fs::MetadataExt,
+    path::Path,
 };
 
 #[derive(Deserialize)]
@@ -144,29 +146,101 @@ fn plain_file(file: &File) -> Result<bool> {
     Ok(false)
 }
 
-pub fn edit_file(root: &std::path::Path, input: Value, apply: bool) -> Result<Value> {
+pub(crate) const MAX_EDITS: usize = 12;
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Patch {
+    edits: Vec<Edit>,
+}
+
+pub fn edit_file(root: &Path, input: Value, apply: bool) -> Result<Value> {
     let path = input["path"].as_str().context("path is required")?;
     Index::for_file(root, path)?.edit(input, apply)
+}
+
+pub fn patch(root: &Path, input: Value, apply: bool) -> Result<Value> {
+    let Patch { edits } = serde_json::from_value(input)?;
+    ensure!(
+        (1..=MAX_EDITS).contains(&edits.len()),
+        "expected 1–{MAX_EDITS} files"
+    );
+    let mut paths = Vec::new();
+    for edit in &edits {
+        let path = edit.path.as_str();
+        ensure!(files::visible_path(path), "path excluded");
+        ensure!(!paths.contains(&path), "duplicate path");
+        paths.push(path);
+    }
+    let index = Index::for_files(root, &paths)?;
+    let changes = edits
+        .iter()
+        .map(|edit| {
+            index
+                .prepare(edit)
+                .with_context(|| format!("cannot prepare {}", edit.path))
+        })
+        .collect::<Result<Vec<_>>>()?;
+    publish(&index, &changes, apply)?;
+    let files = changes
+        .iter()
+        .map(|change| change.receipt(apply))
+        .collect::<Vec<_>>();
+    Ok(json!({"applied":apply,"files":files,
+        "note":"Checks all targets before changing any. Each replacement is atomic. Other processes can observe intermediate states. Inspect the worktree after an interruption."}))
+}
+
+struct Prepared<'a> {
+    edit: &'a Edit,
+    parent: File,
+    name: &'a str,
+    original: File,
+    before: Metadata,
+    text: String,
+    lines: Vec<usize>,
+}
+
+impl Prepared<'_> {
+    fn receipt(&self, applied: bool) -> Value {
+        json!({"path":self.edit.path,"applied":applied,"before_sha256":self.edit.expected_sha256,
+        "after_sha256":files::digest(&self.text),"original_lines":self.lines,"bytes":self.text.len()})
+    }
+}
+
+fn publish(index: &Index, changes: &[Prepared<'_>], apply: bool) -> Result<()> {
+    if !apply {
+        return Ok(());
+    }
+    let _locks = changes
+        .iter()
+        .map(|c| EditLock::acquire(&c.original))
+        .collect::<Result<Vec<_>>>()?;
+    stage::commit(index, changes)
 }
 
 impl Index {
     pub fn edit(&self, input: Value, apply: bool) -> Result<Value> {
         let edit: Edit = serde_json::from_value(input)?;
+        let change = self.prepare(&edit)?;
+        publish(self, std::slice::from_ref(&change), apply)?;
+        Ok(change.receipt(apply))
+    }
+
+    fn prepare<'a>(&self, edit: &'a Edit) -> Result<Prepared<'a>> {
         let path = edit.path.as_str();
         ensure!(self.contains(path), "file is not in the project inventory");
-        let (dir, name) = match path.rsplit_once('/') {
+        let (parent, name) = match path.rsplit_once('/') {
             Some((parent, name)) => (files::open_relative(&self.root, parent, true)?, name),
             None => (self.root.try_clone()?, path),
         };
-        let original = files::open_relative(&dir, name, false)?;
-        let _original_lock = apply.then(|| EditLock::acquire(&original)).transpose()?;
-        let meta = original.metadata()?;
+        let original = files::open_relative(&parent, name, false)?;
+        let before = original.metadata()?;
         ensure!(
-            meta.is_file() && meta.len() <= MAX_FILE_BYTES as u64 && meta.nlink() == 1,
+            before.is_file() && before.len() <= MAX_FILE_BYTES as u64 && before.nlink() == 1,
             "requires a regular source file with one link"
         );
         ensure!(
-            meta.mode() & 0o7200 == 0o200,
+            before.mode() & 0o7200 == 0o200,
             "special mode or read-only file"
         );
         let source = read(&original)?;
@@ -175,65 +249,14 @@ impl Index {
             "file changed, refresh file_context"
         );
         let (text, lines) = replace(&source, &edit.changes)?;
-        if apply {
-            ensure!(plain_file(&original)?, "file has extended attributes");
-            let temp = format!("{}{}", files::EDIT_PREFIX, uuid::Uuid::new_v4());
-            let file = File::from(fs::openat(
-                &dir,
-                &temp,
-                OFlags::CREATE | OFlags::EXCL | OFlags::WRONLY | OFlags::CLOEXEC | OFlags::NOFOLLOW,
-                Mode::from_raw_mode(0o600),
-            )?);
-            let publish = || -> Result<EditLock<'_>> {
-                let lock = EditLock::acquire(&file)?;
-                ensure!(plain_file(&file)?, "new file inherited extended attributes");
-                let dest = file.metadata()?;
-                ensure!(
-                    meta.uid() == dest.uid() && meta.gid() == dest.gid(),
-                    "cannot preserve ownership"
-                );
-                (&file).write_all(text.as_bytes())?;
-                file.set_permissions(Permissions::from_mode(meta.mode() & 0o777))?;
-                file.sync_all()?;
-                let current = files::open_relative(&self.root, path, false)?;
-                ensure!(
-                    same(&meta, &current.metadata()?) && read(&current)? == source,
-                    "file changed during edit"
-                );
-                fs::renameat_with(&dir, &temp, &dir, name, RenameFlags::EXCHANGE)?;
-                Ok(lock)
-            };
-            let _successor_lock = publish().inspect_err(|_| {
-                let _ = fs::unlinkat(&dir, &temp, AtFlags::empty());
-            })?;
-            // An uncooperative writer may have raced the final check. Keep its
-            // displaced bytes for recovery rather than deleting the other edit.
-            let check = || -> Result<()> {
-                let old = File::from(fs::openat(
-                    &dir,
-                    &temp,
-                    OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::CLOEXEC | OFlags::NONBLOCK,
-                    Mode::empty(),
-                )?);
-                let current = files::open_relative(&self.root, path, false)?;
-                ensure!(
-                    same(&meta, &old.metadata()?)
-                        && read(&old)? == source
-                        && same(&file.metadata()?, &current.metadata()?)
-                        && read(&current)? == text,
-                    "concurrent edit"
-                );
-                dir.sync_all()?;
-                fs::unlinkat(&dir, &temp, AtFlags::empty())?;
-                Ok(())
-            };
-            check().with_context(||format!("review {path} before continuing, displaced file retained as {temp} alongside it"))?;
-            dir.sync_all()
-                .context("file changed, directory sync failed")?;
-        }
-        Ok(
-            json!({"path":path,"applied":apply,"before_sha256":edit.expected_sha256,
-            "after_sha256":files::digest(&text),"original_lines":lines,"bytes":text.len()}),
-        )
+        Ok(Prepared {
+            edit,
+            parent,
+            name,
+            original,
+            before,
+            text,
+            lines,
+        })
     }
 }
