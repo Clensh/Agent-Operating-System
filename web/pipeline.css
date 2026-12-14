@@ -39,7 +39,7 @@
 .pipeline .section-title strong { color:var(--failed); font-weight:600 }
 .pipeline .text { margin-top:4px }
 .ci-name small { margin-left:9px; font-size:13px; color:var(--muted); overflow-wrap:anywhere }
-.ci-name { min-width:0 }
+.ci-name { min-width:0; text-wrap:balance }
 .ci-state.failed { font-weight:620 }
 #ci-log { margin:17px 0; min-width:0 }
 #ci-log>div { display:flex; justify-content:space-between; align-items:center; min-height:32px; gap:8px; margin-bottom:6px }

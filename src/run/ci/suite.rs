@@ -187,6 +187,7 @@ impl Execution<'_, '_> {
             )
             .await?;
         let elapsed = start.elapsed();
+        let fixture = seed.map(Seed::finish).transpose()?;
         let learned = times
             .as_ref()
             .is_some_and(|(_, _, old)| !old.costs_ms.is_empty());
@@ -208,8 +209,8 @@ impl Execution<'_, '_> {
         let mut page = outcomes.finish(&cases, setup, elapsed, lanes.increases, learned);
         page["suite"]["io_recoveries"] = json!(lanes.recoveries);
         page["suite"]["paired"] = json!(ready.paired);
-        if let Some(seed) = seed {
-            page["suite"]["fixture"] = seed.report();
+        if let Some(fixture) = fixture {
+            page["suite"]["fixture"] = fixture;
         }
         if let Some(scratch) = scratch {
             page["scratch"] = json!(scratch.backend());
@@ -233,6 +234,9 @@ impl Execution<'_, '_> {
             live.groups(self.index, cases.len(), 0, 0, None, None);
         }
         loop {
+            if let Some(seed) = seed {
+                seed.check()?;
+            }
             let waiting = ready.len() > 0 && Instant::now() < self.deadline;
             if waiting {
                 // A completion can coincide with a sampling deadline. The

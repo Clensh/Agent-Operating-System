@@ -67,10 +67,12 @@ function groupSummary(step,elapsed) {
   const detail=slow && Number.isFinite(slow.elapsed_us)
     ? `Slowest ${slow.id} ${timing(Math.ceil(slow.elapsed_us/1000))}`+
       (slow.cpu_ms>0 ? ` (${timing(slow.cpu_ms)} CPU)` : '') : '';
+  const fixture=data.fixture;
+  const kind=fixture?.read_only ? (fixture.shared?'shared read-only ':'private read-only ') : '';
   return [
     failure,
     step.state==='failed' && `${data.passed}/${data.groups} groups passed`,
-    count,Number.isFinite(data.fixture?.setup_ms) && `${timing(data.fixture.setup_ms)} fixture`,
+    count,Number.isFinite(fixture?.setup_ms) && `${timing(fixture.setup_ms)} ${kind}fixture`,
     Number.isFinite(data.execution_ms) && `${timing(data.execution_ms)} execution`,!failure && detail
   ].filter(Boolean).join(' · ');
 }

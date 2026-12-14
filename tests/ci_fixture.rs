@@ -110,6 +110,98 @@ fn ram_fixtures_charge_the_source_and_every_concurrent_copy() {
     }
 }
 
+fn read_only(check: &str) -> Value {
+    let mut recipe = pipeline(r#"echo built >> builds; cp expected "$AOS_FIXTURE""#, check);
+    let test = &mut recipe["steps"][0];
+    test["suite"]["fixture"]["read_only"] = json!(true);
+    test["suite"]["fixture"]["scratch"] = json!(true);
+    test["scratch_mib"] = json!(2);
+    recipe
+}
+
+#[test]
+fn read_only_groups_see_fresh_data_and_release_their_input() {
+    let home = workspace();
+    let root = home.path().join("repo");
+    let cache = home.path().join("cache");
+    ci::write(
+        &root,
+        read_only(
+            r#"cmp expected "$AOS_FIXTURE"
+               test -n "$(find "$AOS_FIXTURE" -type f -perm 0400 -print)"
+               echo "$AOS_FIXTURE" >> paths"#,
+        ),
+    );
+    let plan = ci::invoke(&root, &["plan"], true);
+    assert_eq!(plan["steps"][0]["suite"]["read_only"], true);
+    assert!(!root.join("builds").exists());
+    for bytes in [b"one".as_slice(), b"second version"] {
+        fs::write(root.join("expected"), bytes).unwrap();
+        let data = ci::with_cache(&root, &cache, &["run"], true);
+        let fixture = &data["steps"][0]["suite"]["fixture"];
+        assert_eq!(fixture["read_only"], true);
+        let shared = cfg!(target_os = "linux");
+        assert_eq!(fixture["shared"], shared);
+        let copies = if shared { 1 } else { 5 };
+        assert_eq!(fixture["copies"], copies);
+        assert_eq!(fixture["bytes"], bytes.len());
+        let paths = fs::read_to_string(root.join("paths")).unwrap();
+        assert_eq!(paths.lines().count(), 5);
+        assert_eq!(paths.lines().collect::<HashSet<_>>().len(), copies);
+        assert!(paths.lines().all(|p| !Path::new(p).exists()));
+        fs::remove_file(root.join("paths")).unwrap();
+    }
+    assert_eq!(
+        fs::read_to_string(root.join("builds")).unwrap(),
+        "built\nbuilt\n"
+    );
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn changing_and_restoring_a_shared_input_cannot_verify_the_suite() {
+    let home = workspace();
+    let root = home.path().join("repo");
+    let cache = home.path().join("cache");
+    fs::create_dir(&root).unwrap();
+    fs::write(root.join("expected"), "before").unwrap();
+    for change in [
+        r#"chmod 600 "$AOS_FIXTURE"; printf change > "$AOS_FIXTURE"
+           printf before > "$AOS_FIXTURE"; chmod 400 "$AOS_FIXTURE""#,
+        r#"mv "$AOS_FIXTURE" "$AOS_FIXTURE.swap"; mv "$AOS_FIXTURE.swap" "$AOS_FIXTURE""#,
+        r#"touch "$AOS_FIXTURE-wal"; rm "$AOS_FIXTURE-wal""#,
+    ] {
+        let mut recipe = read_only(&format!(
+            r#"cmp expected "$AOS_FIXTURE"
+               if test "$1" = 0; then {change}; echo done > attempted; else touch later; fi"#
+        ));
+        // Exercise two successive monitored inputs in a single worker. The
+        // second has to see new bytes and catch its own first mutation.
+        let mut first =
+            read_only(r#"read -r x < "$AOS_FIXTURE"; test "$x" = other"#)["steps"][0].take();
+        first["id"] = json!("first");
+        first["suite"]["fixture"]["argv"] = json!(["sh", "-ec", r#"echo other > "$AOS_FIXTURE""#]);
+        let step = &mut recipe["steps"][0];
+        step["after"] = json!(["first"]);
+        step["suite"]["max_parallelism"] = json!(1);
+        recipe["steps"].as_array_mut().unwrap().insert(0, first);
+        ci::write(&root, recipe);
+        let v = ci::with_cache(&root, &cache, &["run", "--fresh"], false);
+        assert_eq!(v["steps"][0]["suite"]["fixture"]["shared"], true, "{v}");
+        assert!(root.join("attempted").is_file(), "{v}");
+        assert!(
+            v["steps"][1]
+                .to_string()
+                .contains("read-only fixture changed"),
+            "{v}"
+        );
+        assert_eq!(v["steps"][2]["blocked_by"], "integration");
+        assert!(!root.join("complete").exists());
+        assert!(!root.join("later").exists());
+        fs::remove_file(root.join("attempted")).unwrap();
+    }
+}
+
 #[test]
 fn bad_fixture_never_starts_a_consumer_or_publishes_data() {
     let home = workspace();

@@ -55,11 +55,20 @@ pub(crate) fn summary(page: &Value) -> String {
                 get(suite, "discovery_ms"),
                 get(suite, "execution_ms")
             );
-            if let Some(ms) = suite["fixture"]["setup_ms"].as_u64() {
+            let fixture = &suite["fixture"];
+            if let Some(ms) = fixture["setup_ms"].as_u64() {
+                let kind = if fixture["shared"] == true {
+                    "shared read-only "
+                } else if fixture["read_only"] == true {
+                    "private read-only "
+                } else {
+                    ""
+                };
                 let _ = write!(
                     log,
-                    "  {ms} ms fixture  {} clones",
-                    get(&suite["fixture"], "reflinks")
+                    "  {ms} ms {kind}fixture  copies {}  clones {}",
+                    get(fixture, "copies"),
+                    get(fixture, "reflinks")
                 );
             }
             if let Some(n) = suite["reported_tests"].as_u64() {

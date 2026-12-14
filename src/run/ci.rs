@@ -90,7 +90,8 @@ pub(crate) fn preview(root: &Path, base: Option<&str>, worker: bool) -> Result<V
     result["steps"] = json!(request.pipeline.plan.steps.iter().zip(&request.pipeline.recipes)
         .map(|(s,r)|json!({"id":s.id,"runner":r.runner.map(|t|t.name().trim_start_matches("test_")),
         "estimate_ms":r.estimate_ms,"observed_ms":r.observed_ms,
-        "suite":r.suite.as_ref().map(|spec|json!({"cases":spec.len(),"dynamic":spec.len().is_none(),"fixture":spec.has_fixture()})),
+        "suite":r.suite.as_ref().map(|spec|json!({"cases":spec.len(),"dynamic":spec.len().is_none(),
+            "fixture":spec.has_fixture(),"read_only":spec.read_only()})),
         "after":s.after,"prepare":r.prepare.is_some(),"scratch_mib":r.scratch_mib,"auto_threads":r.elastic,"inputs":r.inputs.len()})).collect::<Vec<_>>());
     Ok(request.describe(result))
 }

@@ -58,6 +58,10 @@ impl Suite {
         self.fixture.is_some()
     }
 
+    pub fn read_only(&self) -> bool {
+        self.fixture.as_ref().is_some_and(|f| f.read_only)
+    }
+
     pub fn len(&self) -> Option<usize> {
         self.cases.as_ref().map(Vec::len)
     }

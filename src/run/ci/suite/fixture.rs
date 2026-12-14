@@ -1,6 +1,8 @@
-//! Build a deterministic input once per run, then give every independent
-//! group its own writable inode. A seed is never published or reused.
+//! Build a deterministic input once per run. Writable copies are private.
+//! Readers can share a monitored copy. No consumer gets the producer's file.
 mod seed_file;
+#[cfg(target_os = "linux")]
+mod shared;
 mod zeros;
 use super::{Execution, Scratch, execute, program};
 use crate::{
@@ -17,7 +19,7 @@ use serde_json::{Value, json};
 use std::{
     cell::Cell,
     fs::{self, File},
-    os::unix::fs::{MetadataExt, PermissionsExt},
+    os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt},
     path::PathBuf,
     sync::Arc,
     time::{Duration, Instant},
@@ -34,6 +36,8 @@ pub(super) struct Spec {
     max_mib: u64,
     #[serde(default)]
     scratch: bool,
+    #[serde(default)]
+    pub(in crate::run::ci) read_only: bool,
 }
 
 impl Spec {
@@ -51,10 +55,18 @@ impl Spec {
     }
 }
 
+enum Source {
+    Private(Arc<SeedFile>),
+    #[cfg(target_os = "linux")]
+    Shared(shared::Guard),
+}
+
 pub(super) struct Seed {
+    source: Source,
     work: Cache,
     scratch_copies: Option<usize>,
-    source: Arc<SeedFile>,
+    bytes: u64,
+    read_only: bool,
     skipped_bytes: Cell<u64>,
     setup: Duration,
     forks: Cell<u64>,
@@ -62,9 +74,10 @@ pub(super) struct Seed {
     fork_time: Cell<Duration>,
 }
 
-pub(super) struct PrivateFile(TempDir);
+#[derive(Clone)]
+pub(super) struct Input(Arc<TempDir>);
 
-impl PrivateFile {
+impl Input {
     pub fn path(&self) -> PathBuf {
         self.0.path().join(NAME)
     }
@@ -134,34 +147,77 @@ impl Seed {
         // Consumers can only be given a fresh copy. The unlinked seed stays
         // open read-only until the last in-flight copy has completed.
         fs::remove_file(path)?;
-        Ok(Self {
+        let mut seed = Self {
             work,
             scratch_copies,
-            source: Arc::new(SeedFile::new(source, bytes, memory.is_some() && groups > 1)),
+            source: Source::Private(Arc::new(SeedFile::new(
+                source,
+                bytes,
+                memory.is_some() && groups > 1,
+            ))),
+            bytes,
+            read_only: spec.read_only,
             skipped_bytes: Cell::new(0),
-            setup: start.elapsed(),
+            setup: Duration::ZERO,
             forks: Cell::new(0),
             cloned: Cell::new(0),
             fork_time: Cell::default(),
-        })
+        };
+        // Never share a path without its watches. If this host cannot
+        // provide them, each group still gets a read-only private copy.
+        #[cfg(target_os = "linux")]
+        if spec.read_only
+            && groups > 1
+            && let Some(guard) = shared::Guard::watch(seed.fork(task.deadline).await?, bytes)
+        {
+            // Drop the unlinked source immediately. Consumer count no
+            // longer determines the space needed for fixture data.
+            seed.source = Source::Shared(guard);
+        }
+        seed.setup = start.elapsed();
+        Ok(seed)
     }
 
     pub fn max_copies(&self) -> Option<usize> {
-        self.scratch_copies
+        self.scratch_copies.filter(|_| !self.shared())
     }
 
-    pub async fn fork(&self, deadline: Instant) -> Result<PrivateFile> {
+    fn shared(&self) -> bool {
+        !matches!(self.source, Source::Private(_))
+    }
+
+    pub fn check(&self) -> Result<()> {
+        #[cfg(target_os = "linux")]
+        if let Source::Shared(guard) = &self.source {
+            ensure!(
+                guard.unchanged(),
+                "read-only fixture changed or monitoring was lost"
+            );
+        }
+        Ok(())
+    }
+
+    pub async fn fork(&self, deadline: Instant) -> Result<Input> {
+        let source = match &self.source {
+            Source::Private(file) => file.clone(),
+            #[cfg(target_os = "linux")]
+            Source::Shared(guard) => return Ok(guard.input.clone()),
+        };
         let start = Instant::now();
-        let file = PrivateFile(self.work.sandbox()?);
-        let source = self.source.clone();
+        let file = Input(Arc::new(self.work.sandbox()?));
         let bytes = source.bytes;
         let memory = self.scratch_copies.is_some();
+        let mode = if self.read_only { 0o400 } else { 0o600 };
         // A filesystem without reflinks may have to read the entire seed.
         // Leave the worker free to cancel commands and drain child output.
         let copy = tokio::task::spawn_blocking(move || -> Result<_> {
             require_space(&file.0, bytes, memory)?;
-            let dest = File::create_new(file.path())?;
-            dest.set_permissions(fs::Permissions::from_mode(0o600))?;
+            let dest = File::options()
+                .create_new(true)
+                .write(true)
+                .mode(mode)
+                .open(file.path())?;
+            dest.set_permissions(fs::Permissions::from_mode(mode))?;
             let cloned = !memory && cache::reflink(&source.file, &dest);
             let skipped = if cloned {
                 0
@@ -181,12 +237,21 @@ impl Seed {
         Ok(file)
     }
 
-    pub fn report(&self) -> Value {
-        json!({"setup_ms":self.setup.as_millis(),"bytes":self.source.bytes,
+    pub fn finish(self) -> Result<Value> {
+        let report = json!({"setup_ms":self.setup.as_millis(),"bytes":self.bytes,
+               "read_only":self.read_only,"shared":self.shared(),
                "hole_bytes":self.skipped_bytes.get(),
                "copies":self.forks.get(),"reflinks":self.cloned.get(),
                "scratch":self.scratch_copies.is_some(),
-               "sum_copy_us":self.fork_time.get().as_micros()})
+               "sum_copy_us":self.fork_time.get().as_micros()});
+        #[cfg(target_os = "linux")]
+        if let Source::Shared(guard) = self.source {
+            ensure!(
+                guard.retire(),
+                "read-only fixture changed or monitoring was lost"
+            );
+        }
+        Ok(report)
     }
 }
 

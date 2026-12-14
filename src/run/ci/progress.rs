@@ -37,6 +37,10 @@ struct Slowest {
 #[derive(Serialize, Deserialize)]
 struct FixtureTime {
     setup_ms: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    read_only: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    shared: Option<bool>,
 }
 
 #[derive(Default, Serialize, Deserialize)]

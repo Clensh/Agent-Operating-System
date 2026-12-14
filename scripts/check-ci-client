@@ -125,6 +125,20 @@ def check(home, binary):
             report = run(None)
             if not re.search(r" ms execution · 5 tests reported · slowest (first|second) \d+ ms",report):
                 raise RuntimeError("no per-suite result received")
+            suite["fixture"] = {
+                "argv": ["sh", "-ec", 'echo ready > "$AOS_FIXTURE"'],
+                "max_mib": 1,
+                "read_only": True,
+            }
+            suite["cases"][0]["argv"] = [
+                "sh", "-ec", 'read value < "$AOS_FIXTURE"; test "$value" = ready; echo "# pass 3"'
+            ]
+            file.write_text(json.dumps(config))
+            report = run(None)
+            mode = "shared" if sys.platform == "linux" else "private"
+            if f" ms {mode} read-only fixture" not in report:
+                raise RuntimeError("the Mac client did not report how the input was supplied")
+            del suite["fixture"]
             suite["cases"][0] = {
                 "id": "bad",
                 "argv": ["sh", "-ec", "echo private-diagnostic >&2; exit 9"],

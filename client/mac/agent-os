@@ -123,7 +123,10 @@ def report_steps(steps, previous):
                 metrics += f" · {suite['reported_tests']} tests reported"
             fixture = suite.get("fixture") or {}
             if type(fixture.get("setup_ms")) is int:
-                metrics += f" · {fixture['setup_ms']} ms fixture"
+                kind = ""
+                if fixture.get("read_only") is True:
+                    kind = "shared read-only " if fixture.get("shared") is True else "private read-only "
+                metrics += f" · {fixture['setup_ms']} ms {kind}fixture"
             slow = suite.get("slowest") or {}
             if (not failed and suite.get("groups", 0) > 1
                     and re.fullmatch(r"[A-Za-z0-9._-]{1,48}", slow.get("id", ""))
