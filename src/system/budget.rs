@@ -7,6 +7,9 @@ use std::{fs, path::Path};
 #[derive(Debug, Clone, Copy, Serialize)]
 pub(crate) struct Budget {
     pub cpu_millicores: usize,
+    /// CI can share a fractional core across runnable tasks. Reservations
+    /// expressed in millicores always use the precise quota above.
+    pub share_cpu_remainder: bool,
     pub memory_available_bytes: Option<u64>,
     pub task_slots: Option<u64>,
     pub memory_pressure_10s: f64,
@@ -17,7 +20,7 @@ pub(crate) struct Budget {
     pub command_memory_mib: Option<u64>,
 }
 
-fn affinity() -> usize {
+pub(super) fn affinity() -> usize {
     #[cfg(target_os = "linux")]
     if let Ok(set) = rustix::thread::sched_getaffinity(None) {
         return (set.count() as usize).max(1);
@@ -27,11 +30,11 @@ fn affinity() -> usize {
 
 impl Budget {
     pub fn local() -> Self {
-        Self::sample(8, Limits::current())
+        Self::sample(8, Limits::current(), false)
     }
 
     pub fn ci() -> Self {
-        Self::sample(64, Limits::current())
+        Self::sample(64, Limits::current(), true)
     }
 
     pub fn worker() -> Self {
@@ -42,10 +45,10 @@ impl Budget {
         limits.memory_pressure = limits
             .memory_pressure
             .max(pressure(Path::new("/proc/pressure/memory")));
-        Self::sample(64, limits)
+        Self::sample(64, limits, true)
     }
 
-    fn sample(ceiling: usize, limits: Limits) -> Self {
+    fn sample(ceiling: usize, limits: Limits, share: bool) -> Self {
         let host = fs::read_to_string("/proc/meminfo").ok().and_then(|s| {
             let line = s.lines().find(|line| line.starts_with("MemAvailable:"))?;
             line.split_whitespace()
@@ -54,15 +57,21 @@ impl Budget {
                 .ok()?
                 .checked_mul(1024)
         });
-        Self::with_ceiling(limits, host, affinity(), ceiling)
+        Self::with_ceiling(limits, host, affinity(), ceiling, share)
     }
 
     #[cfg(test)]
     fn compute(l: Limits, host: Option<u64>, cores: usize) -> Self {
-        Self::with_ceiling(l, host, cores, 8)
+        Self::with_ceiling(l, host, cores, 8, false)
     }
 
-    fn with_ceiling(l: Limits, host: Option<u64>, cores: usize, ceiling: usize) -> Self {
+    fn with_ceiling(
+        l: Limits,
+        host: Option<u64>,
+        cores: usize,
+        ceiling: usize,
+        share: bool,
+    ) -> Self {
         let cpu_millicores = l.millicores.unwrap_or(usize::MAX).min(cores * 1000);
         let memory_available_bytes = host.into_iter().chain(l.memory).min();
         // Leave some space for other activity even if only the host has a cap.
@@ -77,22 +86,26 @@ impl Budget {
             .tasks
             .map_or(usize::MAX, |n| n.saturating_sub(2) as usize / 4);
         let pressure = l.memory_pressure > 2. || l.io_pressure > 5.;
-        let cap = |n: usize, mib| {
+        let share_cpu_remainder =
+            share && cpu_millicores > 1000 && !cpu_millicores.is_multiple_of(1000) && !pressure;
+        let cap = |n: usize, mib, lanes: usize| {
             let slots = memory.map_or(n, |size| (size / mib) as usize);
             let ceiling = if pressure { 1 } else { n };
-            (cpu_millicores / 1000)
-                .min(slots)
-                .min(max_procs)
-                .clamp(1, ceiling)
+            lanes.min(slots).min(max_procs).clamp(1, ceiling)
         };
         Self {
             cpu_millicores,
+            share_cpu_remainder,
             memory_available_bytes,
             task_slots: l.tasks,
             memory_pressure_10s: l.memory_pressure,
             io_pressure_10s: l.io_pressure,
-            read_parallelism: cap(4, 48),
-            command_parallelism: cap(ceiling, 128),
+            read_parallelism: cap(4, 48, cpu_millicores / 1000),
+            command_parallelism: cap(
+                ceiling,
+                128,
+                cpu_millicores / 1000 + usize::from(share_cpu_remainder),
+            ),
             // Even explicitly tiny I/O reservations need process space.
             hinted_parallelism: max_procs
                 .min(memory.map_or(ceiling, |n| (n / 16) as usize))

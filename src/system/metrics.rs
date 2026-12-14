@@ -58,7 +58,7 @@ impl Metrics {
         // Cgroup weights protect interactive work when it becomes runnable.
         let cpu_jobs = self.cores;
         let threads = self.build_tasks.map_or(64, |n| (n / 12) as usize);
-        let quota = self.build_millicores.map_or(64, |m| m / 1000);
+        let quota = self.build_millicores.map_or(64, |m| m.div_ceil(1000));
         let slots = cpu_jobs.min(memory_jobs as usize).min(threads).min(quota);
         if self.memory_pressure > 2. || self.io_pressure > 5. {
             slots.div_ceil(2).clamp(1, 8)
@@ -211,6 +211,8 @@ mod tests {
         assert!(m.restriction().is_none());
         assert_eq!(m.parallelism(), 2);
         m.build_millicores = Some(1500);
+        assert_eq!(m.parallelism(), 2);
+        m.build_millicores = Some(500);
         assert_eq!(m.parallelism(), 1);
         m.build_millicores = None;
         m.cores = 24;

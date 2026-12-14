@@ -100,7 +100,7 @@ impl Limits {
 }
 
 pub(crate) fn build_cap() -> usize {
-    let cpus = std::thread::available_parallelism().map_or(1, |v| v.get());
+    let cpus = super::budget::affinity();
     let configured = std::env::var("CARGO_BUILD_JOBS")
         .ok()
         .and_then(|s| s.parse().ok())

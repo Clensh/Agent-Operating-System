@@ -39,6 +39,10 @@ impl Step {
         Ok(())
     }
 
+    fn automatic_cpu(&self) -> bool {
+        self.cpu_millicores.is_none() && self.threads.is_none()
+    }
+
     fn cpu(&self, available: usize) -> usize {
         self.cpu_millicores
             .unwrap_or_else(|| match self.threads.unwrap_or(1) {
@@ -166,12 +170,24 @@ impl<'a> Pool<'a> {
         self.active_at_sample.clone_from(&self.active);
     }
 
+    // A kernel quota limits CPU time, not the number of runnable tasks.
+    // Backfill the fraction only when no step has promised a CPU reservation.
+    fn capacity(&self, automatic: bool) -> usize {
+        let n = self.initial.cpu_millicores.min(self.current.cpu_millicores);
+        if automatic && self.initial.share_cpu_remainder && self.current.share_cpu_remainder {
+            n.next_multiple_of(1000)
+        } else {
+            n
+        }
+    }
+
     pub fn fits(&self, next: &Step) -> bool {
         let now = self.current;
         if self.active.len() >= self.limit.min(self.plan.concurrency(now)) {
             return false;
         }
-        let available = self.initial.cpu_millicores.min(now.cpu_millicores);
+        let available = self.capacity(false);
+        let mut automatic = next.automatic_cpu();
         let mut cpu = next.cpu(available);
         // Keep a single unestimated step possible in a small container.
         let mut total = Reservation::for_step(next, if self.active.is_empty() { 0 } else { 128 });
@@ -183,6 +199,7 @@ impl<'a> Pool<'a> {
             if next.exclusive.is_some() && next.exclusive == step.exclusive {
                 return false;
             }
+            automatic &= step.automatic_cpu();
             cpu += step.cpu(available) + 1000 * self.extra[idx];
             let cost = self.cost(idx);
             total.add(cost);
@@ -190,7 +207,7 @@ impl<'a> Pool<'a> {
                 fresh.add(cost);
             }
         }
-        cpu <= available && total.fits(self.initial) && fresh.fits(now)
+        cpu <= self.capacity(automatic) && total.fits(self.initial) && fresh.fits(now)
     }
 
     /// Distribute whole spare cores only after all ready steps have reserved
@@ -200,7 +217,11 @@ impl<'a> Pool<'a> {
             return;
         }
         let budget = self.current;
-        let cpu = budget.cpu_millicores.min(self.initial.cpu_millicores);
+        let cpu = self.capacity(
+            self.active
+                .iter()
+                .all(|&i| self.plan.steps[i].automatic_cpu()),
+        );
         let mut room = cpu;
         let mut total = Reservation {
             memory_mib: 0,
@@ -283,99 +304,5 @@ impl<'a> Pool<'a> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn combine_thread_reservations_and_share_new_headroom_once() {
-        let plan: Plan = serde_json::from_value(json!({"parallelism":4,"steps":[
-            {"id":"a","argv":["make"],"threads":6,"memory_mib":1024},
-            {"id":"b","argv":["make"],"threads":6,"memory_mib":1024},
-            {"id":"c","argv":["lint"],"threads":2,"memory_mib":384},
-            {"id":"d","argv":["lint"],"threads":2,"memory_mib":384}
-        ]}))
-        .unwrap();
-        let limit = Budget {
-            cpu_millicores: 16_000,
-            hinted_parallelism: 4,
-            command_memory_mib: Some(4096),
-            task_slots: Some(10),
-            ..Budget::local()
-        };
-        let mut pool = Pool::new(&plan, limit).unwrap();
-        pool.active.push(0);
-        assert!(!pool.fits(&plan.steps[1]));
-        pool.refresh(Budget {
-            command_memory_mib: Some(512),
-            task_slots: Some(4),
-            ..limit
-        });
-        assert!(pool.fits(&plan.steps[2]));
-        pool.active.push(2);
-        assert!(!pool.fits(&plan.steps[3]));
-        pool.refresh(Budget {
-            command_memory_mib: Some(512),
-            task_slots: Some(2),
-            ..limit
-        });
-        assert!(pool.fits(&plan.steps[3]));
-    }
-
-    #[test]
-    fn explicit_io_reservations_fill_fractional_cpu_without_displacing_a_build() {
-        let plan: Plan = serde_json::from_value(json!({"parallelism":8,"steps":[
-            {"id":"a","argv":["true"],"cpu_millicores":100,"memory_mib":16},
-            {"id":"b","argv":["true"],"cpu_millicores":120,"memory_mib":32},
-            {"id":"c","argv":["true"],"cpu_millicores":100,"memory_mib":16},
-            {"id":"d","argv":["true"]}
-        ]}))
-        .unwrap();
-        let limit = Budget {
-            cpu_millicores: 250,
-            command_parallelism: 1,
-            hinted_parallelism: 4,
-            command_memory_mib: Some(70),
-            task_slots: Some(28),
-            ..Budget::local()
-        };
-        let mut pool = Pool::new(&plan, limit).unwrap();
-        pool.active.push(0);
-        assert!(pool.fits(&plan.steps[1]));
-        pool.current.hinted_parallelism = 1;
-        assert!(!pool.fits(&plan.steps[1]));
-        let result = Pool::new(&plan, limit)
-            .unwrap()
-            .preview(&vec![vec![]; 4])
-            .unwrap();
-        assert_eq!(result["waves"], json!([["a", "b"], ["c"], ["d"]]));
-    }
-
-    #[test]
-    fn backfill_small_steps_and_recheck_spare_memory() {
-        let plan: Plan = serde_json::from_value(json!({"parallelism":4,"steps":[
-            {"id":"compile","argv":["cargo","build"],"threads":3,"memory_mib":2000},
-            {"id":"link","argv":["cc"],"threads":1,"memory_mib":512},
-            {"id":"fmt","argv":["cargo","fmt"],"memory_mib":128}
-        ]}))
-        .unwrap();
-        let limit = Budget {
-            cpu_millicores: 4000,
-            command_parallelism: 4,
-            hinted_parallelism: 8,
-            command_memory_mib: Some(2304),
-            task_slots: Some(128),
-            ..Budget::local()
-        };
-        let mut pool = Pool::new(&plan, limit).unwrap();
-        pool.active.push(0);
-        assert!(!pool.fits(&plan.steps[1]));
-        assert!(pool.fits(&plan.steps[2]));
-        pool.current.command_memory_mib = Some(80);
-        assert!(!pool.fits(&plan.steps[2]));
-        assert!(Pool::new(&plan, pool.current).is_err());
-        let preview = Pool::new(&plan, limit)
-            .unwrap()
-            .preview(&[vec![], vec![], vec![]])
-            .unwrap();
-        assert_eq!(preview["waves"], json!([["compile", "fmt"], ["link"]]));
-    }
-}
+#[path = "admission_tests.rs"]
+mod tests;

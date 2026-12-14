@@ -1,0 +1,132 @@
+use super::*;
+#[test]
+fn combine_thread_reservations_and_share_new_headroom_once() {
+    let plan: Plan = serde_json::from_value(json!({"parallelism":4,"steps":[
+        {"id":"a","argv":["make"],"threads":6,"memory_mib":1024},
+        {"id":"b","argv":["make"],"threads":6,"memory_mib":1024},
+        {"id":"c","argv":["lint"],"threads":2,"memory_mib":384},
+        {"id":"d","argv":["lint"],"threads":2,"memory_mib":384}
+    ]}))
+    .unwrap();
+    let limit = Budget {
+        cpu_millicores: 16_000,
+        hinted_parallelism: 4,
+        command_memory_mib: Some(4096),
+        task_slots: Some(10),
+        ..Budget::local()
+    };
+    let mut pool = Pool::new(&plan, limit).unwrap();
+    pool.active.push(0);
+    assert!(!pool.fits(&plan.steps[1]));
+    pool.refresh(Budget {
+        command_memory_mib: Some(512),
+        task_slots: Some(4),
+        ..limit
+    });
+    assert!(pool.fits(&plan.steps[2]));
+    pool.active.push(2);
+    assert!(!pool.fits(&plan.steps[3]));
+    pool.refresh(Budget {
+        command_memory_mib: Some(512),
+        task_slots: Some(2),
+        ..limit
+    });
+    assert!(pool.fits(&plan.steps[3]));
+}
+
+#[test]
+fn explicit_io_reservations_fill_fractional_cpu_without_displacing_a_build() {
+    let plan: Plan = serde_json::from_value(json!({"parallelism":8,"steps":[
+        {"id":"a","argv":["true"],"cpu_millicores":100,"memory_mib":16},
+        {"id":"b","argv":["true"],"cpu_millicores":120,"memory_mib":32},
+        {"id":"c","argv":["true"],"cpu_millicores":100,"memory_mib":16},
+        {"id":"d","argv":["true"]}
+    ]}))
+    .unwrap();
+    let limit = Budget {
+        cpu_millicores: 250,
+        command_parallelism: 1,
+        hinted_parallelism: 4,
+        command_memory_mib: Some(70),
+        task_slots: Some(28),
+        ..Budget::local()
+    };
+    let mut pool = Pool::new(&plan, limit).unwrap();
+    pool.active.push(0);
+    assert!(pool.fits(&plan.steps[1]));
+    pool.current.hinted_parallelism = 1;
+    assert!(!pool.fits(&plan.steps[1]));
+    let result = Pool::new(&plan, limit)
+        .unwrap()
+        .preview(&vec![vec![]; 4])
+        .unwrap();
+    assert_eq!(result["waves"], json!([["a", "b"], ["c"], ["d"]]));
+}
+
+#[test]
+fn backfill_small_steps_and_recheck_spare_memory() {
+    let plan: Plan = serde_json::from_value(json!({"parallelism":4,"steps":[
+        {"id":"compile","argv":["cargo","build"],"threads":3,"memory_mib":2000},
+        {"id":"link","argv":["cc"],"threads":1,"memory_mib":512},
+        {"id":"fmt","argv":["cargo","fmt"],"memory_mib":128}
+    ]}))
+    .unwrap();
+    let limit = Budget {
+        cpu_millicores: 4000,
+        command_parallelism: 4,
+        hinted_parallelism: 8,
+        command_memory_mib: Some(2304),
+        task_slots: Some(128),
+        ..Budget::local()
+    };
+    let mut pool = Pool::new(&plan, limit).unwrap();
+    pool.active.push(0);
+    assert!(!pool.fits(&plan.steps[1]));
+    assert!(pool.fits(&plan.steps[2]));
+    pool.current.command_memory_mib = Some(80);
+    assert!(!pool.fits(&plan.steps[2]));
+    assert!(Pool::new(&plan, pool.current).is_err());
+    let preview = Pool::new(&plan, limit)
+        .unwrap()
+        .preview(&[vec![], vec![], vec![]])
+        .unwrap();
+    assert_eq!(preview["waves"], json!([["compile", "fmt"], ["link"]]));
+}
+
+#[test]
+fn ci_uses_the_fractional_tail_without_changing_explicit_reservations() {
+    let plan: Plan = serde_json::from_value(json!({"parallelism":4,"steps":[
+        {"id":"a","argv":["make"]},
+        {"id":"b","argv":["make"]},
+        {"id":"c","argv":["lint"]},
+        {"id":"d","argv":["test"],"cpu_millicores":600},
+        {"id":"e","argv":["test"],"cpu_millicores":500}
+    ]}))
+    .unwrap();
+    let limit = Budget {
+        cpu_millicores: 1500,
+        command_parallelism: 2,
+        share_cpu_remainder: true,
+        hinted_parallelism: 4,
+        command_memory_mib: Some(640),
+        task_slots: Some(16),
+        ..Budget::local()
+    };
+    let mut pool = Pool::new(&plan, limit).unwrap();
+    pool.active.push(0);
+    assert!(pool.fits(&plan.steps[1]));
+    assert!(!pool.fits(&plan.steps[3]));
+    assert!(pool.fits(&plan.steps[4]));
+    pool.active.push(1);
+    assert!(!pool.fits(&plan.steps[2]));
+    pool.active.pop();
+    pool.refresh(Budget {
+        share_cpu_remainder: false,
+        ..limit
+    });
+    assert!(!pool.fits(&plan.steps[1]));
+    pool.refresh(limit);
+    pool.distribute(&[0], &[true; 5]);
+    assert_eq!(pool.threads(0), 2);
+    assert!(!pool.fits(&plan.steps[4]));
+}
