@@ -1,8 +1,10 @@
+mod candidates;
 use super::{
     Index, context,
     scan::{Source, Target},
 };
 use anyhow::{Result, ensure};
+use candidates::matching_lines;
 use memchr::memmem::Finder;
 use serde::Serialize;
 use std::collections::BTreeMap;
@@ -42,19 +44,26 @@ pub enum Search {
     Identifier,
 }
 
-pub(super) fn word(c: char) -> bool {
-    c == '_' || c == '$' || c.is_alphanumeric()
+/// Bytes with the high bit set stop an ASCII scan for Unicode handling.
+pub(super) fn ascii_word(byte: u8) -> bool {
+    const WORD: [bool; 256] = {
+        let mut table = [false; 256];
+        let mut i = 0;
+        while i < 256 {
+            let b = i as u8;
+            table[i] = b.is_ascii_alphanumeric() || matches!(b, b'_' | b'$');
+            i += 1;
+        }
+        table
+    };
+    WORD[byte as usize]
 }
 
-impl Search {
-    fn locate(self, q: &str, finder: &Finder, line: &str) -> Option<usize> {
-        let mut positions = finder.find_iter(line.as_bytes());
-        match self {
-            Self::Literal => positions.next(),
-            Self::Declaration => positions.next().filter(|_| context::declaration(line, q)),
-            Self::Identifier => positions
-                .find(|&i| !line[..i].ends_with(word) && !line[i + q.len()..].starts_with(word)),
-        }
+pub(super) fn word(c: char) -> bool {
+    if c.is_ascii() {
+        ascii_word(c as u8)
+    } else {
+        c.is_alphanumeric()
     }
 }
 
@@ -91,24 +100,25 @@ impl LineQuery<'_> {
         skip: usize,
         page: &mut Hits<Line>,
     ) -> Option<usize> {
-        needle.find(source.body.as_bytes())?;
         let mut recorded = false;
-        for (n, line) in source.body.lines().enumerate().skip(skip) {
-            if let Some(position) = self.kind.locate(self.text, needle, line) {
-                if page.results.len() >= self.limit.clamp(1, 80) {
-                    return Some(n);
-                }
-                if !recorded {
-                    page.file_hashes.insert(source.path.into(), source.hash());
-                    recorded = true;
-                }
-                let from = line.floor_char_boundary(position.saturating_sub(100));
-                page.results.push(Line {
-                    path: source.path.into(),
-                    line: n + 1,
-                    text: line[from..].chars().take(300).collect(),
-                });
+        let whole = self.kind == Search::Identifier;
+        for (n, line, position) in matching_lines(source.body, needle, skip, whole) {
+            if self.kind == Search::Declaration && !context::declaration(line, self.text) {
+                continue;
             }
+            if page.results.len() >= self.limit.clamp(1, 80) {
+                return Some(n);
+            }
+            if !recorded {
+                page.file_hashes.insert(source.path.into(), source.hash());
+                recorded = true;
+            }
+            let from = line.floor_char_boundary(position.saturating_sub(100));
+            page.results.push(Line {
+                path: source.path.into(),
+                line: n + 1,
+                text: line[from..].chars().take(300).collect(),
+            });
         }
         None
     }

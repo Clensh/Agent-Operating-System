@@ -1,7 +1,9 @@
 //! Locate several identifiers in one pass. Return line numbers and a digest,
 //! so callers can fetch only the excerpts they need and detect later edits.
+mod matching;
 use super::{Hits, Index, context, search};
 use anyhow::{Result, ensure};
+use matching::{Tokens, matching_spans};
 use memchr::memmem::Finder;
 use serde::Serialize;
 use std::collections::BTreeMap;
@@ -15,16 +17,10 @@ pub struct Locations {
     pub matching_lines: usize,
     pub lines: Vec<usize>,
     pub declarations: Vec<usize>,
-    #[serde(skip)]
-    last: usize,
 }
 
 impl Locations {
     fn record(&mut self, line: usize, declaration: bool) {
-        if line == self.last {
-            return;
-        }
-        self.last = line;
         self.matching_lines += 1;
         if self.lines.len() < SAMPLES {
             self.lines.push(line);
@@ -56,13 +52,13 @@ impl Index {
             "expected 1–12 symbols"
         );
         let mut needles = Vec::with_capacity(names.len());
-        let mut wanted = BTreeMap::new();
         for (i, &name) in names.iter().enumerate() {
             search::validate(name)?;
             ensure!(name.chars().all(search::word), "expected an identifier");
-            ensure!(wanted.insert(name, i).is_none(), "duplicate symbol");
+            ensure!(!names[..i].contains(&name), "duplicate symbol");
             needles.push(Finder::new(name.as_bytes()));
         }
+        let tokens = Tokens::new(names);
         self.scan(
             directory,
             &[super::scan::Target {
@@ -72,19 +68,23 @@ impl Index {
             }],
             |_, source, _, page| {
                 let (path, body, results) = (source.path, source.body, &mut page.results);
-                // Most files contain none of these identifiers. Avoid splitting
-                // them into tokens or allocating a result for each name.
-                if !needles.iter().any(|q| q.find(body.as_bytes()).is_some()) {
-                    return None;
-                }
+                // One pending span is enough to rule out absent files before
+                // allocating the per-symbol lists.
+                let mut spans = matching_spans(body, &needles).peekable();
+                spans.peek()?;
                 let mut locations: Vec<_> = names.iter().map(|_| Locations::default()).collect();
-                for (n, line) in body.lines().enumerate() {
-                    let mut declaration = None;
-                    for token in line.split(|c| !search::word(c)).filter(|t| !t.is_empty()) {
-                        if let Some(&i) = wanted.get(token) {
-                            let found =
-                                declaration.get_or_insert_with(|| context::declaration_name(line));
-                            locations[i].record(n + 1, *found == Some(token));
+                for (first, span) in spans {
+                    for (n, line) in span.lines().enumerate() {
+                        let mut bits = tokens.line_mask(line);
+                        if bits == 0 {
+                            continue;
+                        }
+                        let declaration = context::declaration_name(line);
+                        // One bit per requested name, even if it occurs repeatedly.
+                        while bits != 0 {
+                            let i = bits.trailing_zeros() as usize;
+                            locations[i].record(first + n + 1, declaration == Some(names[i]));
+                            bits &= bits - 1;
                         }
                     }
                 }
