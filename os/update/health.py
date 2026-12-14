@@ -7,7 +7,7 @@ import subprocess
 import time
 from pathlib import Path
 
-from common import CONFIG, run_agent
+from common import CONFIG, CURRENT, load, run_agent
 
 LINK = Path("/run/agent-os-link")
 
@@ -59,6 +59,10 @@ def healthy(version: str) -> None:
             status = read_socket("console.sock", "http://127.0.0.1:4710/health")
             if json.loads(status)["version"] != version:
                 raise ValueError("unexpected console version")
+            if (CURRENT / "os/runtime/tools.json").exists() and not read_socket(
+                "console.sock", "http://127.0.0.1:4710/novnc/core/rfb.js"
+            ):
+                raise ValueError("desktop client unavailable")
             if not Path("/run/agent-os-user/wakeup.sock").is_socket():
                 raise ValueError("worker unavailable")
             subprocess.run(
@@ -83,7 +87,15 @@ def healthy(version: str) -> None:
 
 
 def validate_providers() -> None:
-    for name, spec in json.loads((CONFIG / "providers.json").read_bytes()).items():
-        result = run_agent("/usr/local/bin/" + name, "--version", timeout=20)
-        if spec["version"] not in result.decode().splitlines()[0]:
-            raise RuntimeError(f"unexpected {name} version")
+    tools = load(CURRENT / "os/runtime/tools.json")
+    commands = {
+        "/usr/local/bin/" + name: spec
+        for name, spec in json.loads((CONFIG / "providers.json").read_bytes()).items()
+    }
+    if tools:
+        for name in ("gh", "git-lfs", "uv", "uvx"):
+            commands["/opt/agent-os/sdk/bin/" + name] = tools["uv" if name == "uvx" else name]
+    for binary, spec in commands.items():
+        version = run_agent(binary, "--version", timeout=20).decode().partition("\n")[0]
+        if spec["version"] not in version:
+            raise RuntimeError(f"unexpected {binary} version")

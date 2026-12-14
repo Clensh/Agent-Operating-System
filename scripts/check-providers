@@ -15,7 +15,17 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 NPM = "https://registry.npmjs.org/"
-T3 = "pingdotgg/t3code"
+PROVIDERS = {
+    "t3": ("pingdotgg/t3code", "t3-{version}-linux-x64.tar.gz"),
+    "codex": ("@openai/codex",),
+    "claude": ("@anthropic-ai/claude-code-linux-x64",),
+}
+TOOLS = {
+    "gh": ("cli/cli", "gh_{version}_linux_amd64.tar.gz"),
+    "git-lfs": ("git-lfs/git-lfs", "git-lfs-linux-amd64-v{version}.tar.gz"),
+    "uv": ("astral-sh/uv", "uv-x86_64-unknown-linux-gnu.tar.gz", ""),
+    "novnc": ("@novnc/novnc",),
+}
 
 
 def read(url: str) -> dict:
@@ -35,17 +45,20 @@ def stable(version: str) -> str:
     return version
 
 
-def t3() -> dict:
-    data = read(f"https://api.github.com/repos/{T3}/releases/latest")
-    version = stable(data["tag_name"].removeprefix("v"))
-    name = f"t3-{version}-linux-x64.tar.gz"
+def github(repo: str, template: str, prefix: str = "v") -> dict:
+    data = read(f"https://api.github.com/repos/{repo}/releases/latest")
+    tag = data["tag_name"]
+    version = stable(tag.removeprefix(prefix))
+    if tag != prefix + version:
+        raise ValueError(f"unexpected release tag for {repo}")
+    name = template.format(version=version)
     asset = next(item for item in data["assets"] if item["name"] == name)
     digest = asset.get("digest") or ""
     if data["draft"] or data["prerelease"] or not re.fullmatch("sha256:[a-f0-9]{64}", digest):
-        raise ValueError("expected stable T3 release and SHA-256 digest")
+        raise ValueError(f"expected stable {repo} release and SHA-256 digest")
     return {
         "version": version,
-        "url": f"https://github.com/{T3}/releases/download/v{version}/{name}",
+        "url": f"https://github.com/{repo}/releases/download/{tag}/{name}",
         "sha256": digest.split(":")[1],
     }
 
@@ -76,13 +89,17 @@ def npm(package: str) -> dict:
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--candidate", type=Path, help="write proposed pins to a new file")
+    parser.add_argument("--tools", action="store_true", help="check the workspace tools instead")
     args = parser.parse_args()
-    pinned = json.loads((ROOT / "os/providers.json").read_bytes())
+    sources = TOOLS if args.tools else PROVIDERS
+    manifest = "os/runtime/tools.json" if args.tools else "os/providers.json"
+    pinned = json.loads((ROOT / manifest).read_bytes())
+    if sources.keys() != pinned.keys():
+        raise ValueError(f"unexpected pins in {manifest}")
     with concurrent.futures.ThreadPoolExecutor(3) as pool:
         tasks = {
-            "t3": pool.submit(t3),
-            "codex": pool.submit(npm, "@openai/codex"),
-            "claude": pool.submit(npm, "@anthropic-ai/claude-code-linux-x64"),
+            name: pool.submit(npm if source[0].startswith("@") else github, *source)
+            for name, source in sources.items()
         }
         proposed = {
             name: dict(task.result(), entry=pinned[name]["entry"]) for name, task in tasks.items()

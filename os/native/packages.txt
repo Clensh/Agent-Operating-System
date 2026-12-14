@@ -9,9 +9,7 @@ fonts-dejavu-core
 fonts-liberation
 g++
 gcc
-gh
 git
-git-lfs
 gpg
 jq
 libasound2t64
@@ -22,10 +20,9 @@ libsqlite3-dev
 libssl-dev
 make
 mousepad
-novnc
 papirus-icon-theme
 pkg-config
-python3-venv
+python3
 ripgrep
 rsync
 slirp4netns

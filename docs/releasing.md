@@ -2,7 +2,7 @@
 
 Agent OS follows the latest stable [GitHub release](https://github.com/Clensh/Agent-Operating-System/releases). A Git push alone does not publish an update. Workstation accounts have no release key or administrative deployment credential.
 
-## Check T3 Code, Codex and Claude Code
+## Check providers and workspace tools
 
 Run `python3 scripts/check-providers` on the build machine to compare the pinned versions with the stable GitHub and npm releases. For a proposed change, run the following from the repository root.
 
@@ -10,9 +10,11 @@ Run `python3 scripts/check-providers` on the build machine to compare the pinned
 mkdir -p .build
 python3 scripts/check-providers --candidate .build/proposed-pins.json
 diff -u os/providers.json .build/proposed-pins.json
+python3 scripts/check-providers --tools --candidate .build/proposed-tools.json
+diff -u os/runtime/tools.json .build/proposed-tools.json
 ```
 
-The command refuses to overwrite an existing proposal. It rejects downgrades and changed metadata for a pinned version. Verify the publisher, platform, archive layout and executable paths independently. Update `os/providers.json` only after review. Test the actual binaries and T3 profile migration against a disposable copy before signing. An upstream announcement alone never authorizes code execution on the host.
+The command refuses to overwrite an existing proposal. It rejects downgrades and changed metadata for a pinned version. Verify the publisher, platform, archive layout and executable paths independently. Review `os/providers.json` for T3 Code, Codex and Claude Code. Review `os/runtime/tools.json` separately for GitHub CLI, Git LFS, uv and the browser desktop client. Test the actual binaries and T3 profile migration against a disposable copy before signing. An upstream announcement alone never authorizes code execution on the host.
 
 ## Build and promote
 
@@ -39,7 +41,7 @@ The signing script defaults to `~/.config/agent-os/release`. Add `--reboot` for 
 
 The manager checks the stable feed hourly with jitter. OpenSSH verifies a detached signature in namespace `agent-os-v1`. The signed metadata binds repository, target, channel, sequence, version, commit, size, hash, validity window and reboot policy. The manager refuses older sequences and conflicting content at a known sequence. A new manifest lasts 90 days. Publish a fresh higher sequence before expiry. Expired metadata prevents new installation and activation. It does not stop a running machine.
 
-A verified bundle contains the Rust binaries, UI, native policy, runtime, update manager, public signer and provider pins. The release manager verifies the bundle before extraction and fingerprints the unpacked files before switching. T3 Code, Codex and Claude are downloaded separately from the specified upstream URLs. Each provider archive has its own pinned digest. A provider upgrade requires a tested, signed Agent OS release. Workspace processes do not need root or permission to replace their binaries.
+A verified bundle contains the Rust binaries, UI, native policy, runtime, update manager, public signer and both sets of tool pins. The release manager verifies the bundle before extraction and fingerprints the unpacked files before switching. Tools are downloaded separately from the specified upstream URLs. Each archive has its own pinned digest. Workspace tools switch at idle with the runtime. Only a provider change triggers a T3 profile checkpoint. A provider upgrade requires a tested, signed Agent OS release. Workspace processes do not need root or permission to replace their binaries.
 
 | Change | Behavior |
 | --- | --- |

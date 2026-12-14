@@ -110,7 +110,7 @@ pub fn router(paths: Paths, key: Vec<u8>, web: PathBuf) -> Result<Router> {
             "/health",
             get(|| async { Json(json!({"version":crate::VERSION})) }),
         )
-        .nest_service("/novnc", ServeDir::new("/usr/share/novnc"))
+        .nest_service("/novnc", ServeDir::new("/opt/agent-os/sdk/novnc"))
         .fallback_service(ServeDir::new(web))
         .layer(DefaultBodyLimit::max(16 * 1024))
         .layer(middleware::from_fn(auth::perimeter))

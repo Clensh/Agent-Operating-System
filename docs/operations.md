@@ -67,6 +67,17 @@ ssh -T -F "$HOME/.config/agent-os/config" agent-os | pbcopy
 
 The Mac launcher handles login and reconnect for you. Never publish these ports through a reverse proxy. The Mac app creates its own tunnel, so stop a manual forward before opening the app.
 
+## Workspace tools
+
+In T3 Code and the desktop terminal, use `gh`, `git lfs`, `uv` and `uvx` from the workstation SDK. Tool updates travel with a signed Agent OS release. The system Python stays under Ubuntu package management. Use [uv](https://docs.astral.sh/uv/pip/environments/) for isolated environments and package installation. A fresh installation omits Ubuntu's optional `python3-venv` and bundled pip wheels. Projects that call `python3 -m venv` with pip seeding directly may need that optional package.
+
+```sh
+uv venv --python /usr/bin/python3 .venv
+uv pip install --python .venv/bin/python -r requirements.txt
+```
+
+Git LFS uses the workspace user's filters. After cloning a project that uses LFS, `git lfs status` shows pending changes. Use `git lfs pull` if you need to fetch large objects that were skipped during checkout.
+
 ## What survives a disconnect
 
 T3, the check queue and an open graphical session run on the server. Closing the browser or disconnecting SSH leaves them running. Save changes before selecting **End session**. A reboot or power failure cannot preserve unsaved GUI memory. The worker reports interrupted work without blindly replaying it. Use Git and tested off-machine backups for durable recovery.

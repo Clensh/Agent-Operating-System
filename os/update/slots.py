@@ -56,11 +56,11 @@ def prune(
             continue
         if load(slot / "metadata.json").get("sequence") != int(slot.name):
             continue
-        pins = load(slot / "os/providers.json")
+        pins = load(slot / "os/providers.json") | load(slot / "os/runtime/tools.json")
         versions = {
             tools / f"{name}-{pin['version']}"
             for name, pin in pins.items()
-            if name in {"t3", "codex", "claude"}
+            if name in {"t3", "codex", "claude", "gh", "git-lfs", "uv", "novnc"}
             and re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", pin["version"])
         }
         if slot in keep or int(slot.name) >= previous:

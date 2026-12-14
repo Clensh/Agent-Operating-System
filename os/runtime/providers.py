@@ -1,4 +1,4 @@
-"""Stage a pinned T3/harness set. Only the operator's signed manifest supplies URLs."""
+"""Stage pinned providers and workspace tools. Only the operator's signed manifest supplies URLs."""
 
 from __future__ import annotations
 
@@ -14,7 +14,8 @@ import tarfile
 import tempfile
 from pathlib import Path
 
-NAMES = {"codex", "claude", "t3"}
+PROVIDERS = {"codex", "claude", "t3"}
+SUPPORT = {"gh", "git-lfs", "novnc", "uv"}
 MAX_EXPANDED = 950 * 1024 * 1024
 
 
@@ -72,6 +73,7 @@ def stage(name: str, spec: dict, tools: Path, cache: Path | None) -> Path:
                 subprocess.run(
                     [
                         "curl",
+                        "--disable",
                         "--proto",
                         "=https",
                         "--proto-redir",
@@ -93,34 +95,50 @@ def stage(name: str, spec: dict, tools: Path, cache: Path | None) -> Path:
             tmp = Path(folder) / "stage"
             tmp.mkdir(mode=0o755)
             unpack(bundle, tmp)
-            (tmp / entry).chmod(0o755)
+            (tmp / entry).chmod(0o644 if name == "novnc" else 0o755)
+            if name == "uv":
+                (tmp / "uvx").chmod(0o755)
             (tmp / ".digest").write_text(digest)
             tmp.rename(target)
     if (target / ".digest").read_text() != digest or not (target / entry).is_file():
         raise ValueError(f"{name} already installed with different contents")
+    if name == "uv" and not (target / "uvx").is_file():
+        raise ValueError("uv installation is missing uvx")
     return target / entry
 
 
 def prepare(manifest: Path, root: Path, cache: Path | None = None) -> dict[str, Path]:
     specs = json.loads(manifest.read_bytes())
-    if set(specs) != NAMES:
-        raise ValueError("unexpected provider set")
+    support = json.loads((manifest.parent / "runtime/tools.json").read_bytes())
+    if set(specs) != PROVIDERS or set(support) != SUPPORT:
+        raise ValueError("unexpected tool set")
+    specs.update(support)
     tools = root / "opt/agent-os/tools"
     tools.mkdir(mode=0o755, parents=True, exist_ok=True)
-    return {n: stage(n, specs[n], tools, cache) for n in sorted(NAMES)}
+    return {n: stage(n, specs[n], tools, cache) for n in sorted(specs)}
 
 
 def provision(manifest: Path, root: Path, cache: Path | None) -> None:
     links = prepare(manifest, root, cache)
+    sdk = root / "opt/agent-os/sdk"
+    (sdk / "bin").mkdir(mode=0o755, parents=True, exist_ok=True)
+    links["uvx"] = links["uv"].with_name("uvx")
+    assets = links.pop("novnc").parent.parent
+    targets = {sdk / "novnc": assets}
     for name, binary in links.items():
-        link = root / "usr/local/bin" / name
+        folder = root / "usr/local/bin" if name in PROVIDERS else sdk / "bin"
+        targets[folder / name] = binary
+    # Check for conflicts before changing any link. Replaying a previous
+    # manifest must also work if power failed halfway through the switch.
+    for link in targets:
         if (link.exists() or link.is_symlink()) and (
-            not link.is_symlink() or not str(link.readlink()).startswith("/opt/agent-os/tools/")
+            not link.is_symlink() or not link.readlink().is_relative_to("/opt/agent-os/tools")
         ):
-            raise ValueError(f"{name} already installed outside Agent OS")
-        tmp = link.with_name(f".{name}.new")
+            raise ValueError(f"{link.name} already installed outside Agent OS")
+    for link, target in targets.items():
+        tmp = link.with_name(f".{link.name}.new")
         tmp.unlink(missing_ok=True)
-        tmp.symlink_to("/" + str(binary.relative_to(root)))
+        tmp.symlink_to("/" + str(target.relative_to(root)))
         os.replace(tmp, link)
     dest = root / "etc/agent-os/providers.json"
     shutil.copyfile(manifest, dest.with_suffix(".new"))

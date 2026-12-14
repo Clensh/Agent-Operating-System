@@ -48,7 +48,10 @@ class Slots(unittest.TestCase):
                 (slot / "metadata.json").write_text(json.dumps({"sequence": seq}))
                 pins = {"t3": {"version": f"1.0.{seq}"}, "codex": {"version": "2.0.0"}}
                 (slot / "os/providers.json").write_text(json.dumps(pins))
-                for name, spec in pins.items():
+                (slot / "os/runtime").mkdir()
+                tools_pin = {"gh": {"version": f"1.0.{seq}"}}
+                (slot / "os/runtime/tools.json").write_text(json.dumps(tools_pin))
+                for name, spec in (pins | tools_pin).items():
                     path = tools / f"{name}-{spec['version']}"
                     path.mkdir(parents=True, exist_ok=True)
                     (path / ".digest").touch()
@@ -59,5 +62,14 @@ class Slots(unittest.TestCase):
             self.assertEqual({p.name for p in releases.iterdir()}, {"0", "2", "3", "4", "partial"})
             self.assertEqual(
                 {p.name for p in tools.iterdir()},
-                {"t3-1.0.2", "t3-1.0.3", "t3-1.0.4", "codex-2.0.0", "other"},
+                {
+                    "t3-1.0.2",
+                    "t3-1.0.3",
+                    "t3-1.0.4",
+                    "codex-2.0.0",
+                    "gh-1.0.2",
+                    "gh-1.0.3",
+                    "gh-1.0.4",
+                    "other",
+                },
             )

@@ -1,0 +1,26 @@
+{
+  "gh": {
+    "version": "2.107.0",
+    "url": "https://github.com/cli/cli/releases/download/v2.107.0/gh_2.107.0_linux_amd64.tar.gz",
+    "sha256": "3ff57ee1d323cf8ccb836f8fa4e59b9490aec0ebf596478e90f2ddd796bbb270",
+    "entry": "bin/gh"
+  },
+  "git-lfs": {
+    "version": "3.8.1",
+    "url": "https://github.com/git-lfs/git-lfs/releases/download/v3.8.1/git-lfs-linux-amd64-v3.8.1.tar.gz",
+    "sha256": "e72cf723a4a660438862282e8aecf3885fc8123e88bfcad534cf6b941a354b75",
+    "entry": "git-lfs"
+  },
+  "uv": {
+    "version": "0.13.15",
+    "url": "https://github.com/astral-sh/uv/releases/download/0.13.15/uv-x86_64-unknown-linux-gnu.tar.gz",
+    "sha256": "0bfe1e1319fcf977189b2cae1e39de6525f9412714a580b5c6d209d03e7dceab",
+    "entry": "uv"
+  },
+  "novnc": {
+    "version": "1.7.0",
+    "url": "https://registry.npmjs.org/@novnc/novnc/-/novnc-1.7.0.tgz",
+    "sha512": "ucEJOx4T2avIRCleodk7YobZj5O2Ga2AeLfQ69A/yjG9HHba2+PDgwSkN3FttrmG+70ZGx21sElNFouK13RzyA==",
+    "entry": "core/rfb.js"
+  }
+}
