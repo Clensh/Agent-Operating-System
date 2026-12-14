@@ -12,6 +12,7 @@ pub enum Task {
     TestPython,
     TestNpm,
     TestNode,
+    TestTypescript,
     TestGo,
     TestCmake,
     TestMaven,
@@ -120,6 +121,13 @@ pub(crate) const CHECKS: &[Check] = &[
         "Node.js · built-in tests",
         "node",
         "package.json",
+    ),
+    Check::new(
+        TestTypescript,
+        "test_typescript",
+        "TypeScript · type check",
+        "tsc",
+        "tsconfig.json",
     ),
     Check::new(TestGo, "test_go", "Go · all packages", "go", "go.mod"),
     Check::new(

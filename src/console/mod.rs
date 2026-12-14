@@ -22,7 +22,7 @@ use std::{
     sync::{Arc, Mutex},
 };
 use tokio::sync::{Semaphore, watch};
-use tower_http::services::ServeDir;
+use tower_http::services::{ServeDir, ServeFile};
 
 #[derive(Clone)]
 struct App {
@@ -95,10 +95,12 @@ pub fn router(paths: Paths, key: Vec<u8>, web: PathBuf) -> Result<Router> {
         .route("/api/jobs/{id}", get(api::details))
         .route("/api/jobs/{id}/cancel", post(api::cancel))
         .route("/api/projects", get(workspace::projects))
+        .route("/api/capabilities", get(workspace::capabilities))
         .route("/api/tool", post(workspace::tool))
         .route("/api/t3", post(api::pair))
-        .route("/api/desktop", post(desktop::control))
+        .route("/api/desktop", get(desktop::status).post(desktop::control))
         .route("/api/providers", get(api::providers))
+        .route("/api/update", post(api::update))
         .route_layer(middleware::from_fn_with_state(
             app.clone(),
             auth::authenticated,
@@ -111,6 +113,10 @@ pub fn router(paths: Paths, key: Vec<u8>, web: PathBuf) -> Result<Router> {
             get(|| async { Json(json!({"version":crate::VERSION})) }),
         )
         .nest_service("/novnc", ServeDir::new("/opt/agent-os/sdk/novnc"))
+        .route_service(
+            "/wallpaper.svg",
+            ServeFile::new(web.with_file_name("os").join("runtime/wallpaper.svg")),
+        )
         .fallback_service(ServeDir::new(web))
         .layer(DefaultBodyLimit::max(16 * 1024))
         .layer(middleware::from_fn(auth::perimeter))

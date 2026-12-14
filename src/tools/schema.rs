@@ -22,6 +22,7 @@ pub fn definitions() -> Vec<Value> {
             "properties":{"tool":{"type":"string","maxLength":64},"arguments":{"type":"object"}}}}
     });
     [
+        ("host_resources","Inspect disk reserve, available build slots, memory and I/O pressure, and Agent OS service counters before launching work. No processes started.",json!({}),json!([])),
         ("workspace_capabilities","Discover available OS commands, programming languages, resource limits, desktop state and project checks. Works outside a repository. No programs are launched.",json!({}),json!([])),
         ("batch","Combine 1–16 independent Agent OS reads in one call. Supply calls with tool and optional arguments. Shares inventory, coalesces duplicates and returns one result or error per input in order. Files can change between reads. No nested batches, writes or shell commands.",batch,json!(["calls"])),
         ("file_outline","List declarations, scopes and line numbers for a file. Check the parser and follow next as offset with expected_sha256. Lexical fallback is incomplete.",json!({"path":{"type":"string"},"refresh":refresh,"limit":limit,"offset":{"type":"integer","minimum":0},"expected_sha256":{"type":"string","pattern":"^[a-f0-9]{64}$"}}),json!(["path"])),

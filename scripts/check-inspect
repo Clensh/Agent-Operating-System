@@ -1,0 +1,100 @@
+#!/usr/bin/env python3
+"""Check real language servers in isolated, temporary Git worktrees."""
+
+import hashlib
+import json
+import os
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+
+tests = {
+    "swift": (
+        "Sources/Demo/App.swift",
+        "func answer() -> Int { 42 }\nfunc demo() -> Int { answer() }\n",
+        "Package.swift",
+        '// swift-tools-version: 6.0\nimport PackageDescription\nlet package = Package(name:"Demo",targets:[.target(name:"Demo")])\n',
+    ),
+    "rust": (
+        "src/lib.rs",
+        "pub fn answer() -> i32 { 42 }\npub fn demo() -> i32 { answer() }\n",
+        "Cargo.toml",
+        '[package]\nname="demo"\nversion="0.1.0"\nedition="2021"\n',
+    ),
+    "go": (
+        "main.go",
+        "package demo\nfunc answer() int { return 42 }\nfunc demo() int { return answer() }\n",
+        "go.mod",
+        "module example.com/demo\n\ngo 1.21\n",
+    ),
+    "python": ("example.py", "def answer():\n    return 42\nprint(answer())\n", None, None),
+    "c": ("main.c", "int answer(void){return 42;}\nint demo(void){return answer();}\n", None, None),
+    "cpp": ("main.cc", "int answer(){return 42;}\nint demo(){return answer();}\n", None, None),
+    "typescript": (
+        "main.ts",
+        "export function answer(): number { return 42; }\nconst value = answer();\n",
+        "tsconfig.json",
+        '{"compilerOptions":{"strict":true}}',
+    ),
+    "javascript": (
+        "main.js",
+        "function answer() { return 42; }\nconst value = answer();\n",
+        "jsconfig.json",
+        '{"compilerOptions":{"checkJs":true}}',
+    ),
+}
+
+
+def check(home, binary, names):
+    env = {
+        "HOME": str(home),
+        "PATH": os.environ["PATH"],
+        "GIT_CONFIG_NOSYSTEM": "1",
+        "LANG": "C.UTF-8",
+        "GIT_CONFIG_GLOBAL": "/dev/null",
+        "GOTELEMETRY": "off",
+    }
+    for name in names:
+        filename, code, config, contents = tests[name]
+        folder = home / name
+        (folder / filename).parent.mkdir(parents=True)
+        (folder / filename).write_text(code)
+        if config:
+            (folder / config).write_text(contents)
+        for args in (["init", "-q"], ["add", "."]):
+            subprocess.run(["git", *args], cwd=folder, env=env, check=True)
+        lines = code.splitlines()
+        column = lines[-1].index("answer") + 2
+        digest = hashlib.sha256(code.encode()).hexdigest()
+        cmd = [binary, "inspect", filename, str(len(lines)), str(column), digest]
+        out = json.loads(subprocess.check_output(cmd, cwd=folder, env=env, timeout=25))
+        target = next(n for n, line in enumerate(lines, 1) if "answer" in line)
+        assert any(
+            item["path"] == filename and item["line"] == target for item in out["definition"]
+        ), out
+        assert out["sha256"] == digest and "answer" in out["hover"] and not out["errors"], out
+        if name != "swift":
+            assert {target, len(lines)} <= {r["line"] for r in out["references"]}, out
+        elif not out["references"]:
+            assert out["partial"], out
+        (folder / filename).write_text(code + "\n")
+        result = subprocess.run(cmd, cwd=folder, env=env, timeout=4, capture_output=True)
+        assert result.returncode and b"file changed" in result.stderr
+        print(
+            name,
+            out["elapsed_ms"],
+            "ms",
+            len(out["references"]),
+            "references",
+            "partial" if out["partial"] else "ok",
+            flush=True,
+        )
+
+
+if __name__ == "__main__":
+    if os.getuid() == 0:
+        sys.exit("Run as the workstation user.")
+    with tempfile.TemporaryDirectory(prefix=".aos-inspect-", dir=Path.home()) as tmp:
+        check(Path(tmp), Path(sys.argv[1]).resolve(), sys.argv[2:] or tests.keys())

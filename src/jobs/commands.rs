@@ -82,6 +82,17 @@ pub(super) fn plan(task: Task, root: &Path, slots: usize) -> Result<Vec<Command>
             vec![cmd]
         }
         Task::TestNode => vec![check(&["--test", &format!("--test-concurrency={slots}")])?],
+        Task::TestTypescript => {
+            let mut cmd = check(&[
+                "--noEmit",
+                "--pretty",
+                "false",
+                "--project",
+                "tsconfig.json",
+            ])?;
+            cmd.env("GOMAXPROCS", &slots);
+            vec![cmd]
+        }
         Task::TestGo => {
             let mut cmd = check(&["test", "-p", &slots, "./..."])?;
             cmd.env("GOTOOLCHAIN", "local")
@@ -145,6 +156,7 @@ pub(super) fn plan(task: Task, root: &Path, slots: usize) -> Result<Vec<Command>
         Task::TestElixir => {
             let mut cmd = check(&["test", "--max-cases", &slots])?;
             cmd.env("MIX_ENV", "test")
+                .env("HEX_OFFLINE", "1")
                 .env("ERL_FLAGS", format!("+S {slots}"));
             vec![cmd]
         }

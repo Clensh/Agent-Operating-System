@@ -29,6 +29,38 @@ struct Edit {
     changes: Vec<Change>,
 }
 
+// A concurrent fork may keep a duplicate descriptor until the next exec.
+// Unlock our open file description explicitly, including on rejected edits.
+struct EditLock<'a>(&'a File);
+
+impl<'a> EditLock<'a> {
+    fn acquire(file: &'a File) -> Result<Self> {
+        file.try_lock().context("another edit is in progress")?;
+        Ok(Self(file))
+    }
+}
+
+impl Drop for EditLock<'_> {
+    fn drop(&mut self) {
+        let _ = self.0.unlock();
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn rejected_edit_releases_its_lock_even_if_a_child_inherited_the_descriptor() {
+    let temp = tempfile::NamedTempFile::new().unwrap();
+    let original = temp.reopen().unwrap();
+    let inherited = {
+        let _lock = EditLock::acquire(&original).unwrap();
+        original.try_clone().unwrap()
+    };
+    drop(original);
+    let retry = temp.reopen().unwrap();
+    retry.try_lock().unwrap();
+    drop(inherited);
+}
+
 fn replace(source: &str, changes: &[Change]) -> Result<(String, Vec<usize>)> {
     ensure!(
         (1..=64).contains(&changes.len()),
@@ -122,9 +154,7 @@ impl Index {
             None => (self.root.try_clone()?, path),
         };
         let original = files::open_relative(&dir, name, false)?;
-        if apply {
-            original.try_lock().context("another edit is in progress")?;
-        }
+        let _original_lock = apply.then(|| EditLock::acquire(&original)).transpose()?;
         let meta = original.metadata()?;
         ensure!(
             meta.is_file() && meta.len() <= MAX_FILE_BYTES as u64 && meta.nlink() == 1,
@@ -143,21 +173,21 @@ impl Index {
         if apply {
             ensure!(plain_file(&original)?, "file has extended attributes");
             let temp = format!(".aos-edit-{}", uuid::Uuid::new_v4());
-            let mut file = File::from(fs::openat(
+            let file = File::from(fs::openat(
                 &dir,
                 &temp,
                 OFlags::CREATE | OFlags::EXCL | OFlags::WRONLY | OFlags::CLOEXEC | OFlags::NOFOLLOW,
                 Mode::from_raw_mode(0o600),
             )?);
-            let mut publish = || -> Result<()> {
-                file.try_lock()?;
+            let publish = || -> Result<EditLock<'_>> {
+                let lock = EditLock::acquire(&file)?;
                 ensure!(plain_file(&file)?, "new file inherited extended attributes");
                 let dest = file.metadata()?;
                 ensure!(
                     meta.uid() == dest.uid() && meta.gid() == dest.gid(),
                     "cannot preserve ownership"
                 );
-                file.write_all(text.as_bytes())?;
+                (&file).write_all(text.as_bytes())?;
                 file.set_permissions(Permissions::from_mode(meta.mode() & 0o777))?;
                 file.sync_all()?;
                 let current = files::open_relative(&self.root, path, false)?;
@@ -166,12 +196,11 @@ impl Index {
                     "file changed during edit"
                 );
                 fs::renameat_with(&dir, &temp, &dir, name, RenameFlags::EXCHANGE)?;
-                Ok(())
+                Ok(lock)
             };
-            if let Err(e) = publish() {
+            let _successor_lock = publish().inspect_err(|_| {
                 let _ = fs::unlinkat(&dir, &temp, AtFlags::empty());
-                return Err(e);
-            }
+            })?;
             // An uncooperative writer may have raced the final check. Keep its
             // displaced bytes for recovery rather than deleting the other edit.
             let check = || -> Result<()> {

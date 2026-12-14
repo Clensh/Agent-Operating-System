@@ -21,7 +21,11 @@ async function request() {
         if ((size+=part.length)>65536) throw Error('Request exceeds 64 KiB');
         parts.push(part);
     }
-    const {url,width=1280,height=800,steps=[{snapshot:'body'}], ...unknown}=JSON.parse(Buffer.concat(parts));
+    let data;
+    try { data=JSON.parse(Buffer.concat(parts)); }
+    catch { throw Error('Expected a JSON request on stdin'); }
+    if (!data || typeof data!=='object' || !URL.canParse(data.url)) throw Error('Invalid request or URL');
+    const {url,width=1280,height=800,steps=[{snapshot:'body'}], ...unknown}=data;
     const u=new URL(url);
     if (!['http:','https:'].includes(u.protocol) || u.username || u.password) throw Error('Expected HTTP(S) URL without credentials');
     if (Object.keys(unknown).length || ![width,height].every(x=>Number.isInteger(x)&&x>=240&&x<=2048)) throw Error('Invalid options or viewport');

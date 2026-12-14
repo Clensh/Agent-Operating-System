@@ -1,5 +1,8 @@
 use super::{Api, App, Code, Error};
-use crate::{jobs::Submit, project::resolve};
+use crate::{
+    jobs::{Job, Submit},
+    project::resolve,
+};
 use axum::{
     Json,
     extract::{Path, State},
@@ -8,8 +11,17 @@ use serde_json::{Value, json};
 use std::{process::Stdio, time::Duration};
 use tokio::{process::Command, time};
 
+fn describe(job: Job) -> Value {
+    let mut value = json!(job);
+    if let Some(check) = job.task.check() {
+        value["label"] = json!(check.label);
+    }
+    value
+}
+
 pub(super) async fn jobs(State(app): State<App>) -> Api {
-    Ok(Json(json!(app.database(|s| s.recent()).await?)))
+    let jobs = app.database(|s| s.recent()).await?;
+    Ok(Json(Value::Array(jobs.into_iter().map(describe).collect())))
 }
 
 pub(super) async fn details(State(app): State<App>, Path(id): Path<String>) -> Api {
@@ -17,7 +29,7 @@ pub(super) async fn details(State(app): State<App>, Path(id): Path<String>) -> A
         .database(move |s| s.get(&id))
         .await?
         .ok_or_else(Error::missing)?;
-    Ok(Json(json!(job)))
+    Ok(Json(describe(job)))
 }
 
 pub(super) async fn submit(State(app): State<App>, Json(req): Json<Submit>) -> Api {
@@ -39,7 +51,7 @@ pub(super) async fn submit(State(app): State<App>, Json(req): Json<Submit>) -> A
                 "Could not queue work. Check capacity and request ID.",
             )
         })?;
-    Ok(Json(json!(job)))
+    Ok(Json(describe(job)))
 }
 
 pub(super) async fn cancel(State(app): State<App>, Path(id): Path<String>) -> Api {
@@ -93,6 +105,18 @@ pub(super) async fn pair(State(app): State<App>) -> Api {
         .filter(|s| s.starts_with("http://127.0.0.1:4773/pair#token="))
         .ok_or_else(Error::busy)?;
     Ok(Json(json!({"url":url})))
+}
+
+pub(super) async fn update(State(app): State<App>, Json(body): Json<Value>) -> Api {
+    if body != json!({}) {
+        return Err(Error::invalid());
+    }
+    let _guard = app.actions.lock().await;
+    if app.paths.draining() {
+        return Err(Error(Code::CONFLICT, "Maintenance pending."));
+    }
+    let new = app.paths.request_update().map_err(|_| Error::busy())?;
+    Ok(Json(json!({"requested":true, "new":new})))
 }
 
 pub(super) async fn providers(State(app): State<App>) -> Api {

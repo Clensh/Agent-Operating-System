@@ -43,19 +43,42 @@ async fn call(
     (code, serde_json::from_slice(&data).unwrap_or_default())
 }
 
-fn fixture(p: &std::path::Path) -> (Router, String) {
+fn paths(p: &std::path::Path) -> Paths {
     let p = p.to_path_buf();
-    let paths = Paths {
+    Paths {
         home: p.clone(),
         run: p.clone(),
         data: p.clone(),
         config: p.clone(),
         projects: p.clone(),
-    };
+    }
+}
+
+fn fixture(p: &std::path::Path) -> (Router, String) {
     let key = vec![42; 48];
     let grant = grant(&key);
-    let app = console::router(paths, key, p.clone()).unwrap();
+    let app = console::router(paths(p), key, p.to_owned()).unwrap();
     (app, grant)
+}
+
+#[test]
+fn package_versions_are_on_demand_and_match_the_active_release() {
+    let dir = tempfile::tempdir().unwrap();
+    let paths = paths(dir.path());
+    std::fs::write(dir.path().join("update.json"), br#"{"sequence":88}"#).unwrap();
+    let catalog = dir.path().join("development.json");
+    for (sequence, expected) in [(87, Value::Null), (88, json!("3.4"))] {
+        std::fs::write(
+            &catalog,
+            json!({"sequence":sequence,"versions":{"tmux":"3.4"}}).to_string(),
+        )
+        .unwrap();
+        assert!(paths.update_status().unwrap()["packages"].is_null());
+        assert_eq!(
+            paths.update_details().unwrap()["packages"]["versions"]["tmux"],
+            expected
+        );
+    }
 }
 
 #[tokio::test]
@@ -92,6 +115,46 @@ async fn submission_sends_a_wakeup_after_the_committed_job_is_visible() {
         .unwrap();
     assert_ne!(before, queue.revision().unwrap());
     assert_eq!(queue.get(&id).unwrap().unwrap().state, "queued");
+}
+
+#[tokio::test]
+async fn update_requests_coalesce_without_parameters_and_never_follow_links() {
+    let dir = tempfile::tempdir().unwrap();
+    let (app, grant) = fixture(dir.path());
+    let origin = "http://127.0.0.1:4710";
+    let (_, session) = call(&app, "POST", "/api/claim", &grant, origin, json!({})).await;
+    let key = session["key"].as_str().unwrap();
+    let marker = dir.path().join("update.requested");
+    let path = "/api/update";
+    for (token, payload, status) in [
+        ("", json!({}), 401),
+        (key, json!({"version":"unapproved"}), 400),
+    ] {
+        assert_eq!(
+            call(&app, "POST", path, token, origin, payload).await.0,
+            status
+        );
+        assert!(!marker.exists());
+    }
+    for new in [true, false] {
+        let (code, data) = call(&app, "POST", path, key, origin, json!({})).await;
+        assert_eq!(code, 200);
+        assert_eq!(data["new"], new);
+        assert_eq!(std::fs::metadata(&marker).unwrap().len(), 0);
+    }
+    std::fs::remove_file(&marker).unwrap();
+    let target = dir.path().join("untouched");
+    std::os::unix::fs::symlink(&target, &marker).unwrap();
+    assert_eq!(
+        call(&app, "POST", path, key, origin, json!({})).await.0,
+        503
+    );
+    assert!(!target.exists());
+    std::fs::write(dir.path().join("drain"), b"").unwrap();
+    assert_eq!(
+        call(&app, "POST", path, key, origin, json!({})).await.0,
+        409
+    );
 }
 
 #[tokio::test]
@@ -137,6 +200,14 @@ async fn browser_boundary_blocks_cross_site_calls_and_reused_or_mis_scoped_crede
             .0,
         200
     );
+    let (code, tools) = call(&app, "GET", "/api/capabilities", token, origin, json!({})).await;
+    assert_eq!(code, 200);
+    assert!(
+        tools["read_tools"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("batch"))
+    );
     let desktop = p.join("desktop.requested");
     let start = json!({"action":"start"});
     assert_eq!(
@@ -153,6 +224,9 @@ async fn browser_boundary_blocks_cross_site_calls_and_reused_or_mis_scoped_crede
         200
     );
     assert!(desktop.exists());
+    let (code, state) = call(&app, "GET", "/api/desktop", token, origin, json!({})).await;
+    assert_eq!(code, 200);
+    assert_eq!(state["state"], "starting");
     assert_eq!(
         call(
             &app,

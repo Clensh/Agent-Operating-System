@@ -2,7 +2,7 @@ use super::auth::Expiry;
 use super::{Api, App, Error};
 use crate::{
     VERSION,
-    system::{Paths, Sampler, now, t3},
+    system::{Paths, Sampler, Workloads, now, slots, t3},
 };
 use axum::{
     Extension,
@@ -43,7 +43,7 @@ fn sample(paths: &Paths, m: crate::system::Metrics) -> Value {
     json!({
         "version":VERSION,"at":now(),"metrics":m,"restriction":m.restriction(),
         "desktop":desktop,"worker":runtime.join("wakeup.sock").exists(),
-        "drain":paths.draining(),"update":load("update.json"),"machine":load("machine.json"),
+        "drain":paths.draining(),"update":paths.update_status().ok(),"machine":load("machine.json"),
         "activity":t3::activity(&paths.home).ok(),
         "versions":{"t3":versions["t3"]["version"],"codex":versions["codex"]["version"],"claude":versions["claude"]["version"]},
     })
@@ -57,6 +57,7 @@ pub(super) fn start(app: &App, tx: watch::Sender<String>) {
     let database = app.db.clone();
     tokio::spawn(async move {
         let mut sampler = Sampler::default();
+        let mut workloads = Workloads::default();
         let mut tick = time::interval(Duration::from_secs(1));
         tick.set_missed_tick_behavior(time::MissedTickBehavior::Skip);
         let mut online = false;
@@ -72,7 +73,7 @@ pub(super) fn start(app: &App, tx: watch::Sender<String>) {
             let paths = paths.clone();
             let rows = history.clone();
             let db = database.clone();
-            let Ok((s, mut data)) = tokio::task::spawn_blocking(move || {
+            let Ok((s, w, mut data)) = tokio::task::spawn_blocking(move || {
                 let m = sampler.measure(&paths.projects);
                 if let Ok(mut points) = rows.lock() {
                     if points.len() >= 60 {
@@ -89,17 +90,20 @@ pub(super) fn start(app: &App, tx: watch::Sender<String>) {
                     Value::Null
                 } else {
                     let mut sample = sample(&paths, m);
+                    sample["services"] = json!(workloads.sample(m.cores));
+                    sample["buildSlots"] = json!(slots(&m));
                     sample["jobRevision"] =
                         json!(db.lock().ok().and_then(|store| store.revision().ok()));
                     sample
                 };
-                (sampler, sample)
+                (sampler, workloads, sample)
             })
             .await
             else {
                 break;
             };
             sampler = s;
+            workloads = w;
             if idle {
                 continue;
             }

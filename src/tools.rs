@@ -79,6 +79,7 @@ fn query<'a>(
     };
     Ok(match name {
         "workspace_capabilities" => crate::system::capabilities(root),
+        "host_resources" => crate::system::resources(root),
         "file_outline" => snapshot()?.outline(
             args["path"].as_str().context("path is required")?,
             args["offset"].as_u64().unwrap_or(0).try_into()?,

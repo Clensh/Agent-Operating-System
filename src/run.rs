@@ -172,10 +172,12 @@ pub fn terminal(input: Value) -> Result<()> {
         .block_on(async {
             let mut interrupt = signal(SignalKind::interrupt())?;
             let mut terminate = signal(SignalKind::terminate())?;
+            let mut hangup = signal(SignalKind::hangup())?;
             tokio::select! {
                 result=schedule(&plan,&root)=>result,
                 _=interrupt.recv()=>anyhow::bail!("plan interrupted"),
                 _=terminate.recv()=>anyhow::bail!("plan terminated"),
+                _=hangup.recv()=>anyhow::bail!("terminal disconnected"),
             }
         })?;
     println!("{result}");

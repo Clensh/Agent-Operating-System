@@ -23,12 +23,16 @@ const GROUPS: &[(&str, &str)] = &[
         "make cmake ninja pkg-config cc gcc g++ clang clang++ clang-format gdb",
     ),
     (
+        "analysis",
+        "rust-analyzer cargo-clippy clangd gopls pylsp shellcheck shfmt swift-format sourcekit-lsp",
+    ),
+    (
         "languages",
-        "rustc cargo rustfmt cargo-clippy python3 uv pip pytest go gofmt node npm npx pnpm yarn bun deno tsc java javac mvn gradle kotlinc dotnet ruby bundle rake php composer phpunit lua perl swift zig elixir mix",
+        "rustc cargo rustfmt python python3 uv pip pytest go gofmt node npm npx pnpm yarn bun deno tsc esbuild java javac mvn gradle kotlinc dotnet ruby bundle rake php composer phpunit lua perl swift swiftc zig elixir mix",
     ),
     (
         "shell",
-        "bash zsh shellcheck tmux curl wget rsync tar zip unzip zstd ssh scp",
+        "bash zsh tmux curl wget rsync tar zip unzip zstd ssh scp",
     ),
     (
         "workspace",
@@ -77,6 +81,7 @@ pub fn capabilities(root: &Path) -> Value {
         "read_tools":crate::tools::definitions().iter().map(|d|&d["name"]).collect::<Vec<_>>(),
         "desktop":paths.desktop_state(), "queue":paths.run.join("wakeup.sock").exists(),
         "maintenance": paths.draining(),
-        "usage":"aos guide for examples. Use batch for independent reads. Use the approved terminal for aos run, edit, check, desktop and browser. Detected checks are file hints. Dependencies and test coverage still need verification."
+        "updates": paths.update_details().ok(),
+        "usage":"aos guide for examples. Use batch for independent reads. Use the approved terminal for aos inspect (language server), run, edit, check, desktop and browser. Detected checks are file hints. Dependencies and test coverage still need verification."
     })
 }

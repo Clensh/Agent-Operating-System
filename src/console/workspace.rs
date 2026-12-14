@@ -50,9 +50,8 @@ pub(super) struct Call {
     args: Value,
 }
 
-pub(super) async fn tool(State(app): State<App>, Json(req): Json<Call>) -> Api {
-    let permit = app
-        .workspaces
+fn permit(app: &App) -> Api<tokio::sync::OwnedSemaphorePermit> {
+    app.workspaces
         .budget
         .clone()
         .try_acquire_owned()
@@ -61,7 +60,21 @@ pub(super) async fn tool(State(app): State<App>, Json(req): Json<Call>) -> Api {
                 Code::TOO_MANY_REQUESTS,
                 "Project tools are busy. Try again.",
             )
-        })?;
+        })
+}
+
+pub(super) async fn capabilities(State(app): State<App>) -> Api {
+    let permit = permit(&app)?;
+    tokio::task::spawn_blocking(move || {
+        let _permit = permit;
+        Json(crate::system::capabilities(&app.paths.projects))
+    })
+    .await
+    .map_err(|_| Error::busy())
+}
+
+pub(super) async fn tool(State(app): State<App>, Json(req): Json<Call>) -> Api {
+    let permit = permit(&app)?;
     tokio::task::spawn_blocking(move || {
         let _permit = permit;
         let project = app.workspaces.get(&app.paths.projects, &req.project)?;

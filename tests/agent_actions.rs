@@ -190,12 +190,28 @@ fn conflicting_ambiguous_linked_and_busy_edits_leave_original_untouched() {
             true,
         )
     };
-    assert!(edit(json!([{"old":"aa","new":"xx"}])).is_err());
-    assert!(edit(json!([{"old":"aaa","new":"x"},{"old":"a bb","new":"y"}])).is_err());
+    assert!(
+        edit(json!([{"old":"aa","new":"xx"}]))
+            .unwrap_err()
+            .to_string()
+            .contains("ambiguous")
+    );
+    assert!(
+        edit(json!([{"old":"aaa","new":"x"},{"old":"a bb","new":"y"}]))
+            .unwrap_err()
+            .to_string()
+            .contains("overlap")
+    );
     let changes = json!([{"old":"aaa","new":"xx"}]);
     let busy = fs::File::open(&file).unwrap();
     busy.try_lock().unwrap();
-    assert!(edit(changes.clone()).is_err());
+    assert!(
+        edit(changes.clone())
+            .unwrap_err()
+            .to_string()
+            .contains("another edit")
+    );
+    busy.unlock().unwrap();
     drop(busy);
     fs::hard_link(&file, p.join("also")).unwrap();
     assert!(edit(changes.clone()).is_err());

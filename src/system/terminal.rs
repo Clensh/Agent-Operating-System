@@ -47,6 +47,24 @@ fn helper(mut command: Command, name: &str, args: &[String]) -> Result<()> {
 
 pub fn host(action: &str, args: &[String]) -> Result<()> {
     let paths = Paths::from_env();
+    if action == "inspect" {
+        let mut py = Command::new("/usr/bin/python3");
+        py.args(["-I", "-B"]);
+        if matches!(args, [flag] if flag == "--help" || flag == "-h") {
+            return helper(py, "language.py", args);
+        }
+        ensure!(!paths.draining(), "maintenance pending");
+        ensure!(
+            matches!(args.len(), 3 | 4),
+            "expected aos inspect PATH LINE COLUMN [SHA256]"
+        );
+        let index = crate::project::Index::load(&env::current_dir()?)?;
+        let hash = index.context(&args[0])?.sha256;
+        ensure!(args.get(3).is_none_or(|h| h == &hash), "file changed");
+        let mut request = args[..3].to_vec();
+        request.push(hash);
+        return helper(py, "language.py", &request);
+    }
     if action == "browser" {
         ensure!(!args.is_empty() || !paths.draining(), "maintenance pending");
         return helper(

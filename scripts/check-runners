@@ -46,10 +46,15 @@ def check(home, binary, names):
                 file = project / path
                 file.parent.mkdir(parents=True, exist_ok=True)
                 file.write_text(body)
-            (project / ".gitignore").write_text("bin/\nobj/\ntarget/\nbuild/\n__pycache__/\n")
+            (project / ".gitignore").write_text(
+                "bin/\nobj/\ntarget/\nbuild/\n_build/\n__pycache__/\n.build/\n.swiftpm/\n.zig-cache/\nzig-out/\n"
+            )
+
+            # Zig can compile its build runner from scratch on the first invocation.
+            timeout = 360 if name == "zig" else 145
 
             def command(*args, cwd=project):
-                return subprocess.check_output(args, cwd=cwd, env=env, timeout=160)
+                return subprocess.check_output(args, cwd=cwd, env=env, timeout=timeout + 15)
 
             def aos(*args):
                 return json.loads(command(binary, *args))
@@ -63,12 +68,16 @@ def check(home, binary, names):
             digest = aos("fingerprint")["sha256"]
             job = aos("check", name, "--expect", digest)
             try:
-                result = aos("wait", job["id"], "145")
+                result = aos("wait", job["id"], str(timeout))
             except subprocess.CalledProcessError:
                 print(aos("job", job["id"])["output"], file=sys.stderr)
                 raise
             assert result["verified_sha256"] == digest
             assert aos("evidence")["tests"][0]["matches_current"]
+            if name == "swift":
+                assert "testComposed" in result["output"], "no XCTest executed"
+            if name == "elixir":
+                assert "1 test, 0 failures" in result["output"], "no ExUnit test executed"
             if name == "dotnet":
                 assert "C# probe passed" in result["output"], "no .NET test executed"
             print(name, "passed", result["elapsed_ms"], "ms", flush=True)

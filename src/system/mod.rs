@@ -2,9 +2,13 @@ mod capabilities;
 mod capacity;
 pub use capabilities::capabilities;
 mod metrics;
+mod resources;
 pub(crate) use capacity::build_cap;
+pub use resources::resources;
+pub(crate) use resources::{Workloads, slots};
 pub mod t3;
 pub mod terminal;
+mod updates;
 pub use metrics::{Metrics, Sampler};
 use std::path::PathBuf;
 

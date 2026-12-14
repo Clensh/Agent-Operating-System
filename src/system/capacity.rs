@@ -3,7 +3,7 @@
 //! twice, or a completed build can prevent the next one from ever starting.
 use std::{fs, path::Path};
 
-const SLICE: &str = "/sys/fs/cgroup/agentos.slice";
+pub(super) const SLICE: &str = "/sys/fs/cgroup/agentos.slice";
 
 fn clean_cache(stat: &str) -> u64 {
     let mut file = 0u64;

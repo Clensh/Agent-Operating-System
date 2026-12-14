@@ -28,10 +28,25 @@ fn main() -> Result<()> {
         Toolset::once(env::current_dir()?)
     };
     let (name, params) = match command.as_str() {
+        "resources" => ("host_resources", json!({})),
         "capabilities" => ("workspace_capabilities", json!({})),
         "batch" => ("batch", input()?),
         "run" => return agent_os::run::terminal(input()?),
-        "desktop" | "browser" => {
+        "update" => {
+            let paths = agent_os::system::Paths::from_env();
+            let action = args.next().context("expected aos update status or check")?;
+            ensure!(args.next().is_none(), "unexpected update arguments");
+            let result = match action.as_str() {
+                "status" => paths
+                    .update_details()
+                    .context("no update status available")?,
+                "check" => json!({"requested":true, "new":paths.request_update()?}),
+                _ => bail!("expected aos update status or check"),
+            };
+            println!("{}", serde_json::to_string_pretty(&result)?);
+            return Ok(());
+        }
+        "desktop" | "browser" | "inspect" => {
             return agent_os::system::terminal::host(&command, &args.collect::<Vec<_>>());
         }
         "edit" => {
@@ -141,7 +156,7 @@ fn main() -> Result<()> {
         }
         "-h" | "--help" | "help" => {
             println!(
-                "Agent OS {VERSION} · terminal tools\n  aos guide\n  aos capabilities\n  aos batch < request.json\n  aos run < plan.json\n  aos edit [--apply] < edit.json\n  aos desktop --help\n  aos browser --help"
+                "Agent OS {VERSION} · terminal tools\n  aos guide\n  aos capabilities\n  aos resources\n  aos batch < request.json\n  aos run < plan.json\n  aos edit [--apply] < edit.json\n  aos inspect PATH LINE COLUMN [SHA256]\n  aos desktop --help\n  aos browser --help\n  aos update status | check"
             );
             println!(
                 "Agent OS {VERSION} · run from a Git working directory\n  aos map\n  aos tree [DIRECTORY] [CURSOR]\n  aos find TEXT\n  aos grep TEXT [DIRECTORY] [CURSOR]\n  aos read PATH [FIRST_LINE [SHA256]]\n  aos symbols NAME [DIRECTORY] [CURSOR]\n  aos refs NAME [DIRECTORY] [CURSOR]\n  aos trace NAME[,NAME...] [DIRECTORY] [CURSOR]\n  aos context PATH\n  aos outline PATH [OFFSET SHA256]\n  aos history [PATH]\n  aos git\n  aos fingerprint\n  aos evidence\n  aos review\n  aos worktree NAME\n  aos pr\n  aos mcp\n{}",

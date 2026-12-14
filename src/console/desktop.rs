@@ -32,6 +32,12 @@ pub(super) struct Control {
     confirmed: bool,
 }
 
+/// Read the live request and readiness markers. The dashboard's general
+/// sample can be up to 15 seconds old when no event stream is open.
+pub(super) async fn status(State(app): State<App>) -> Api {
+    Ok(Json(json!({"state":app.paths.desktop_state()})))
+}
+
 pub(super) async fn control(State(app): State<App>, Json(req): Json<Control>) -> Api {
     let _guard = app.actions.lock().await;
     let run = &app.paths.run;

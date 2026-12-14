@@ -1,6 +1,39 @@
 """Offline language projects for the slower on-host release check."""
 
 FIXTURES = {
+    "swift": {
+        "Package.swift": """// swift-tools-version: 6.0
+import PackageDescription
+let package = Package(name: "Probe", targets: [
+    .target(name: "Probe"),
+    .testTarget(name: "ProbeTests", dependencies: ["Probe"])
+])
+""",
+        "Sources/Probe/Text.swift": "public func letters(_ text: String) -> Int { text.count }\n",
+        "Tests/ProbeTests/TextTests.swift": """import Probe
+import XCTest
+final class TextTests: XCTestCase {
+    func testComposed() { XCTAssertEqual(letters("cafe\\u{301}"), 4) }
+}
+""",
+    },
+    "zig": {
+        "build.zig": """const std = @import("std");
+pub fn build(b: *std.Build) void {
+    const tests = b.addTest(.{ .root_module = b.createModule(.{
+        .root_source_file = b.path("probe.zig"),
+        .target = b.standardTargetOptions(.{}),
+    }) });
+    const run = b.addRunArtifact(tests);
+    b.step("test", "Run tests").dependOn(&run.step);
+}
+""",
+        "probe.zig": """const std = @import("std");
+test "UTF-8 length" {
+    try std.testing.expectEqual(@as(usize, 4), try std.unicode.utf8CountCodepoints("café"));
+}
+""",
+    },
     "python": {
         "tests/test_paths.py": """import unittest
 from pathlib import PurePosixPath
@@ -17,6 +50,29 @@ class Paths(unittest.TestCase):
         "package.json": '{"scripts":{"test":"node --test"}}',
         "probe.test.js": """const test = require('node:test');
 test('url encoding',()=>require('node:assert').equal(new URL('https://example.test/a b').pathname, '/a%20b'));
+""",
+    },
+    "typescript": {
+        "tsconfig.json": '{"compilerOptions":{"strict":true,"target":"ES2022"},"include":["*.ts"]}',
+        "probe.ts": """type Key<T> = T extends { key: infer K } ? K : never
+const id: Key<{ key: number }> = 4
+// @ts-expect-error a string must be rejected here
+const invalid: typeof id = 'no'
+""",
+    },
+    "elixir": {
+        "mix.exs": """defmodule AgentProbe.MixProject do
+  use Mix.Project
+  def project, do: [app: :agent_probe, version: "0.1.0", deps: []]
+end
+""",
+        "test/test_helper.exs": "ExUnit.start()\n",
+        "test/paths_test.exs": """defmodule PathsTest do
+  use ExUnit.Case
+  test "escape a query component" do
+    assert URI.encode_www_form("a/b") == "a%2Fb"
+  end
+end
 """,
     },
     "go": {

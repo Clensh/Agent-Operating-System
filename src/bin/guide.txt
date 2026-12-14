@@ -17,10 +17,13 @@ aos edit <<'JSON'
 JSON
 
 aos capabilities                     List available commands and supported test runners
+aos resources                        Inspect build headroom and per-service memory
+aos inspect FILE LINE COLUMN [SHA256]  Ask a language server about one symbol in a trusted project
 aos check RUNNER --expect SHA256     Require matching Git inputs before and after the test
 aos wait UUID 120                    Follow a queued check for two minutes
 aos evidence                         Compare the last results with current files
 aos desktop --help                   Control the shared on-demand desktop
 aos browser --help                   Test an isolated Firefox session
 aos update status                    Inspect signed release and component status
+aos update check                     Request the signed channel check, subject to cooldown
 aos --help                           Show all commands

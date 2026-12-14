@@ -39,6 +39,8 @@ def fixture(home, env):
 
 
 def exercise(root, call):
+    health = call("host_resources")
+    assert health["workspace_free_bytes"] > 0 and health["cpu_cores"] >= 1
     env = call("workspace_capabilities")
     assert "git" in env["commands"]["source"] and "batch" in env["read_tools"]
     pack = call(
