@@ -2,6 +2,14 @@
 
 Agent OS runs on Ubuntu 24.04 LTS. The useful comparison is how quickly a specific job finishes on the same machine. Agent OS can schedule independent work, shorten a dependency chain's idle time, share file reads and move a build into review time. It cannot change a provider's response time or the CPU's peak throughput.
 
+## Agent OS 0.7.1 test execution
+
+On this two-vCPU VPS, **173 project tests took 1.75 s** through Agent OS with private RAM storage. Direct execution took **3.65 s**, and two fixed workers took **2.72 s**. Median CPU time fell by 18.5% against direct execution. Giving all runners RAM storage narrowed the difference to **2.03 s** with a fixed pool and **1.90 s** with private scratch. Compilation is outside these intervals. Every strategy ran the same named checks.
+
+A long suite can now reclaim a CPU when a shorter check exits. Across eight pairs of 598 Go tests and subtests, median elapsed time went from **5.61 s on 0.7.0 to 4.01 s on 0.7.1**. The project suite alone was nearly tied across releases. Under a single CPU quota, the 173 project tests took 5.36 s directly and 4.11 s with private scratch. On the Mac, raising concurrency from six to ten groups saved 182 ms and cost 1.24 extra CPU seconds.
+
+See the [individual tests, CPU estimates and controls](benchmarks/0.7.1.md), [raw observations](benchmarks/0.7.1.json) and [reproduction commands](test-execution.md#reproduce-the-comparisons).
+
 ## Agent OS 0.7.0 test execution
 
 On the same two-vCPU VPS, **171 tests took 1.96 seconds** with adaptive scheduling and private temporary files in RAM. Direct execution took **3.93 seconds** and a fixed two-worker pool took **2.93 seconds**. Across twelve rounds, the RAM-backed configuration finished ahead of both alternatives every time. The median time saving within each pair against direct execution was 48%. The new configuration used 19% less CPU time, measured separately. Both configurations ran all named tests. Compilation time is excluded.

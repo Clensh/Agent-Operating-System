@@ -2,6 +2,12 @@
 
 Measured on 14 December 2026 on a small VPS shared with existing applications. These are engineering measurements for a particular build. They do not predict model latency, hosted token throughput or performance on another machine.
 
+## CI and agent checks in 0.7.1
+
+The Linux build passed 131 Rust and 42 Python tests on the VPS. The Mac passed 128 Rust and 42 Python tests using the repository's [GitHub Actions entry point](../action.yml). Both project pipelines passed lint and formatting checks. The [private client check](../scripts/check-ci-client) exercised real worker and console processes on Linux. It checked the first failing group, progress while another group was active, cancellation, stale inputs, maintenance and operating mode restrictions. The UI fixtures verified running and completed failures, including narrow windows, in Chromium, Firefox and WebKit.
+
+The [execution report](benchmarks/0.7.1.md) compares whole suites, a competing Go package, individual tests, changing Git inputs and seven concurrency limits on a Mac. It separates time spent running tests from compiler time and reports the CPU trade-offs.
+
 ## CI and agent checks in 0.7.0
 
 The Mac ran its own [CI manifest](../.aos/ci.json) using the GitHub Actions entry point and passed 126 Rust and 42 Python tests. The Linux build passed 129 Rust and 42 Python tests natively on the VPS. Both include formatting and lint checks in the project pipeline. The CI console fixtures covered live log updates, resource usage, progress, the slowest group, disconnection, responsive layouts and both themes in Chromium, WebKit and Firefox.

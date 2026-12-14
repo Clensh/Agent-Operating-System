@@ -2,13 +2,13 @@
 
 A private workstation for agents and continuous integration on a VPS or x86-64 PC. Run T3 Code with hosted Codex and Claude Code, use the machine for CI alone, or share its resources between both. The desktop starts on demand. Disconnect your laptop and come back to the same work.
 
-**0.6 runs directly on Ubuntu 24.04 LTS.** It uses the host kernel, systemd and hardware drivers, sets `agent-os.target` as the default boot target and adds an independently signed release channel. The native installation preserves existing host services. The Debian image in `os/host` is a separate staging option. There is no bare-metal ISO or custom kernel in this release.
+**Agent OS runs directly on Ubuntu 24.04 LTS.** It uses the host kernel, systemd and hardware drivers, sets `agent-os.target` as the default boot target and adds an independently signed release channel. The native installation preserves existing host services. The Debian image in `os/host` is a separate staging option. There is no bare-metal ISO or custom kernel in this release.
 
 ## Open your workstation
 
 On a configured Mac, launch **Agent OS** from Applications. The menu bar icon opens the console, T3 Code or the Linux desktop. It also reconnects or closes the private tunnel. The console follows the Mac’s light or dark appearance. The console and T3 use local loopback addresses through SSH. No public dashboard, T3 or VNC port is required.
 
-1. Choose **Open T3 Code** to work on a project. Use **Start desktop** for Xfce, a terminal, Firefox and a file manager. Closing a tab preserves the desktop. **End session** closes its applications and releases memory.
+1. Choose **Open T3 Code** to work on a project. Choose **Open Desktop** in the Mac menu for Xfce, a terminal, Firefox and a file manager. Closing a tab preserves the desktop. **End session** closes its applications and releases memory.
 2. Open **System** and check sign-in. In a terminal on the workstation, sign into the providers you use with `codex login --device-auth`, `claude auth login` or `aos github login`. Credentials stay in that account.
 3. Clone repositories directly under `~/Projects`. In **Projects**, choose a working tree, inspect its map, find files or symbols, read an excerpt and queue a check. **Jobs** shows the result even after disconnecting.
 
@@ -24,7 +24,7 @@ The Mac uses a fresh SSH grant. GitHub CLI handles the token on the VPS and [may
 
 On a configured Mac, `agent-os ci` checks that the same-named VPS checkout matches the clean local commit, queues the pipeline and follows its result. Use `agent-os ci PROJECT` to check the current files in a trusted VPS project. To add a project first, run `agent-os github clone OWNER/REPO`. This creates a new shallow checkout on the workstation. Sign in once for private repositories.
 
-In a trusted project on the workstation, run `aos ci init` once if it has no manifest. Review the generated file, then use `aos ci plan`, `aos ci run --summary` or `aos check ci`. The console previews the work in **Projects** and shows live steps in **Jobs**. The [CI guide](docs/ci.md) covers GitHub Actions, selective checks and preparing a proposed edit. The [test execution guide](docs/test-execution.md) shows how to measure individual groups, overlap independent checks across languages and give each test its own writable copy of a fresh database.
+In a trusted project on the workstation, run `aos ci init` once if it has no manifest. Review the generated file, then use `aos ci plan`, `aos ci run --summary` or `aos check ci`. The console previews the work in **Projects** and shows live steps in **Jobs**. The first failing group appears while independent tests continue. The [CI guide](docs/ci.md) covers GitHub Actions, selective checks and preparing a proposed edit. The [test execution guide](docs/test-execution.md) shows how to measure individual groups, overlap independent checks across languages and give each test its own writable copy of a fresh database.
 
 Both roles start by default. An administrator can switch an idle host with `sudo agent-mode ci`, `sudo agent-mode agents` or `sudo agent-mode both`. Read the current setting with `aos mode`. See [operating modes](docs/operations.md#choose-an-operating-mode) for the services each mode keeps running.
 
