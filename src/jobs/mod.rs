@@ -58,6 +58,8 @@ pub struct Job {
     pub started: Option<i64>,
     pub ended: Option<i64>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub elapsed_ms: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub output: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub expected_sha256: Option<String>,
@@ -104,7 +106,8 @@ fn workspace(paths: &crate::system::Paths, root: &std::path::Path) -> Result<Str
         .and_then(|s| s.to_str())
         .context("missing project")?;
     ensure!(
-        root.join(".git").exists() && crate::project::resolve(&paths.projects, name)? == root,
+        root.join(".git").exists()
+            && crate::project::resolve(&paths.projects, name).is_ok_and(|dir| dir == root),
         "run at the Git checkout root under ~/Projects"
     );
     Ok(name.to_owned())

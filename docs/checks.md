@@ -37,6 +37,8 @@ For a retry across an unreliable connection, generate a UUID before the first su
 
 A test has a 20-minute command limit. Other commands have two minutes each. If the worker crashes after claiming a task it records an interruption on recovery and leaves any later requests in order. A busy host can defer a heavy test while still accepting a map or diff check. [Resource limits and storage](operations.md)
 
+**Duration** measures worker execution after the job is claimed, including any Git comparisons. It excludes queue and connection delays. The worker uses a monotonic clock and reports whole milliseconds in `elapsed_ms`. Older records and interrupted checks can lack this field. The console estimates their duration from the recorded timestamps when possible.
+
 ## Hand off a result
 
 Use **Compare current files** on a completed test, `aos evidence` in the terminal or the read-only `verification_status` MCP tool. The last two return the current Git fingerprint and the most recently submitted test for each runner in the project. They omit raw command output.

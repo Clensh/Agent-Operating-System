@@ -4,7 +4,7 @@ use anyhow::Result;
 use rusqlite::{Connection, OptionalExtension, Row};
 pub(super) const SUMMARY: &str = "id, project, task, state, created, started, ended,
     (SELECT expected FROM job_inputs WHERE job_id = jobs.id),
-    (SELECT verified FROM job_inputs WHERE job_id = jobs.id)";
+    (SELECT verified FROM job_inputs WHERE job_id = jobs.id), elapsed_ms";
 
 pub(super) fn read(row: &Row) -> rusqlite::Result<Job> {
     let kind: String = row.get(2)?;
@@ -18,7 +18,8 @@ pub(super) fn read(row: &Row) -> rusqlite::Result<Job> {
         ended: row.get(6)?,
         expected_sha256: row.get(7)?,
         verified_sha256: row.get(8)?,
-        output: row.get(9)?,
+        elapsed_ms: row.get(9)?,
+        output: row.get(10)?,
     })
 }
 

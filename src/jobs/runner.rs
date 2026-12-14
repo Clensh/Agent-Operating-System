@@ -5,7 +5,12 @@ use crate::{
 };
 use anyhow::{Context, Result};
 use rustix::process::{Pid, Signal, kill_process_group};
-use std::{fs, path::Path, process::Stdio, time::Duration};
+use std::{
+    fs,
+    path::Path,
+    process::Stdio,
+    time::{Duration, Instant},
+};
 use tokio::{
     io::{AsyncRead, AsyncReadExt},
     net::UnixDatagram,
@@ -137,9 +142,11 @@ pub async fn run_worker(paths: Paths) -> Result<()> {
         if !paths.draining()
             && let Some(job) = store.claim(metrics.restriction().is_none())?
         {
-            let result = execute(&job, &paths, &store, &metrics)
+            let started = Instant::now();
+            let mut result = execute(&job, &paths, &store, &metrics)
                 .await
                 .unwrap_or_else(|e| Report::new(false, format!("{e:#}")));
+            result.elapsed_ms = started.elapsed().as_millis().try_into().ok();
             store.finish(&job.id, &result)?;
             store.compact()?;
             continue;

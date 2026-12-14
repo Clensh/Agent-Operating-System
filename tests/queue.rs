@@ -91,6 +91,33 @@ fn an_old_blocked_job_stays_visible_as_light_work_and_log_retention_advance() {
     assert!(store.claim(true).unwrap().is_none());
 }
 
+#[test]
+fn upgrading_history_preserves_evidence_and_never_invents_precise_timings() {
+    let tmp = tempdir().unwrap();
+    let db = tmp.path().join("jobs.db");
+    let req = request();
+    let conn = rusqlite::Connection::open(&db).unwrap();
+    conn.execute_batch(
+        "CREATE TABLE jobs(id TEXT UNIQUE, project TEXT, task TEXT, state TEXT,
+         created INTEGER, started INTEGER, ended INTEGER, output TEXT) STRICT;",
+    )
+    .unwrap();
+    conn.execute(
+        "INSERT INTO jobs VALUES (?, 'engine', 'test_rust', 'passed', 1, 2, 2, 'old log')",
+        [&req.id],
+    )
+    .unwrap();
+    drop(conn);
+    for _ in 0..2 {
+        let mut store = Store::open(&db).unwrap();
+        let original = store.submit(&req).unwrap();
+        assert_eq!(original.state, "passed");
+        assert_eq!(original.output.as_deref(), Some("old log"));
+        assert_eq!(original.elapsed_ms, None);
+        assert!(store.claim(true).unwrap().is_none());
+    }
+}
+
 #[tokio::test]
 async fn failed_schema_upgrade_leaves_no_partial_tables_or_false_ready_socket() {
     use agent_os::{jobs::run_worker, system::Paths};

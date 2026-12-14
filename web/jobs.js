@@ -9,17 +9,36 @@ let pending, refreshAgain=false, detailLoad=0;
 const active = job => job.ended == null;
 const stateIcon = state => state==='passed' ? 'check' : ['queued','running','stopping'].includes(state) ? 'clock' : 'alert';
 
+function elapsed(job) {
+  const ms = job.elapsed_ms;
+  if (ms != null) {
+    if (ms < 1000) return ms ? ms+' ms' : '<1 ms';
+    return ms < 60000 ? (ms / 1000).toFixed(2)+' s' : duration(ms / 1000);
+  }
+  if (job.started == null) return active(job) ? 'Waiting' : 'Never started';
+  if (active(job)) return 'In progress';
+  const seconds = job.ended - job.started;
+  return seconds < 0 ? 'Unavailable' : seconds ? 'About '+duration(seconds) : 'Under 1 s';
+}
+
 export function renderJobs(full=false) {
   const list = $('#job-list');
   if (!list) return;
   const items = full ? jobs : jobs.slice(0,4);
+  const focused = list.contains(document.activeElement) && document.activeElement.dataset.job;
   update(list, items.map(job => `
-    <button class="data-row job" data-job="${esc(job.id)}" aria-pressed="${selected===job.id && full}">
+    <button class="data-row job" data-job="${esc(job.id)}">
       <span class="status ${esc(job.state)}">${icon(stateIcon(job.state))}</span>
       <span class="datum"><b>${esc(names[job.task] || 'Unknown check')}</b><small>${esc(job.project)}</small></span>
       <span class="trail"><span class="state ${esc(job.state)}">${esc(job.state)}</span>
       <small>${esc(date(job.created))}</small></span>
     </button>`).join('') || `<div class="blank">${icon('jobs')}<p>No jobs yet</p><a href="#projects">Choose a project to run a check</a></div>`);
+  if (full) {
+    for (const row of list.querySelectorAll('[data-job]')) {
+      row.setAttribute('aria-pressed', row.dataset.job === selected);
+      if (row.dataset.job === focused) row.focus({preventScroll:true});
+    }
+  }
 }
 
 export async function refreshJobs(){
@@ -46,11 +65,20 @@ async function refreshBatch() {
 
 export function jobsPage(){
   selected = detail = null;
-  $('#view').innerHTML = `<div class="two-col">
-    <section><div class="section-title"><h2>Recent jobs</h2></div><div id="job-list"></div></section>
-    <section id="job-detail"><div class="section-title"><h2>Output</h2></div>
-      <p class="empty">Select a job to inspect its result.</p></section>
+  $('#view').innerHTML = `<div class="two-col jobs-space">
+    <section class="job-history"><div class="section-title"><h2>Recent jobs</h2></div><div id="job-list"></div></section>
+    <section id="job-detail" tabindex="-1" aria-labelledby="job-title">
+      <button id="job-back">${icon('arrow')}Back to jobs</button>
+      <div id="job-output"><div class="section-title"><h2 id="job-title">Output</h2></div>
+      <p class="empty">Select a job to inspect its result.</p></div></section>
   </div>`;
+  $('#job-back').onclick = () => {
+    const id = selected;
+    jobsPage();
+    const row = $('#job-list [data-job="'+CSS.escape(id)+'"]') || $('#job-list [data-job]');
+    row?.focus({preventScroll:true});
+    row?.scrollIntoView({block:'center'});
+  };
   renderJobs(true);
 }
 
@@ -63,19 +91,26 @@ export async function openJob(id) {
   detail = item;
   renderJobs(true);
   const node = $('#job-detail');
-  update(node, `<div class="section-title"><h2>${esc(names[item.task] || 'Unknown check')}</h2><span class="state ${esc(item.state)}">${esc(item.state)}</span></div>
+  update($('#job-output'), `<div class="section-title"><h2 id="job-title">${esc(names[item.task] || 'Unknown check')}</h2><span class="state ${esc(item.state)}">${esc(item.state)}</span></div>
     <dl><dt>Project</dt><dd>${esc(item.project)}</dd>
       <dt>Submitted</dt><dd>${esc(date(item.created))}</dd>
-      <dt>Duration</dt><dd>${item.started ? duration((item.ended || Date.now()/1000)-item.started) : 'Waiting'}</dd>
+      <dt>Duration</dt><dd>${esc(elapsed(item))}</dd>
     </dl>
     ${comparison(item)}
     ${item.output ? `<pre>${esc(item.output)}</pre>` : `<p class="empty">${active(item) ? 'Output appears when this job ends.' : 'No saved output.'}</p>`}
     ${active(item) && item.state!=='stopping' ? button('cancel','Cancel job','close') : ''}`);
   bindComparison(item);
+  if (node.dataset.jobId !== id) {
+    node.dataset.jobId = id;
+    if ($('#job-back').offsetHeight) {
+      node.focus({preventScroll:true});
+      node.scrollIntoView({block:'start'});
+    }
+  }
 }
 
 export async function cancelJob() {
-  if (!selected) return;
+  if (!detail || detail.id !== selected || !active(detail)) return;
   await api('jobs/'+encodeURIComponent(selected)+'/cancel',{});
   detail=null;
   await refreshJobs();

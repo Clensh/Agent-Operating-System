@@ -9,6 +9,7 @@ pub struct Report {
     pub ok: bool,
     pub output: String,
     pub(super) verified: Option<String>,
+    pub(super) elapsed_ms: Option<u32>,
 }
 
 impl Report {
@@ -17,6 +18,7 @@ impl Report {
             ok,
             output: output.into(),
             verified: None,
+            elapsed_ms: None,
         }
     }
 }
@@ -62,6 +64,7 @@ pub(super) fn compare(
                     "Git fingerprints matched before and after the tests.\nRevision {revision}\nSHA-256 {digest}\n{log}"
                 ),
                 verified: Some(digest),
+                elapsed_ms: None,
             };
         }
     }

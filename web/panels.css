@@ -22,6 +22,19 @@ button.data-row:hover:not(:disabled),button.data-row[aria-pressed=true] { border
 .job .status { display:flex; padding:6px 1px }
 .status .icon { width:22px; height:22px }
 .job .trail { text-align:right; flex:none }
+.jobs-space .job { min-height:65px; padding-block:9px }
+.jobs-space .job:focus-visible { outline-offset:-3px }
+#job-detail { scroll-margin-top:18px }
+#job-detail dl { margin:18px 0 }
+#job-back { display:none; margin-bottom:22px }
+#job-back .icon { transform:rotate(180deg) }
+@media(min-width:991px) {
+  .jobs-space #job-list { max-height:clamp(320px,100dvh - 284px,900px); overflow-y:auto; scrollbar-gutter:stable }
+}
+@media(max-width:990px) {
+  #job-back { display:inline-flex }
+  #job-detail:not([data-job-id]), .jobs-space:has(#job-detail[data-job-id]) .job-history { display:none }
+}
 .state { text-transform:capitalize; font-size:13px; font-weight:580 }
 .passed { color:var(--green) }
 .failed,.interrupted { color:#a83231 }

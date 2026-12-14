@@ -1,10 +1,4 @@
-PRAGMA trusted_schema = OFF;
-PRAGMA journal_mode = WAL;
-PRAGMA synchronous = FULL;
-PRAGMA journal_size_limit = 1048576;
-PRAGMA wal_autocheckpoint = 128;
-
-BEGIN IMMEDIATE;
+-- Store::open installs this schema and any additive migrations atomically.
 CREATE TABLE IF NOT EXISTS jobs (
     id TEXT NOT NULL UNIQUE,
     project TEXT NOT NULL,
@@ -15,6 +9,7 @@ CREATE TABLE IF NOT EXISTS jobs (
     started INTEGER,
     ended INTEGER,
     output TEXT,
+    elapsed_ms INTEGER,
     CHECK ((ended IS NULL) = (state IN ('queued', 'running', 'stopping')))
 ) STRICT;
 CREATE INDEX IF NOT EXISTS jobs_waiting ON jobs(state) WHERE ended IS NULL;
@@ -39,4 +34,3 @@ CREATE INDEX IF NOT EXISTS jobs_checks ON jobs(project, task);
 -- Compaction scans retained logs rather than all historical request IDs.
 CREATE INDEX IF NOT EXISTS jobs_log ON jobs(ended)
     WHERE ended IS NOT NULL AND output IS NOT NULL;
-COMMIT;

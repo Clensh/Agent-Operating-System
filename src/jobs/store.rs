@@ -9,12 +9,25 @@ use std::{path::Path, time::Duration};
 pub struct Store(pub(super) Connection);
 
 const CAPACITY: i64 = 32;
+const CLIENT_SETTINGS: &str = "PRAGMA trusted_schema = OFF; PRAGMA synchronous = FULL;";
 
 impl Store {
     pub fn open(path: &Path) -> Result<Self> {
-        let conn = Connection::open(path)?;
+        let mut conn = Connection::open(path)?;
         conn.busy_timeout(Duration::from_secs(2))?;
-        conn.execute_batch(include_str!("schema.sql"))?;
+        conn.execute_batch(CLIENT_SETTINGS)?;
+        conn.execute_batch(
+            "PRAGMA journal_mode = WAL;
+             PRAGMA journal_size_limit = 1048576;
+             PRAGMA wal_autocheckpoint = 128;",
+        )?;
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        tx.execute_batch(include_str!("schema.sql"))?;
+        // Old jobs have second-resolution wall times only. Preserve them as-is.
+        if !tx.column_exists(None, "jobs", "elapsed_ms")? {
+            tx.execute_batch("ALTER TABLE jobs ADD COLUMN elapsed_ms INTEGER;")?;
+        }
+        tx.commit()?;
         Ok(Self(conn))
     }
 
@@ -27,7 +40,7 @@ impl Store {
         };
         let conn = Connection::open_with_flags(path, flags)?;
         conn.busy_timeout(Duration::from_secs(2))?;
-        conn.execute_batch("PRAGMA trusted_schema = OFF; PRAGMA synchronous = FULL;")?;
+        conn.execute_batch(CLIENT_SETTINGS)?;
         Ok(Self(conn))
     }
 
@@ -131,11 +144,12 @@ impl Store {
             .0
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
         let n = tx.execute(
-            "UPDATE jobs SET ended=unixepoch(), output=?,
+            "UPDATE jobs SET ended=unixepoch(), output=?, elapsed_ms=?,
             state=CASE state WHEN 'stopping' THEN 'cancelled' WHEN 'running' THEN ? END
             WHERE id=? AND state IN ('running','stopping')",
             params![
                 result.output,
+                result.elapsed_ms,
                 if result.ok { "passed" } else { "failed" },
                 id
             ],
@@ -165,9 +179,14 @@ impl Store {
     }
 
     pub fn compact(&self) -> Result<()> {
-        // Keep IDs for idempotency even after dropping older logs.
-        self.0.execute("UPDATE jobs SET output=NULL WHERE rowid IN
-          (SELECT rowid FROM jobs WHERE ended IS NOT NULL AND output IS NOT NULL ORDER BY rowid DESC LIMIT -1 OFFSET 200)", [])?;
+        // Keep IDs for idempotency. An unrestricted rowid-ordered scan walks
+        // the complete history on every job. Sort only retained log entries.
+        self.0.execute(
+            "UPDATE jobs SET output=NULL WHERE rowid IN
+          (SELECT rowid FROM jobs INDEXED BY jobs_log WHERE ended IS NOT NULL
+          AND output IS NOT NULL ORDER BY rowid DESC LIMIT -1 OFFSET 200)",
+            [],
+        )?;
         Ok(())
     }
 }

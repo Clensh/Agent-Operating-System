@@ -19,7 +19,8 @@ pub fn evidence(paths: &Paths, root: &Path) -> Result<Value> {
                 .zip(job.verified_sha256.as_deref())
                 .map(|(a, b)| a == b);
             json!({"id":job.id,"task":job.task,"state":job.state,"created":job.created,
-            "ended":job.ended,"verified_sha256":job.verified_sha256,"matches_current":matches})
+            "ended":job.ended,"elapsed_ms":job.elapsed_ms,
+            "verified_sha256":job.verified_sha256,"matches_current":matches})
         })
         .collect();
     Ok(json!({"current":current, "tests":tests}))
