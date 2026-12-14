@@ -7,6 +7,9 @@ import subprocess
 import time
 from pathlib import Path
 
+# Record native reports without interpolating paths or arguments into shell code.
+LOG_COMMAND = 'cd "$1" && log=$2 && shift 2 && exec "$@" >"$log" 2>&1'
+
 SYMBOLS = ["last_declaration", "verify_change", "open_workspace", "rebuild_map"]
 
 

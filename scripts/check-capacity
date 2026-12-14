@@ -34,6 +34,8 @@ def verify(binary, limits, tmp):
         if (proc.returncode == 0) != ok:
             raise RuntimeError(f"{command} {proc.returncode} {proc.stderr[:240]}")
 
+    if limits.large and not call("mode")["agents"]:
+        sys.exit("--large exercises MCP and needs agent services enabled")
     capacity = call("resources")["local"]
     cpu = capacity["cpu_millicores"]
     if limits.cpu:
@@ -180,7 +182,7 @@ if __name__ == "__main__":
     parser.add_argument(
         "--large",
         action="store_true",
-        help="also check a 250,001-entry index, allow 384 MiB for the generator",
+        help="also check a 250,001-entry index with agents enabled and 384 MiB to generate it",
     )
     args = parser.parse_args()
     with tempfile.TemporaryDirectory(prefix="aos-capacity-") as tmp:

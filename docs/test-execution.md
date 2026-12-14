@@ -98,8 +98,15 @@ From this repository with its normal development tools, pass a built CLI path or
 scripts/benchmark-suite ./target/release/aos --trials 8
 scripts/benchmark-tests ./target/release/aos --workload fixture --rows 50000 --groups 8 --trials 8
 scripts/benchmark-tests ./target/release/aos --commits 256 --trials 20
+scripts/compare-execution ./target/release/aos --previous /path/to/previous/aos --workload records --trials 8
+scripts/compare-execution ./target/release/aos --previous /path/to/previous/aos --workload go --trials 8
 ```
 
 The project comparison discovers once outside the timed interval. It rotates sequential binaries with parallel Rust tests, a fixed pool of single-threaded groups, adaptive scheduling and adaptive scheduling with scratch. It checks every name, count and successful outcome against the first run, recording child CPU time and wall time. `--slots N` fixes the direct baseline size. `--previous PATH` includes an earlier suite-capable build. The ledger comparison uses one command slot, includes setup and verifies reopened balances, constraints, rollback, integrity and the same per-group report digests across storage strategies. Neither harness overwrites your manifest.
+
+The last two commands compare Linux builds with the same suite interface. Omit `--previous` to capture one build. Run both versions under the same kernel limits. The published execution comparisons use one CPU worth of quota. The commands measure wall and child CPU time, including the CI process. Tool compilation happens once before timing.
+
+- `records` needs a C17 compiler and an executable tmpfs with 136 MiB of free space and enough memory headroom for the scratch reservation. Each trial builds a fresh 64 MiB direct-addressed table. Eight consumers run one at a time, read every occupied record, sample unused addresses, transfer funds and verify all balances after reopening. The variants use sparse storage, written zero padding and nonzero padding. `--fresh` ignores timing hints.
+- `go` builds standard-library test executables offline using the local Go SDK including its sources. The package and timer test names in [go_mix.py](../scripts/qa/go_mix.py) were verified with Go 1.26. Each version first performs a complete learning run (trial −1). Each subsequent run invokes seven complete packages plus 13 selected timer tests with at most two concurrent commands. Every test runs with one Go processor. The driver requires identical passing test and subtest names and rejects skips and failures.
 
 [Back to CI](ci.md) · [Measured results](performance.md)

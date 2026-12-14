@@ -17,12 +17,9 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
-from qa.bench import executable
+from qa.bench import LOG_COMMAND, executable
 
 ROOT = HERE.parent
-# The exact same wrapper records full native results for every strategy.
-# No user values are interpolated into shell source.
-WRAP = 'cd "$1" && log=$2 && shift 2 && exec "$@" >"$log" 2>&1'
 
 
 def verify(group, log):
@@ -50,7 +47,7 @@ def case(group, logs, threads=1):
     else:
         args.append("-v")
     name = group["id"]
-    argv = ["sh", "-ec", WRAP, "case", str(ROOT), str(logs / name), *args]
+    argv = ["sh", "-ec", LOG_COMMAND, "case", str(ROOT), str(logs / name), *args]
     return {"id": name, "argv": argv}
 
 

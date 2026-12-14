@@ -1,0 +1,177 @@
+#!/usr/bin/env python3
+"""Compare completed work on Linux with equal limits and every test enabled."""
+
+import argparse
+import json
+import os
+import re
+import resource
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+from qa import go_mix
+from qa.bench import executable
+
+
+def records(root, layout):
+    def command(group):
+        return [str(root / "records"), str(group), str(layout)]
+
+    return {
+        "id": "records",
+        "memory_mib": 192,
+        "scratch_mib": 136,
+        "suite": {
+            "fixture": {"argv": command(0), "max_mib": 64, "scratch": True},
+            "cases": [{"id": f"case{i}", "argv": command(i)} for i in range(1, 9)],
+            "case_memory_mib": 32,
+        },
+    }
+
+
+def storage(job):
+    pairs = re.findall(r"^group=(\d+) ok blocks=(\d+)$", job["stdout"], re.MULTILINE)
+    seed = job["suite"]["fixture"]
+    if (
+        [int(i) for i, _ in pairs] != list(range(1, 9))
+        or job["scratch"] != "tmpfs"
+        or not seed["scratch"]
+        or seed["copies"] != 8
+        or seed["bytes"] != 64 << 20
+    ):
+        raise RuntimeError("expected eight verified copies on executable tmpfs")
+    return {
+        "copy_us": seed["sum_copy_us"],
+        "setup_ms": seed["setup_ms"],
+        "hole_bytes": seed.get("hole_bytes", 0),
+        "allocated_per_copy": [int(n) * 512 for _, n in pairs],
+    }
+
+
+def cpu():
+    usage = resource.getrusage(resource.RUSAGE_CHILDREN)
+    return usage.ru_stime + usage.ru_utime
+
+
+def compare(root, options):
+    project = root / "project"
+    manifest = project / ".aos/ci.json"
+    manifest.parent.mkdir(parents=True)
+    env = {**os.environ, "CI": "true"}
+    go = options.workload == "go"
+    if go:
+        variants = {"go": go_mix.compile_groups(root, env)}
+    else:
+        subprocess.run(
+            [
+                "cc",
+                "-std=c17",
+                "-Wall",
+                "-Wextra",
+                "-Werror",
+                "-O2",
+                HERE / "qa/record_table.c",
+                "-o",
+                root / "records",
+            ],
+            check=True,
+            timeout=90,
+        )
+        variants = {
+            name: records(root, index)
+            for index, name in enumerate(["sparse", "allocated", "filled"])
+        }
+
+    versions = {"current": options.binary}
+    if options.previous:
+        versions["previous"] = options.previous
+    samples = []
+    reference = None
+    slots = 2 if go else 1
+    # Go needs one full execution to learn timings before the measured pairs.
+    # Record that initial run separately. File layouts always use --fresh.
+    for trial in range(-int(go), options.trials):
+        for name in reversed(variants) if trial % 2 else variants:
+            step = variants[name]
+            manifest.write_text(
+                json.dumps({"version": 1, "parallelism": slots, "steps": [step]})
+            )
+            for version in reversed(versions) if trial % 2 else versions:
+                env["XDG_CACHE_HOME"] = str(root / version)
+                command = [versions[version], "ci", "run"]
+                if not go:
+                    command.append("--fresh")
+                start = time.perf_counter_ns()
+                before = cpu()
+                proc = subprocess.run(
+                    command,
+                    cwd=project,
+                    env=env,
+                    capture_output=True,
+                    timeout=900,
+                    check=False,
+                )
+                wall = (time.perf_counter_ns() - start) / 1e6
+                spent = 1000 * (cpu() - before)
+                if proc.returncode:
+                    raise RuntimeError(
+                        (proc.stderr + proc.stdout)[-1400:].decode(errors="replace")
+                    )
+                job = json.loads(proc.stdout)["steps"][0]
+                suite = job["suite"]
+                if (
+                    not job["ok"]
+                    or suite["passed"] != len(step["suite"]["cases"])
+                    or suite["peak_parallelism"] > slots
+                    or suite["learned"] != (go and trial >= 0)
+                ):
+                    raise RuntimeError("incomplete or incomparable execution")
+                if go:
+                    identity = go_mix.verify(root, step)
+                    if reference is not None and reference != identity:
+                        raise RuntimeError("Go test identities changed")
+                    reference = identity
+                    details = {"paired": suite.get("paired", 0)}
+                else:
+                    details = storage(job)
+                samples.append(
+                    {
+                        "trial": trial,
+                        "layout": name,
+                        "version": version,
+                        "wall_ms": round(wall, 3),
+                        "cpu_ms": round(spent, 3),
+                        "execution_ms": suite["execution_ms"],
+                        "peak": suite["peak_parallelism"],
+                        **details,
+                    }
+                )
+    return {
+        "workload": options.workload,
+        "slots": slots,
+        "trials": options.trials,
+        "identity": reference,
+        "samples": samples,
+    }
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("binary", nargs="?", type=executable, default="aos")
+    parser.add_argument("--previous", type=executable)
+    parser.add_argument("--workload", choices=["records", "go"], required=True)
+    parser.add_argument("--trials", type=int, default=8)
+    options = parser.parse_args()
+    if not 1 <= options.trials <= 100:
+        parser.error("use 1–100 trials")
+    with tempfile.TemporaryDirectory(prefix="ci-execution-") as work:
+        print(json.dumps(compare(Path(work), options), indent=2))
+
+
+if __name__ == "__main__":
+    main()
