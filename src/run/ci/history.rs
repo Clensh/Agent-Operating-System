@@ -61,7 +61,7 @@ impl History {
         ensure!(
             record.key == self.key
                 && record.costs_ms.len() == len
-                && record.costs_ms.iter().all(|&ms| ms <= 1_200_000),
+                && record.costs_ms.iter().all(|&ms| ms <= super::MAX_TEST_MS),
             "stale timing data"
         );
         Ok(record.costs_ms)
@@ -80,7 +80,7 @@ impl History {
                 let ms = result["steps"][i]["elapsed_ms"]
                     .as_u64()
                     .unwrap_or(1)
-                    .clamp(1, 1_200_000);
+                    .clamp(1, super::MAX_TEST_MS);
                 if let Some(old) = r.observed_ms {
                     // Smooth out one-off delays. Skip writes for normal jitter.
                     changed |= old.abs_diff(ms) > (old / 5).max(5);

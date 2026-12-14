@@ -34,6 +34,7 @@ fn validate_the_whole_dag_before_work_and_do_not_execute_during_preview() {
     let valid = json!({"id":"first","argv":["touch","started"]});
     for invalid in [
         json!({"id":"later","runner":"unknown"}),
+        json!({"id":"later","argv":["true"],"timeout_ms":7_200_001}),
         json!({"id":"later","argv":["true"],"runner":"go"}),
         json!({"id":"later","argv":["true"],"after":["later"]}),
         json!({"id":"later","argv":["true"],"typo":1}),
@@ -45,7 +46,17 @@ fn validate_the_whole_dag_before_work_and_do_not_execute_during_preview() {
         write(root, json!({"version":1,"steps":[valid,invalid]}));
         invoke(root, &["run"], false);
     }
-    write(root, json!({"version":1,"steps":[valid]}));
+    write(
+        root,
+        json!({"version":1,"timeout_ms":7_200_001,"steps":[valid]}),
+    );
+    invoke(root, &["run"], false);
+    write(
+        root,
+        json!({"version":1,"timeout_ms":7_200_000,"steps":[
+            {"id":"first","argv":["touch","started"],"estimate_ms":1_800_000,"timeout_ms":3_600_000}
+        ]}),
+    );
     let preview = invoke(root, &["plan"], true);
     assert_eq!(preview["waves"], json!([["first"]]));
     assert!(!root.join("started").exists());

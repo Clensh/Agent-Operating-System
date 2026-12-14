@@ -99,7 +99,8 @@ pub(crate) fn plan(task: Task, root: &Path, slots: usize) -> Result<Vec<Command>
             vec![cmd]
         }
         Task::TestGo => {
-            let mut cmd = check(&["test", "-p", &slots, "./..."])?;
+            // Reuse compiled objects, but always execute tests on verification.
+            let mut cmd = check(&["test", "-count=1", "-timeout=60m", "-p", &slots, "./..."])?;
             cmd.env("GOTOOLCHAIN", "local")
                 .env("GOPROXY", "off")
                 .env("GOMAXPROCS", &slots);

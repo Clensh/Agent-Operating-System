@@ -83,8 +83,8 @@ pub fn run(action: &str, args: &[String]) -> Result<()> {
                 .transpose()?
                 .unwrap_or(30);
             ensure!(
-                (1..=3600).contains(&seconds),
-                "wait time must be 1–3600 seconds"
+                (1..=10_800).contains(&seconds),
+                "wait time must be 1–10800 seconds"
             );
             let deadline = std::time::Instant::now() + Duration::from_secs(seconds);
             let mut pause = Duration::from_millis(25);

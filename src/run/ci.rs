@@ -23,6 +23,10 @@ use serde_json::{Value, json};
 use std::{io::Read, path::Path, time::Instant};
 pub(crate) use summary::summary;
 
+// Long suites have separate limits from interactive command graphs.
+pub(crate) const DEFAULT_TEST_MS: u64 = 60 * 60 * 1000;
+pub(crate) const MAX_TEST_MS: u64 = 2 * DEFAULT_TEST_MS;
+
 struct Request {
     pipeline: Pipeline,
     scope: Scope,

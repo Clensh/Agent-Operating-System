@@ -49,6 +49,8 @@ def check(home, binary, names):
                 raise
             assert result["verified_sha256"] == digest
             assert aos("evidence")["tests"][0]["matches_current"]
+            if name == "go":
+                assert (home / "runtime/go-runs").read_bytes() == b"x"
             if name == "swift":
                 assert "testComposed" in result["output"], "no XCTest executed"
             if name == "elixir":
@@ -69,6 +71,9 @@ def check(home, binary, names):
                 raise
             assert checked["verified_sha256"] == pipeline["expected_sha256"]
             assert "passed  " + name in checked["output"]
+            if name == "go":
+                assert "(cached)" not in checked["output"]
+                assert (home / "runtime/go-runs").read_bytes() == b"xx"
             assert any(
                 row["task"] == "ci" and row["matches_current"]
                 for row in aos("evidence")["tests"]

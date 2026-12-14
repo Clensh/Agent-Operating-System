@@ -104,7 +104,10 @@ impl Pipeline {
                 validate_paths(inputs)?;
             }
             if let Some(ms) = decl.estimate_ms {
-                ensure!((1..=1200000).contains(&ms), "invalid duration estimate");
+                ensure!(
+                    (1..=super::MAX_TEST_MS).contains(&ms),
+                    "invalid duration estimate"
+                );
             }
             let auto = fields.get("threads").is_some_and(|v| v == "auto");
             if auto {
@@ -162,9 +165,9 @@ impl Pipeline {
         let plan = Plan {
             steps,
             parallelism: Some(manifest.parallelism.unwrap_or(MAX_LANES)),
-            timeout_ms: Some(manifest.timeout_ms.unwrap_or(1200000)),
+            timeout_ms: Some(manifest.timeout_ms.unwrap_or(super::DEFAULT_TEST_MS)),
         };
-        let deps = plan.validate_limits(root, MAX_STEPS, MAX_LANES)?;
+        let deps = plan.validate_limits(root, MAX_STEPS, MAX_LANES, super::MAX_TEST_MS)?;
         for (i, s) in plan.steps.iter().enumerate() {
             for id in s.argv.iter().filter_map(|a| a.strip_prefix(ARTIFACT)) {
                 ensure!(

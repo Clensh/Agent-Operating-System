@@ -23,7 +23,11 @@ async fn execute_slots(job: &Job, paths: &Paths, store: &Store, slots: usize) ->
     if job.task == super::Task::Ci {
         return pipeline(job, paths, store, &root).await;
     }
-    let limit = Duration::from_secs(if job.task.is_test() { 1200 } else { 120 });
+    let limit = if job.task.is_test() {
+        Duration::from_millis(crate::run::ci::DEFAULT_TEST_MS)
+    } else {
+        Duration::from_secs(120)
+    };
     let mut log = String::new();
     let steps = commands::plan(job.task, &root, slots)?;
     let deadline = Instant::now() + limit;
@@ -91,7 +95,9 @@ async fn pipeline(
         result=task=>result?,
         _=progress.publish()=>unreachable!(),
         _=cancellation(store,&job.id)=>return Ok(Report::new(false,"Cancelled")),
-        _=time::sleep(Duration::from_secs(1200))=>return Ok(Report::new(false,"Time limit exceeded")),
+        // The scheduler enforces the manifest deadline. Give it time to
+        // close pipes, recheck inputs and preserve diagnostics at the maximum.
+        _=time::sleep(Duration::from_millis(ci::MAX_TEST_MS + 30_000))=>return Ok(Report::new(false,"Time limit exceeded")),
     };
     let ok = value["ok"] == true
         && value["scope"]["full"] == true

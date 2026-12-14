@@ -91,8 +91,15 @@ end
     "go": {
         "go.mod": "module example.test/probe\ngo 1.22\n",
         "url_test.go": """package probe
-import ("testing"; "net/url")
-func TestEscape(t *testing.T) { if url.PathEscape("a/b") != "a%2Fb" { t.Fatal("unescaped path") } }
+import ("testing"; "net/url"; "os"; "path/filepath")
+func TestEscape(t *testing.T) {
+    if url.PathEscape("a/b") != "a%2Fb" { t.Fatal("unescaped path") }
+    marker := filepath.Join(os.Getenv("AOS_DATA"), "go-runs")
+    f, err := os.OpenFile(marker, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0600)
+    if err != nil { t.Fatal(err) }
+    if _, err = f.WriteString("x"); err != nil { t.Fatal(err) }
+    if err = f.Close(); err != nil { t.Fatal(err) }
+}
 """,
     },
     "cmake": {

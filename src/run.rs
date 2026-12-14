@@ -65,15 +65,21 @@ impl Plan {
     // All steps are validated before the first process can start. Requiring
     // earlier IDs makes cycles impossible and keeps failure propagation linear.
     fn validate(&self, root: &Path) -> Result<Vec<Vec<usize>>> {
-        self.validate_limits(root, 24, 8)
+        self.validate_limits(root, 24, 8, 1_200_000)
     }
-    fn validate_limits(&self, root: &Path, steps: usize, lanes: usize) -> Result<Vec<Vec<usize>>> {
+    fn validate_limits(
+        &self,
+        root: &Path,
+        steps: usize,
+        lanes: usize,
+        max_ms: u64,
+    ) -> Result<Vec<Vec<usize>>> {
         ensure!(
             (1..=steps).contains(&self.steps.len()),
             "expected 1–{steps} steps"
         );
         ensure!(
-            (1..=1200000).contains(&self.timeout_ms.unwrap_or(120000)),
+            (1..=max_ms).contains(&self.timeout_ms.unwrap_or(120000)),
             "invalid plan timeout"
         );
         ensure!(
@@ -94,7 +100,7 @@ impl Plan {
                 s.id
             );
             ensure!(
-                (1..=1200000).contains(&s.timeout_ms.unwrap_or(1)),
+                (1..=max_ms).contains(&s.timeout_ms.unwrap_or(1)),
                 "invalid step timeout"
             );
             under(root, s)?;

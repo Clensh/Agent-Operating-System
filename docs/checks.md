@@ -14,7 +14,7 @@ In **Projects**, choose a trusted checkout, pick a check and press **Run**. Use 
 | `aos check pytest` | Run pytest without bytecode writes or its cache plugin, using the local virtual environment when present. |
 | `aos check node` | Run the built-in Node test runner with bounded concurrency. |
 | `aos check typescript` | Type-check the root `tsconfig.json` with `tsc --noEmit`. |
-| `aos check go` | Test all packages with the local toolchain and module proxy disabled. |
+| `aos check go` | Test all packages with the local toolchain and module proxy disabled. `-count=1` runs tests even on unchanged inputs. |
 | `aos check cmake` | Configure and build in `build/`, then run CTest. Missing tests fail the check. |
 | `aos check maven` | Run the Maven test phase offline with `failIfNoTests`. |
 | `aos check dotnet` | Run `dotnet test --no-restore` for an existing solution or project. |
@@ -59,10 +59,10 @@ For a retry across an unreliable connection, generate a UUID before the first su
 
 - `aos jobs` shows up to 40 jobs for this project, with pending work first. The console lists jobs across the workstation.
 - `aos job UUID` returns the state and available output. The worker keeps request IDs and the latest 200 logs. Each command captures up to 8 KiB from each output stream.
-- `aos wait UUID [SECONDS]` prints the last observed job and exits successfully only for a pass. It waits up to 30 seconds by default. Choose 1 to 3,600 seconds. A timeout or disconnect leaves the job running.
+- `aos wait UUID [SECONDS]` prints the last observed job and exits successfully only for a pass. It waits up to 30 seconds by default. Choose 1 to 10,800 seconds. A timeout or disconnect leaves the job running.
 - `aos cancel UUID` cancels a queued job or requests termination of a running job. Inspect the checkout for partial writes before continuing.
 
-A test has a 20-minute command limit. Other commands have two minutes each. If the worker crashes after claiming a task it records an interruption on recovery and leaves any later requests in order. A busy host can defer a heavy test while still accepting a map or diff check. [Resource limits and storage](operations.md)
+A standalone test has a one-hour limit. A CI manifest can set a total limit up to two hours. Other commands have two minutes each. If the worker crashes after claiming a task it records an interruption on recovery and leaves any later requests in order. A busy host can defer a heavy test while still accepting a map or diff check. [Resource limits and storage](operations.md)
 
 **Duration** measures worker execution after the job is claimed, including any Git comparisons. It excludes queue and connection delays. The worker uses a monotonic clock and reports whole milliseconds in `elapsed_ms`. Older records and interrupted checks can lack this field. The console estimates their duration from the recorded timestamps when possible.
 
