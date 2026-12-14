@@ -6,23 +6,30 @@ use std::{fs::File, ops::Range, os::unix::fs::FileExt, sync::OnceLock, time::Ins
 pub(super) struct SeedFile {
     pub file: File,
     pub bytes: u64,
+    repeated_in_ram: bool,
     ranges: OnceLock<Vec<Range<u64>>>,
 }
 
 impl SeedFile {
-    pub fn new(file: File, bytes: u64) -> Self {
+    pub fn new(file: File, bytes: u64, repeated_in_ram: bool) -> Self {
         Self {
             file,
             bytes,
+            repeated_in_ram,
             ranges: OnceLock::new(),
         }
     }
 
-    fn ranges(&self) -> &[Range<u64>] {
+    fn ranges(&self, deadline: Instant) -> &[Range<u64>] {
         self.ranges.get_or_init(|| {
             #[cfg(any(target_os = "linux", target_os = "macos"))]
             if let Some(extents) = self.data_ranges() {
                 return extents;
+            }
+            if self.repeated_in_ram
+                && let Some(spans) = super::zeros::data(&self.file, self.bytes, deadline)
+            {
+                return spans;
             }
             std::iter::once(0..self.bytes).collect()
         })
@@ -67,7 +74,7 @@ impl SeedFile {
         let mut buffer = Vec::new();
         #[cfg(target_os = "linux")]
         let mut kernel = true;
-        for span in self.ranges() {
+        for span in self.ranges(deadline) {
             let mut offset = span.start;
             skipped -= span.end - offset;
             while offset < span.end {
@@ -137,7 +144,7 @@ mod tests {
                 file.write_all_at(b"payload", start as u64).unwrap();
                 expected[start..start + 7].copy_from_slice(b"payload");
             }
-            let seed = SeedFile::new(file, bytes as u64);
+            let seed = SeedFile::new(file, bytes as u64, true);
             let check = || {
                 let private = tempfile::tempfile().unwrap();
                 let skipped = seed.copy_to(&private, deadline).unwrap();

@@ -1,6 +1,7 @@
 //! Build a deterministic input once per run, then give every independent
 //! group its own writable inode. A seed is never published or reused.
 mod seed_file;
+mod zeros;
 use super::{Execution, Scratch, execute, program};
 use crate::{
     project::files,
@@ -73,6 +74,7 @@ impl Seed {
     pub async fn prepare(
         task: &Execution<'_, '_>,
         spec: &Spec,
+        groups: usize,
         scratch: Option<&Scratch<'_>>,
     ) -> Result<Self> {
         let start = Instant::now();
@@ -135,7 +137,7 @@ impl Seed {
         Ok(Self {
             work,
             scratch_copies,
-            source: Arc::new(SeedFile::new(source, bytes)),
+            source: Arc::new(SeedFile::new(source, bytes, memory.is_some() && groups > 1)),
             skipped_bytes: Cell::new(0),
             setup: start.elapsed(),
             forks: Cell::new(0),

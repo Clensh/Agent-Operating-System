@@ -70,7 +70,7 @@ Run `scripts/benchmark-tests /path/to/aos --trials 20 --commits 256` for an alte
 
 ### How timing estimates help
 
-Long downstream chains go first. `estimate_ms` takes precedence over observed times. Without either, the scheduler starts with 100 ms. After a successful full run, it can reuse smoothed timings on the same checkout and manifest. Up to 256 small records contain a key and costs in declaration order. A collision, invalid record or full cache only loses a hint. Timings never skip a test or certify a result.
+Long downstream chains go first. `estimate_ms` takes precedence over observed times. Without either, the scheduler starts with 100 ms. After a successful full run, it can reuse smoothed timings on the same checkout and manifest. Up to 256 small records contain a key, costs in declaration order and the indices of groups that spent most of their time waiting. A collision, invalid record or full cache only loses a hint. Timings never skip a test or certify a result.
 
 An automatic compiler cannot usually add threads after startup. For a short group of independent checks at the end of the priority order, the scheduler compares their total known cost to the potential gain from one extra compiler thread. At `n` threads and estimated cost `T`, the ideal gain is `T / (n × (n + 1))`. It must exceed twice the cost of the group. Each additional thread also reserves 384 MiB and a task slot. Missing estimates, explicit CPU claims, dependency edges and locks keep a check out of that group. Tools and workloads vary, so measure before setting estimates.
 
