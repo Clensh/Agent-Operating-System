@@ -74,3 +74,49 @@ fn byte_budget_can_be_continued_even_when_first_page_has_no_matches() {
     }
     panic!("scan failed to advance");
 }
+
+#[test]
+fn search_excerpts_and_later_pages_share_a_file_version() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    support::git(root, &["init", "-q"]);
+    let file = root.join("long.rs");
+    let source = format!("pub fn delta() {{}}\n{}\ndelta();\n", "🎉".repeat(401));
+    fs::write(&file, source).unwrap();
+    let mut tools = Toolset::new(root.into());
+    let hit = tools
+        .call("find_references", &json!({"query":"delta"}))
+        .unwrap();
+    assert_eq!(hit["results"].as_array().unwrap().len(), 2);
+    let digest = hit["file_hashes"]["long.rs"].as_str().unwrap();
+    let mut args = json!({"path":"long.rs","expected_sha256":digest,"limit":2});
+    let excerpt = tools.call("read_excerpt", &args).unwrap();
+    assert_eq!(excerpt["sha256"], digest);
+    assert_eq!(excerpt["next"], 3);
+    assert_eq!(excerpt["truncated_lines"], json!([2]));
+    assert_eq!(excerpt["lines"][1].as_str().unwrap().chars().count(), 400);
+    args["start"] = excerpt["next"].clone();
+    assert_eq!(
+        tools.call("read_excerpt", &args).unwrap()["lines"],
+        json!(["delta();"])
+    );
+    fs::write(file, "fn delta() {}\n\nthe_wrong_line();\n").unwrap();
+    assert!(tools.call("read_excerpt", &args).is_err());
+}
+
+#[test]
+fn path_replacement_invalidates_a_cursor_even_when_its_next_offset_is_unchanged() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    support::git(root, &["init", "-q"]);
+    for name in ["a", "z"] {
+        fs::write(root.join(name), "x").unwrap();
+    }
+    let mut tools = Toolset::new(root.into());
+    let mut args = json!({"query":"x","limit":1,"refresh":true});
+    let page = tools.call("search_code", &args).unwrap();
+    args["cursor"] = page["next"].clone();
+    assert!(args["cursor"].is_string());
+    fs::rename(root.join("a"), root.join("b")).unwrap();
+    assert!(tools.call("search_code", &args).is_err());
+}

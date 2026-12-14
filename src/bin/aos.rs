@@ -68,10 +68,19 @@ fn main() -> Result<()> {
             );
             return Ok(());
         }
-        "read" => (
-            "read_excerpt",
-            json!({"path":args.next(),"start":args.next().and_then(|n|n.parse::<u64>().ok())}),
-        ),
+        "read" => {
+            let path = args.next().context("expected a file path")?;
+            let first = args
+                .next()
+                .map(|s| s.parse::<u64>())
+                .transpose()?
+                .unwrap_or(1);
+            let mut params = json!({"path":path,"start":first});
+            if let Some(hash) = args.next() {
+                params["expected_sha256"] = json!(hash);
+            }
+            ("read_excerpt", params)
+        }
         "worktree" => {
             let name = args.next().context("expected worktree name")?;
             let result = agent_os::project::worktree(&env::current_dir()?, &name)?;
@@ -90,7 +99,7 @@ fn main() -> Result<()> {
         }
         "-h" | "--help" | "help" => {
             println!(
-                "Agent OS {VERSION} · run from a Git working directory\n  aos map\n  aos tree [DIRECTORY] [CURSOR]\n  aos find TEXT\n  aos grep TEXT [DIRECTORY] [CURSOR]\n  aos read PATH [FIRST_LINE]\n  aos symbols NAME [DIRECTORY] [CURSOR]\n  aos refs NAME [DIRECTORY] [CURSOR]\n  aos trace NAME[,NAME...] [DIRECTORY] [CURSOR]\n  aos context PATH\n  aos history [PATH]\n  aos git\n  aos fingerprint\n  aos evidence\n  aos review\n  aos worktree NAME\n  aos pr\n  aos mcp\n{}",
+                "Agent OS {VERSION} · run from a Git working directory\n  aos map\n  aos tree [DIRECTORY] [CURSOR]\n  aos find TEXT\n  aos grep TEXT [DIRECTORY] [CURSOR]\n  aos read PATH [FIRST_LINE [SHA256]]\n  aos symbols NAME [DIRECTORY] [CURSOR]\n  aos refs NAME [DIRECTORY] [CURSOR]\n  aos trace NAME[,NAME...] [DIRECTORY] [CURSOR]\n  aos context PATH\n  aos history [PATH]\n  aos git\n  aos fingerprint\n  aos evidence\n  aos review\n  aos worktree NAME\n  aos pr\n  aos mcp\n{}",
                 agent_os::jobs::cli::HELP
             );
             return Ok(());

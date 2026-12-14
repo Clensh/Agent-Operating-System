@@ -51,7 +51,7 @@ impl Index {
     ) -> Result<Hits<T>> {
         let start = Instant::now();
         let (prefix, paths) = self.subtree(directory)?;
-        let key = format!("{method}\0{prefix}\0{query}");
+        let key = format!("{}\0{method}\0{prefix}\0{query}", self.names.signature);
         let begin = Position::parse(cursor, paths.len())?;
         let mut buf = Vec::new();
         let mut results = vec![];
@@ -93,6 +93,7 @@ impl Index {
 
         Ok(Hits {
             results,
+            file_hashes: Default::default(),
             scanned,
             skipped,
             truncated: next.is_some(),

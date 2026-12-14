@@ -3,7 +3,6 @@
 use super::{Index, files};
 use anyhow::{Result, ensure};
 use serde::Serialize;
-use sha2::{Digest, Sha256};
 use std::path::Path;
 
 #[derive(Debug, Serialize)]
@@ -125,7 +124,7 @@ impl Index {
             .unwrap_or(path);
         let mut info = Context {
             path: path.into(),
-            sha256: format!("{:x}", Sha256::digest(text.as_bytes())),
+            sha256: files::digest(&text),
             lines: text.lines().count(),
             instructions: Vec::new(),
             manifests: Vec::new(),

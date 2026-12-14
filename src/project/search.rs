@@ -2,6 +2,7 @@ use super::{Index, context};
 use anyhow::{Result, ensure};
 use memchr::memmem::Finder;
 use serde::Serialize;
+use std::collections::BTreeMap;
 
 #[derive(Serialize, Debug)]
 pub struct Line {
@@ -13,6 +14,8 @@ pub struct Line {
 #[derive(Serialize, Debug)]
 pub struct Hits<T> {
     pub results: Vec<T>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub file_hashes: BTreeMap<String, String>,
     pub scanned: usize,
     pub skipped: usize,
     pub truncated: bool,
@@ -79,17 +82,23 @@ impl Index {
             "expected an identifier"
         );
         let needle = Finder::new(q.as_bytes());
-        self.scan(
+        let mut hashes = BTreeMap::new();
+        let mut page = self.scan(
             directory,
             cursor,
             &format!("{kind:?}"),
             q,
             |path, body, skip, results| {
                 needle.find(body.as_bytes())?;
+                let mut recorded = false;
                 for (n, line) in body.lines().enumerate().skip(skip) {
                     if let Some(position) = kind.locate(q, &needle, line) {
                         if results.len() >= limit.clamp(1, 80) {
                             return Some(n);
+                        }
+                        if !recorded {
+                            hashes.insert(path.to_owned(), super::files::digest(body));
+                            recorded = true;
                         }
                         let from = line.floor_char_boundary(position.saturating_sub(100));
                         let text = line[from..].chars().take(300).collect();
@@ -102,6 +111,8 @@ impl Index {
                 }
                 None
             },
-        )
+        )?;
+        page.file_hashes = hashes;
+        Ok(page)
     }
 }

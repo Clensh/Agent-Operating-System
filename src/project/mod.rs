@@ -2,6 +2,7 @@
 mod checkout;
 mod context;
 mod delta;
+mod excerpt;
 mod files;
 mod fingerprint;
 mod git;
@@ -16,6 +17,7 @@ mod tree;
 pub(crate) mod watch;
 
 pub use checkout::{pull_request, worktree};
+pub use excerpt::Excerpt;
 pub use files::{read_text, visible_path};
 pub use fingerprint::Fingerprint;
 pub(crate) use git::inspection;

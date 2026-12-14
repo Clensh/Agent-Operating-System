@@ -4,7 +4,6 @@ use super::{Hits, Index, context, search};
 use anyhow::{Result, ensure};
 use memchr::memmem::Finder;
 use serde::Serialize;
-use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 
 const SAMPLES: usize = 8;
@@ -100,7 +99,7 @@ impl Index {
                     .collect();
                 results.push(Trace {
                     path: path.into(),
-                    sha256: format!("{:x}", Sha256::digest(body.as_bytes())),
+                    sha256: super::files::digest(body),
                     test_candidate: context::test_path(path),
                     symbols,
                 });

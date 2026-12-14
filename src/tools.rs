@@ -106,7 +106,7 @@ impl Toolset {
                     }
                     None => None,
                 };
-                json!({"path":path,"start":start,"lines":self.snapshot(refresh)?.checked_excerpt(path,start,limit,expected)?})
+                json!(self.snapshot(refresh)?.page(path, start, limit, expected)?)
             }
             "verification_status" => {
                 crate::jobs::evidence(&crate::system::Paths::from_env(), &self.root)?

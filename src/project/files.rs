@@ -2,6 +2,11 @@ use anyhow::{Result, ensure};
 use rustix::fs::{Mode, OFlags, openat};
 use std::{fs::File, io::Read, path::Path};
 
+pub(super) fn digest(text: &str) -> String {
+    use sha2::{Digest, Sha256};
+    format!("{:x}", Sha256::digest(text.as_bytes()))
+}
+
 pub const MAX_FILE_BYTES: usize = 512 * 1024;
 
 /// Keep common private files out of tool results even if they were committed.

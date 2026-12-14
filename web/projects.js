@@ -2,6 +2,7 @@ import { $, icon, escape as esc, failure } from './ui.js';
 import { api } from './client.js';
 import { bindCheck, jobForm } from './checks.js';
 import { browse } from './tree.js';
+import { bindSearch, pathButton } from './search.js';
 
 let current = '';
 let revision = 0;
@@ -51,10 +52,6 @@ function details(map,git) {
     ${jobForm()}`;
 }
 
-function pathButton(path) {
-  return `<button data-path="${esc(path)}">${esc(path)}</button>`;
-}
-
 export async function projectsPage(pick,openJob) {
   const id = ++revision;
   const projects = await api('projects');
@@ -70,48 +67,22 @@ export async function projectsPage(pick,openJob) {
     <section><div class="section-title"><h2>Search project</h2></div>
       <form class="search" id="search">
         <select name="tool" aria-label="Search in"><option value="find_files">Files</option>
-          <option value="search_code">Code</option><option value="find_symbols">Symbols</option></select>
+          <option value="search_code">Code</option><option value="find_symbols">Symbols</option><option value="find_references">Refs</option></select>
         <input name="query" type="search" maxlength="160" placeholder="Search this project" required aria-label="Search this project">
         <button class="primary" aria-label="Search">${icon('search')}</button>
       </form>
-      <p class="subtle" id="search-info" role="status">Search filenames, literal code or symbol definitions.</p>
-      <div class="file-list" id="hits"></div><div id="excerpt"></div>
+      <p class="subtle" id="search-info" role="status">Search filenames, literal code, definitions or references.</p>
+      <div class="file-list" id="hits"></div><div id="excerpt" aria-live="polite"></div>
     </section>
   </div>`;
-  $('#search').onsubmit = event => {
-    event.preventDefault();
-    search(new FormData(event.currentTarget)).catch(failure);
-  };
+  const project=current;
+  const call=(name,args)=>tool(project,name,args);
+  const root=$('.project-space');
+  bindSearch(root,call);
   const [map,git] = await Promise.all([tool(current,'project_map',{refresh:true}),tool(current,'git_state')]);
   if (id!==revision || !$('#map')) return;
   $('#map').innerHTML = details(map,git);
-  const project=current;
-  browse($('#map'),(name,args)=>tool(project,name,args));
+  browse($('#map'),call);
   bindCheck(project,openJob);
-  $('#hits').innerHTML = map.entrypoints.slice(0,6).map(pathButton).join('');
-}
-
-async function search(fields) {
-  const info=$('#search-info'), hits=$('#hits');
-  const query = fields.get('query').trim();
-  if (!query) return;
-  info.textContent = 'Searching…';
-  hits.innerHTML = $('#excerpt').innerHTML = '';
-  const token=crypto.randomUUID();
-  hits.dataset.query=token;
-  try {
-    const data = await tool(current,fields.get('tool'),{query,limit:40});
-    if (hits.dataset.query!==token) return;
-    info.textContent = `${data.results.length} results in ${data.elapsed_ms.toFixed(1)} ms · ${data.skipped} skipped${data.truncated?' · partial results':''}`;
-    hits.innerHTML = data.results.map(hit=>typeof hit==='string' ? pathButton(hit) :
-      `<button data-path="${esc(hit.path)}" data-line="${hit.line}">${esc(hit.path)} · ${hit.line}<code>${esc(hit.text)}</code></button>`).join('');
-  } catch (error) { info.textContent = 'Search failed. Check this workspace and try again.'; throw error;}
-}
-
-export async function excerpt(path,line=1) {
-  const panel=$('#excerpt');
-  const data = await tool(current,'read_excerpt',{path,start:Math.max(1,Number(line)-5),limit:26});
-  if (!panel?.isConnected) return;
-  panel.innerHTML = `<h3>${esc(path)}</h3><pre>${data.lines.map((value,i)=>`${String(data.start+i).padStart(4)}  ${esc(value)}`).join('\n')}</pre>`;
-  panel.scrollIntoView({block:'nearest'});
+  if (!$('#search input').value) $('#hits').innerHTML = map.entrypoints.slice(0,6).map(pathButton).join('');
 }

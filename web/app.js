@@ -1,7 +1,7 @@
 import { $, icon, button, duration, stamp, failure, update } from './ui.js';
 import { connect, api, events, popup } from './client.js';
 import { trace, traceControls, record, readings, seed } from './trace.js';
-import { projectsPage, overviewList, excerpt } from './projects.js';
+import { projectsPage, overviewList } from './projects.js';
 import { jobsPage, renderJobs, refreshJobs, openJob, cancelJob } from './jobs.js';
 import { systemPage, systemStatus, desktopPage, checkProviders } from './system.js';
 import { signIn } from './sign-in.js';
@@ -175,7 +175,6 @@ document.addEventListener('click',async event=>{
   const d=el.dataset;
   if (d.job) return showJob(d.job);
   if (d.project) {pick=d.project;location.hash='projects';return;}
-  if (d.path) return excerpt(d.path,d.line).catch(failure);
   if (!d.action) return;
   el.disabled=true;
   d.busy='true';
