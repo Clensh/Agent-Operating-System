@@ -1,9 +1,20 @@
 #!/bin/bash
 set -euo pipefail
 cd "$(dirname "$0")/.."
-for file in web/*.js os/runtime/*.mjs; do
-    node --input-type=module --check < "$file"
-done
+# Parse each source as its own ES module in one process. Do not link,
+# import or evaluate project code, even when a module has top-level await.
+node --experimental-vm-modules --no-warnings --input-type=module - web/*.js os/runtime/*.mjs <<'JS'
+import { readFileSync } from 'node:fs'
+import { SourceTextModule } from 'node:vm'
+for (const path of process.argv.slice(2)) {
+    try {
+        new SourceTextModule(readFileSync(path, 'utf8'), { identifier: path })
+    } catch (error) {
+        console.error(path, error)
+        process.exitCode = 1
+    }
+}
+JS
 find os scripts -type f -print0 | while IFS= read -r -d '' file; do
     IFS= read -r first < "$file" || continue
     case "$first" in '#!/bin/sh'|'#!/bin/bash'|'#!/usr/bin/env bash') bash -n "$file" ;; esac
