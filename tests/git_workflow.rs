@@ -1,26 +1,8 @@
 use agent_os::project::{Git, Index, worktree};
-use std::{fs, path::Path, process::Command};
+use std::{fs, path::Path};
 
-fn git(root: &Path, args: &[&str]) {
-    let output = Command::new("git")
-        .current_dir(root)
-        .env("GIT_CONFIG_GLOBAL", "/dev/null")
-        .env("GIT_CONFIG_NOSYSTEM", "1")
-        .args([
-            "-c",
-            "user.name=Test",
-            "-c",
-            "user.email=test@example.invalid",
-        ])
-        .args(args)
-        .output()
-        .unwrap();
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-}
+mod support;
+use support::git;
 
 #[test]
 fn separate_branch_shares_history_while_local_edits_stay_in_the_parent() {

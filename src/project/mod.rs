@@ -16,7 +16,7 @@ pub use checkout::{pull_request, worktree};
 pub use files::{read_text, visible_path};
 pub use git::{Changes, Git, VersionControl};
 pub use index::{Index, ProjectMap};
-pub use search::{Hits, Line};
+pub use search::{Hits, Line, Search};
 use std::path::{Path, PathBuf};
 
 use anyhow::{Result, ensure};

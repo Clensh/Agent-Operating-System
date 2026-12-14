@@ -19,7 +19,8 @@ pub struct Page {
 }
 
 impl Index {
-    pub fn tree(&self, directory: &str, cursor: Option<&str>, limit: usize) -> Result<Page> {
+    /// Limit a query to one sorted interval without copying the inventory.
+    pub(super) fn subtree(&self, directory: &str) -> Result<(String, &[String])> {
         let prefix = match directory {
             "" | "." => String::new(),
             path => {
@@ -36,6 +37,12 @@ impl Index {
             files != 0 || prefix.is_empty(),
             "directory not in inventory"
         );
+        Ok((prefix, paths))
+    }
+
+    pub fn tree(&self, directory: &str, cursor: Option<&str>, limit: usize) -> Result<Page> {
+        let (prefix, paths) = self.subtree(directory)?;
+        let files = paths.len();
         let mut i = match cursor {
             None => 0,
             Some(key) => {

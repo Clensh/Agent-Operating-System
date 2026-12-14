@@ -81,6 +81,7 @@ impl Names {
             scanned: paths.len(),
             skipped: 0,
             truncated,
+            next: None,
             elapsed_ms: start.elapsed().as_secs_f64() * 1000.,
         })
     }

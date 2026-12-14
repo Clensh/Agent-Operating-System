@@ -19,8 +19,17 @@ fn main() -> Result<()> {
         ),
         "review" => ("git_review", json!({})),
         "find" => ("find_files", json!({"query":args.next()})),
-        "grep" => ("search_code", json!({"query":args.next()})),
-        "symbols" => ("find_symbols", json!({"query":args.next()})),
+        "grep" | "symbols" | "refs" => {
+            let tool = match command.as_str() {
+                "grep" => "search_code",
+                "symbols" => "find_symbols",
+                _ => "find_references",
+            };
+            (
+                tool,
+                json!({"query":args.next(),"directory":args.next(),"cursor":args.next()}),
+            )
+        }
         "context" => ("file_context", json!({"path":args.next()})),
         "history" => ("git_history", json!({"path":args.next()})),
         "git" => ("git_state", json!({})),
@@ -64,7 +73,7 @@ fn main() -> Result<()> {
         }
         "-h" | "--help" | "help" => {
             println!(
-                "Agent OS {VERSION} · run from a Git working directory\n  aos map\n  aos tree [DIRECTORY] [CURSOR]\n  aos find TEXT\n  aos grep TEXT\n  aos read PATH [FIRST_LINE]\n  aos symbols NAME\n  aos context PATH\n  aos history [PATH]\n  aos git\n  aos review\n  aos worktree NAME\n  aos pr\n  aos mcp"
+                "Agent OS {VERSION} · run from a Git working directory\n  aos map\n  aos tree [DIRECTORY] [CURSOR]\n  aos find TEXT\n  aos grep TEXT [DIRECTORY] [CURSOR]\n  aos read PATH [FIRST_LINE]\n  aos symbols NAME [DIRECTORY] [CURSOR]\n  aos refs NAME [DIRECTORY] [CURSOR]\n  aos context PATH\n  aos history [PATH]\n  aos git\n  aos review\n  aos worktree NAME\n  aos pr\n  aos mcp"
             );
             return Ok(());
         }

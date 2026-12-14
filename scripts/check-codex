@@ -61,7 +61,10 @@ with tempfile.TemporaryDirectory(prefix=".aos-test-", dir=Path.home()) as tmp:
     root.mkdir()
     (home / ".codex").mkdir(mode=0o700)
     subprocess.run(["git", "init", "-q"], env=env, cwd=root, check=True)
-    (root / "lib.rs").write_text("pub fn from_private_test_fixture(){}")
+    (root / "src").mkdir()
+    (root / "src/lib.rs").write_text(
+        "pub fn from_private_test_fixture(){}\nfn demo(){from_private_test_fixture()}\n"
+    )
     subprocess.run(
         ["codex", "mcp", "add", "agent-os", "--", sys.argv[1], "mcp"], env=env, cwd=root, check=True
     )
@@ -75,7 +78,7 @@ with tempfile.TemporaryDirectory(prefix=".aos-test-", dir=Path.home()) as tmp:
         text=True,
     ) as p:
         try:
-            r = ask(
+            ask(
                 p,
                 "initialize",
                 {
@@ -115,29 +118,27 @@ with tempfile.TemporaryDirectory(prefix=".aos-test-", dir=Path.home()) as tmp:
                 "project_map" in tools,
                 flush=True,
             )
-            assert "project_map" in tools
-            m = ask(
-                p,
-                "mcpServer/tool/call",
-                {"threadId": tid, "server": "agent-os", "tool": "project_map", "arguments": {}},
-                4,
-            )
-            if m.get("isError"):
-                sys.exit("Cannot read project map")
-            assert json.loads(m["content"][0]["text"])["files"] == 1
-            s = ask(
-                p,
-                "mcpServer/tool/call",
-                {
-                    "threadId": tid,
-                    "server": "agent-os",
-                    "tool": "find_symbols",
-                    "arguments": {"query": "from_private_test_fixture"},
-                },
-                5,
-            )
-            value = json.loads(s["content"][0]["text"])
-            assert value["results"][0]["path"] == "lib.rs"
+            assert {"project_map", "find_symbols", "find_references"} <= tools.keys()
+
+            def call(number, name, **args):
+                response = ask(
+                    p,
+                    "mcpServer/tool/call",
+                    {"threadId": tid, "server": "agent-os", "tool": name, "arguments": args},
+                    number,
+                )
+                if response.get("isError"):
+                    sys.exit(f"Failed to call {name}")
+                return json.loads(response["content"][0]["text"])
+
+            assert call(100, "project_map")["files"] == 1
+            query = {"query": "from_private_test_fixture", "directory": "src", "limit": 1}
+            symbol = call(101, "find_symbols", **query)
+            assert symbol["results"][0]["path"] == "src/lib.rs"
+            refs = call(102, "find_references", **query)
+            assert refs["results"][0]["line"] == 1
+            more = call(103, "find_references", **query, cursor=refs["next"])
+            assert more["results"][0]["line"] == 2 and not more["truncated"]
             print("Harness tool invocation verified. No hosted turn started.", flush=True)
         finally:
             p.terminate()

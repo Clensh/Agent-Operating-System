@@ -24,14 +24,17 @@ def fixture(root, count, materialize):
     git("init", "-q", "-b", "main")
     body = b"pub fn example() { let level = 1; }\n"
     oid = git("hash-object", "-w", "--stdin", data=body).strip().decode()
+    tail = body + b"pub fn last_declaration() {}\n"
+    last_oid = git("hash-object", "-w", "--stdin", data=tail).strip().decode()
 
     def entry(i):
         name = f"packages/lib{i // 1000:03d}/src/module_{i:06d}.rs"
         if materialize:
             file = root / name
             file.parent.mkdir(parents=True, exist_ok=True)
-            file.write_bytes(body)
-        return f"100644 {oid}\t{name}\0".encode()
+            file.write_bytes(tail if i == count - 1 else body)
+        digest = last_oid if i == count - 1 else oid
+        return f"100644 {digest}\t{name}\0".encode()
 
     git("update-index", "-z", "--index-info", data=b"".join(entry(i) for i in range(count)))
 
@@ -83,6 +86,24 @@ def bench(root, binary, n, materialize):
         }
         if materialize:
             report["text_first_25"] = measure("search_code", {"query": "fn example"})
+            query = {"query": "last_declaration"}
+            scoped = {**query, "directory": f"packages/lib{(n - 1) // 1000:03d}"}
+            report["scoped_last_reference"] = measure("find_references", scoped)
+            scanned = requests = 0
+            total = 0.0
+            while True:
+                t, result = call("find_references", query)
+                assert result["skipped"] == 0 and result["scanned"] > 0
+                scanned += result["scanned"]
+                requests += 1
+                total += t
+                if not result["truncated"]:
+                    assert result["results"][0]["path"].endswith(f"module_{n - 1:06d}.rs")
+                    break
+                assert scanned < n and not result["results"]
+                query["cursor"] = result["next"]
+            assert scanned == n
+            report["full_last_reference"] = {"pages": requests, "total_ms": round(total, 3)}
         process.stdin.close()
         assert process.wait(timeout=3) == 0
         print(json.dumps(report, indent=2))

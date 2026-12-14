@@ -1,10 +1,12 @@
+mod support;
 use agent_os::{
     project::{Git, Index, VersionControl, resolve},
     protocol,
     tools::Toolset,
 };
 use serde_json::Value;
-use std::{fs, os::unix::fs::symlink, path::Path, process::Command};
+use std::{fs, os::unix::fs::symlink};
+use support::git;
 use tempfile::tempdir;
 
 #[cfg(target_os = "linux")]
@@ -29,17 +31,6 @@ fn live_index_reconciles_nested_renames_and_ignore_changes_without_waiting() {
     assert_eq!(matches(), serde_json::json!([]));
     fs::write(root.join(".gitignore"), "").unwrap();
     assert_eq!(matches(), serde_json::json!(["src/nested/b.rs"]));
-}
-
-fn git(p: &Path, args: &[&str]) {
-    let status = Command::new("git")
-        .env("GIT_CONFIG_NOSYSTEM", "1")
-        .env("GIT_CONFIG_GLOBAL", "/dev/null")
-        .current_dir(p)
-        .args(args)
-        .status()
-        .unwrap();
-    assert!(status.success());
 }
 
 #[test]

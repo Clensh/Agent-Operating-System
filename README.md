@@ -23,6 +23,7 @@ aos map
 aos tree src
 aos find router
 aos symbols dispatch
+aos refs dispatch src
 aos grep 'fn dispatch'
 aos context src/protocol.rs
 aos read src/protocol.rs 10
@@ -34,6 +35,8 @@ aos pr
 ```
 
 `aos tree` lists a directory without loading its descendants. `aos review` reports staged and unstaged line counts separately, with explicit binary markers. An agent can pass a content hash from `file_context` to `read_excerpt` as `expected_sha256` to reject outdated context.
+
+Use `aos refs NAME` to find whole identifiers, including declarations, mentions in comments and test code. Verify what each reference means. Restrict `refs`, `symbols` or `grep` to a directory to avoid scanning unrelated packages. To continue, pass the returned `next` token after the directory, as in `aos refs dispatch src "$next"`. Use `.` for the whole tree. A page may be empty and still have a continuation. A changed file invalidates a cursor partway through it. Restart after edits to other files. A multi-page search observes live files and skipped files remain unverified.
 
 `aos worktree` creates a sibling checkout from a specific commit. `aos pr` compares GitHub's PR head with local HEAD before and after the request. Both are explicit CLI operations. The MCP tools are read-only and local. All repositories remain standard Git working trees.
 
