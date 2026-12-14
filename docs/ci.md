@@ -58,7 +58,7 @@ This example uses built-in runners and a separate tool. Each argument is one arr
 
 ### Independent test groups
 
-Use a [test suite](test-execution.md) to run independent test programs under one step. Choose native runners, trusted commands or a mix of both. The scheduler learns group costs and can overlap waits within its CPU, memory and process budget. To share expensive data setup, create a fresh database or other input once and give each group an independent writable file. The guide covers live counters, fixture sizing, reporters and discovery. [Compare execution](test-execution.md#reproduce-the-comparisons) using the project tests, Go standard library, or a database and file workload.
+Use a [test suite](test-execution.md) to run independent test programs under one step. Choose native runners, trusted commands or a mix of both. The scheduler learns group costs and can overlap waits within its CPU, memory and process budget. Create a fresh database or other input once and give each group an independent writable file. If all programs only read the input, [share one monitored file](test-execution.md#let-readers-share-one-file) with `suite.fixture.read_only`. The guide covers live counters, fixture sizing, reporters and discovery. [Compare execution](test-execution.md#reproduce-the-comparisons) using the project tests, Go standard library, or a database and file workload.
 
 ### Disposable test data
 
@@ -123,7 +123,7 @@ The private cache lives in `$XDG_CACHE_HOME/agent-os/ci-v1` or `~/.cache/agent-o
 
 ## GitHub Actions
 
-The [composite action](../action.yml) runs on the runner selected by the workflow. A minimal step after checkout is `uses: Clensh/Agent-Operating-System@v0.7.3`. Pin the reviewed release commit for a fixed production workflow. Install the project's toolchains and dependencies first. The action accepts an explicit `binary` path or uses `aos` on PATH. With neither, an x86-64 Linux runner with Python 3.12+, curl and OpenSSH can download the corresponding signed bundle into temporary storage. The action checks the signature, version, expiry, archive digest and a full SHA action ref when supplied. If signed metadata has expired, update the pin or supply a verified binary.
+The [composite action](../action.yml) runs on the runner selected by the workflow. A minimal step after checkout is `uses: Clensh/Agent-Operating-System@v0.8.0`. Pin the reviewed release commit for a fixed production workflow. Install the project's toolchains and dependencies first. The action accepts an explicit `binary` path or uses `aos` on PATH. With neither, an x86-64 Linux runner with Python 3.12+, curl and OpenSSH can download the corresponding signed bundle into temporary storage. The action checks the signature, version, expiry, archive digest and a full SHA action ref when supplied. If signed metadata has expired, update the pin or supply a verified binary.
 
 The optional `base` input needs the relevant Git history. Leave it empty for a complete run. The [repository workflow](../.github/workflows/check.yml) builds this checkout's engine on a GitHub-hosted runner and exercises [its own pipeline](../.aos/ci.json) with read-only repository permissions. Keep untrusted contributions on disposable runners. See [GitHub's self-hosted runner guidance](https://docs.github.com/en/actions/reference/security/secure-use#hardening-for-self-hosted-runners). No public webhook or persistent GitHub Actions runner is required on the workstation.
 
