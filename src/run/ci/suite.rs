@@ -3,6 +3,7 @@
 mod fixture;
 mod lanes;
 mod results;
+mod slots;
 mod spec;
 
 use super::{
@@ -189,24 +190,22 @@ impl Execution<'_, '_> {
         seed: Option<&Seed>,
     ) -> Result<Outcomes> {
         let mut active = FuturesUnordered::new();
-        let mut extra = Vec::new();
+        let mut slots = slots::Slots::new(&self.runner.commands);
         let mut results = Outcomes::new(cases.len());
         let mut next = 0;
+        let mut running = 0;
         if let Some(live) = self.runner.observer {
             live.groups(self.index, cases.len(), 0, 0, None);
         }
         loop {
             let waiting = next < order.len() && Instant::now() < self.deadline;
             if waiting {
-                lanes.refresh(active.len())?;
+                // A completion can coincide with a sampling deadline. The
+                // just-finished process occupied its slot during that sample.
+                lanes.refresh(active.len(), running)?;
                 while active.len() < lanes.allowed() && next < order.len() {
-                    // One slot belongs to the outer step. Acquiring more
-                    // must never wait while holding a slot another step needs.
-                    if active.len() > extra.len() {
-                        let Ok(slot) = self.runner.commands.try_acquire() else {
-                            break;
-                        };
-                        extra.push(slot);
+                    if !slots.reserve(active.len()) {
+                        break;
                     }
                     let i = order[next];
                     next += 1;
@@ -217,25 +216,21 @@ impl Execution<'_, '_> {
                     });
                 }
             }
-            results.peak = results.peak.max(active.len());
+            running = active.len();
+            results.peak = results.peak.max(running);
             if active.is_empty() {
                 break;
             }
-            let wake = if waiting && next < order.len() {
-                lanes.wake_after()
-            } else {
-                None
-            };
-            let finished = if let Some(delay) = wake {
-                tokio::select! {
-                    item=active.next()=>item,
-                    _=tokio::time::sleep(delay)=>continue,
-                }
-            } else {
-                active.next().await
+            // Drop a newly reserved slot if a pressure sample lowered the cap.
+            slots.release(running);
+            let queued = waiting && next < order.len();
+            let blocked = queued && running < lanes.allowed();
+            let wake = if queued { lanes.wake_after() } else { None };
+            let Some(finished) = slots.wait(active.next(), blocked, wake).await? else {
+                continue;
             };
             let (i, elapsed, result) = finished.context("missing test command result")?;
-            extra.truncate(active.len().saturating_sub(1));
+            slots.release(active.len());
             results.record(i, &cases[i], elapsed, result);
             if let Some(live) = self.runner.observer {
                 live.groups(

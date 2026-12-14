@@ -63,7 +63,7 @@ impl Lanes {
         self.allowed
     }
 
-    pub fn refresh(&mut self, active: usize) -> Result<()> {
+    pub fn refresh(&mut self, active: usize, running_before_wake: usize) -> Result<()> {
         if self.previous.elapsed() >= self.interval || (active == 0 && self.allowed == 0) {
             let budget = Budget::ci();
             let cap_millis = budget.cpu_millicores.min(self.base * 1000);
@@ -78,7 +78,7 @@ impl Lanes {
                 self.ceiling,
                 self.requested,
                 load,
-                active >= self.allowed && self.allowed >= self.requested,
+                running_before_wake >= self.allowed && self.allowed >= self.requested,
                 budget.io_pressure_10s > 5. || budget.memory_pressure_10s > 2.,
             );
             self.interval = if self.requested > previous {
