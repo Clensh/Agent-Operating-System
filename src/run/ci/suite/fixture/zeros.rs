@@ -5,6 +5,16 @@ use std::{fs::File, ops::Range, os::unix::fs::FileExt, time::Instant};
 const PAGE: usize = 4096;
 const ZERO: [u8; PAGE] = [0; PAGE];
 
+// The fixed length lets the compiler vectorize the OR across a page.
+// A result of zero proves every byte was zero. Keep the slice comparison
+// for the short tail and for builds without loop optimizations.
+fn has_data(block: &[u8]) -> bool {
+    if cfg!(debug_assertions) || block.len() != PAGE {
+        return block != &ZERO[..block.len()];
+    }
+    block[0] != 0 || block.iter().fold(0_u8, |bits, &byte| bits | byte) != 0
+}
+
 /// Only used for repeated copies of a large in-memory seed. Failure to
 /// detect a useful layout falls back to copying the full logical range.
 pub(super) fn data(file: &File, len: u64, deadline: Instant) -> Option<Vec<Range<u64>>> {
@@ -36,7 +46,7 @@ pub(super) fn data(file: &File, len: u64, deadline: Instant) -> Option<Vec<Range
         for block in buf[..count].chunks(PAGE) {
             let end = at + block.len() as u64;
             // Compare every byte, including the final partial page.
-            if block != &ZERO[..block.len()] {
+            if has_data(block) {
                 if let Some(last) = spans.last_mut().filter(|range| range.end == at) {
                     last.end = end;
                 } else if spans.len() < 512 {
@@ -55,6 +65,23 @@ pub(super) fn data(file: &File, len: u64, deadline: Instant) -> Option<Vec<Range
 mod tests {
     use super::*;
     use std::time::Duration;
+
+    #[test]
+    fn detect_nonzero_bytes_even_when_distinct_lanes_would_cancel() {
+        let mut buf = [0; PAGE + 1];
+        for i in 0..PAGE {
+            assert!(!has_data(&buf[1..=i + 1]));
+            buf[i + 1] = 0xff;
+            assert!(has_data(&buf[1..=i + 1]));
+            assert!(has_data(&buf[1..]));
+            buf[i + 1] = 0;
+        }
+        // Identical nonzero words must not cancel (for instance with XOR).
+        for i in (0..PAGE).step_by(64) {
+            buf[1 + i] = 0x80;
+        }
+        assert!(has_data(&buf[1..]));
+    }
 
     #[test]
     fn sample_never_hides_an_unsampled_byte_or_a_partial_tail() {
