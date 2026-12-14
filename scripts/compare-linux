@@ -19,7 +19,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from qa.bench import SYMBOLS, executable, fixture, request
-from qa.navigation import navigation
+from qa.navigation import navigation, source_navigation
 
 
 def compare(cases, trials):
@@ -187,7 +187,11 @@ def measure(root, binary, n, trials, sessions):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--paths", type=int, default=10_000)
+    roots = parser.add_mutually_exclusive_group()
+    roots.add_argument("--paths", type=int, default=10_000)
+    roots.add_argument(
+        "--source", type=Path, help="only time filename lookups in an Agent OS checkout"
+    )
     parser.add_argument("--trials", type=int, default=30)
     parser.add_argument("--binary", type=executable, default="aos")
     parser.add_argument(
@@ -199,15 +203,20 @@ def main():
     os.environ.update(
         GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull, GIT_OPTIONAL_LOCKS="0", LC_ALL="C"
     )
-    with tempfile.TemporaryDirectory(prefix="agent-bench-") as work:
-        reports = measure(Path(work), args.binary, args.paths, args.trials, args.sessions)
+    if args.source:
+        count, times = source_navigation(args.source, args.binary, args.trials)
+        reports = {"navigation_ms": times}
+    else:
+        count = args.paths
+        with tempfile.TemporaryDirectory(prefix="agent-bench-") as work:
+            reports = measure(Path(work), args.binary, count, args.trials, args.sessions)
     versions = {
         name: subprocess.check_output([cmd, "--version"], text=True).splitlines()[0]
         for name, cmd in [("aos", args.binary), ("git", "git"), ("rg", "rg"), ("cc", "cc")]
     }
     print(
         json.dumps(
-            {"versions": versions, "files": args.paths, "trials": args.trials, "tasks": reports},
+            {"versions": versions, "files": count, "trials": args.trials, "tasks": reports},
             indent=2,
         )
     )

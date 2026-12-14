@@ -41,11 +41,40 @@ def session(root, binary, names):
 
 
 def navigation(root, binary, count, trials, command):
+    indices = [i * (count - 1) // 19 for i in range(20)]
+    queries = [f"packages/lib{i // 1000:03d}/src/module_{i:06d}.rs" for i in indices]
+    return lookups(root, binary, queries, trials, command)
+
+
+def source_navigation(root, binary, trials):
+    """Same test on an existing, small Agent OS source checkout. Read only."""
+
+    def command(*argv):
+        return subprocess.check_output(argv, cwd=root, timeout=30)
+
+    paths = command("git", "ls-files", "-z").decode().split("\0")[:-1]
+    if "src/bin/aos.rs" not in paths or len(paths) > 2048:
+        raise ValueError("use a clean Agent OS source checkout")
+    # Exact Git basenames and ranked substring searches must agree here.
+    folded = "\n".join(paths).lower()
+    unique = [
+        path
+        for path in paths
+        if path.startswith("src/")
+        and path.endswith(".rs")
+        and folded.count(path.rsplit("/", 1)[1].lower()) == 1
+    ]
+    if len(unique) < 20:
+        raise ValueError("need 20 distinct source filenames")
+    queries = [unique[i * (len(unique) - 1) // 19] for i in range(20)]
+    return len(paths), lookups(root, binary, queries, trials, command)
+
+
+def lookups(root, binary, queries, trials, command):
     # Each query names a different file. Do not construct the next path from a
     # previous answer. This test assumes an unchanged checkout between calls.
-    indices = [i * (count - 1) // 19 for i in range(20)]
-    names = [f"module_{i:06d}.rs" for i in indices]
-    expected = [[f"packages/lib{i // 1000:03d}/src/{name}"] for i, name in zip(indices, names)]
+    names = [p.rsplit("/", 1)[1] for p in queries]
+    expected = [[p] for p in queries]
 
     def fresh_git():
         for name in names:
