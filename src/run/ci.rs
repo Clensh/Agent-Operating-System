@@ -4,6 +4,7 @@ mod cache;
 mod execute;
 mod history;
 mod inputs;
+mod log;
 mod manifest;
 mod prepare;
 mod priority;
@@ -154,11 +155,22 @@ pub(crate) async fn run(root: &Path, paths: &Paths, options: Options<'_>) -> Res
     let mut result = schedule
         .run_observed(
             |index, deadline, threads| {
-                execute::step(root, pipeline, builds.as_ref(), index, deadline, threads)
-            },
-            |out, active| {
                 if let Some(live) = observer {
-                    live.observe(pipeline, out, active)
+                    live.start(index, threads);
+                }
+                execute::step(
+                    root,
+                    pipeline,
+                    builds.as_ref(),
+                    index,
+                    deadline,
+                    threads,
+                    observer,
+                )
+            },
+            |out| {
+                if let Some(live) = observer {
+                    live.observe(pipeline, out)
                 }
             },
         )

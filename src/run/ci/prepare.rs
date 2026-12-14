@@ -87,6 +87,7 @@ impl Builds {
         prep: &Preparation,
         deadline: Instant,
         threads: usize,
+        observe: impl Fn(&[u8]),
     ) -> Result<Value> {
         let step = &pipeline.plan.steps[i];
         let (key, mut cmd) = self.snapshot.command(step, prep, threads);
@@ -119,7 +120,7 @@ impl Builds {
         let remaining = deadline
             .checked_duration_since(Instant::now())
             .context("build deadline reached")?;
-        let result = command::step(cmd, root, remaining, pending()).await?;
+        let result = command::step_observed(cmd, root, remaining, pending(), observe).await?;
         let mut page = json!(result);
         page.as_object_mut().unwrap().remove("elapsed_ms");
         if !result.ok {

@@ -99,6 +99,7 @@ async fn pipeline(
         && value["preparation_only"] == false;
     let mut report = Report::new(ok, ci::summary(&value));
     report.pipeline = ci::progress::Progress::finished(&value);
+    report.usage = progress.meter.as_ref().and_then(|meter| meter.finish());
     if ok {
         report.verified = Some(expected.to_owned());
     }

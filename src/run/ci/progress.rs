@@ -1,10 +1,22 @@
-//! The worker publishes only step metadata to tmpfs. Coalesce fast changes
-//! on a timer and store the final snapshot in the job transaction instead.
-use super::manifest::Pipeline;
-use crate::{project::files, system::Paths};
-use serde::{Deserialize, Serialize};
+//! Coalesce worker updates on tmpfs. The shared feed carries step metadata
+//! and a revision only. Output is read separately for the selected job.
+use super::{
+    log::{self, Log},
+    manifest::Pipeline,
+};
+use crate::{
+    project::files,
+    system::{Paths, WorkerMeter, now},
+};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::Value;
-use std::{cell::RefCell, fs, io::Read, path::Path, time::Duration};
+use std::{
+    cell::{Cell, RefCell},
+    fs,
+    io::{Read, Write},
+    path::Path,
+    time::Duration,
+};
 
 const FILE: &str = "pipeline.json";
 
@@ -12,6 +24,8 @@ const FILE: &str = "pipeline.json";
 pub(crate) struct Snapshot {
     id: String,
     steps: Vec<Row>,
+    #[serde(default)]
+    log_revision: u64,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -22,11 +36,21 @@ struct Row {
     elapsed_ms: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     artifact: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    started: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    threads: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    blocked_by: Option<String>,
 }
 
-fn row(name: &str, item: &Value, running: bool) -> Row {
+fn row(name: &str, item: &Value, active: Option<(u64, u64)>) -> Row {
     let state = if item.is_null() {
-        if running { "running" } else { "pending" }
+        if active.is_some() {
+            "running"
+        } else {
+            "pending"
+        }
     } else if item["ok"] == true {
         "passed"
     } else if item["skipped"] == true {
@@ -39,6 +63,9 @@ fn row(name: &str, item: &Value, running: bool) -> Row {
         state: state.to_owned(),
         elapsed_ms: item["elapsed_ms"].as_u64(),
         artifact: item["artifact"]["status"].as_str().map(str::to_owned),
+        started: active.map(|(at, _)| at),
+        threads: active.map(|(_, n)| n).or_else(|| item["threads"].as_u64()),
+        blocked_by: item["blocked_by"].as_str().map(str::to_owned),
     }
 }
 
@@ -46,6 +73,10 @@ pub(crate) struct Progress<'a> {
     dir: &'a Path,
     id: &'a str,
     latest: RefCell<Option<Snapshot>>,
+    changed: Cell<bool>,
+    started: RefCell<Vec<Option<(u64, u64)>>>,
+    pub(super) log: Log,
+    pub(crate) meter: Option<WorkerMeter>,
 }
 
 impl<'a> Progress<'a> {
@@ -54,31 +85,72 @@ impl<'a> Progress<'a> {
             dir: &paths.run,
             id,
             latest: RefCell::new(None),
+            changed: Cell::new(false),
+            started: RefCell::new(Vec::new()),
+            log: Log::default(),
+            meter: WorkerMeter::start(),
         }
     }
-    pub(super) fn observe(&self, pipeline: &Pipeline, out: &[Value], active: &[usize]) {
+
+    pub(super) fn start(&self, index: usize, threads: usize) {
+        let mut starts = self.started.borrow_mut();
+        if index >= starts.len() {
+            starts.resize(index + 1, None);
+        }
+        starts[index] = Some((now(), threads as u64));
+    }
+
+    pub(super) fn observe(&self, pipeline: &Pipeline, out: &[Value]) {
+        let starts = self.started.borrow();
         let steps = pipeline
             .plan
             .steps
             .iter()
             .enumerate()
-            .map(|(i, s)| row(&s.id, &out[i], active.contains(&i)))
+            .map(|(i, s)| {
+                let active = if out[i].is_null() {
+                    starts.get(i).copied().flatten()
+                } else {
+                    None
+                };
+                row(&s.id, &out[i], active)
+            })
             .collect();
         self.latest.replace(Some(Snapshot {
             id: self.id.to_owned(),
             steps,
+            log_revision: 0,
         }));
+        self.changed.set(true);
     }
+
+    fn save(&self, name: &str, value: &impl Serialize) -> bool {
+        let Ok(bytes) = serde_json::to_vec(value) else {
+            return false;
+        };
+        let Ok(mut file) = tempfile::NamedTempFile::new_in(self.dir) else {
+            return false;
+        };
+        file.write_all(&bytes).is_ok() && file.persist(self.dir.join(name)).is_ok()
+    }
+
     pub async fn publish(&self) {
+        let mut ticks = 0;
         loop {
             tokio::time::sleep(Duration::from_millis(250)).await;
-            if let Some(snapshot) = self.latest.take() {
-                // A missing progress view must never fail a build.
-                if let Ok(file) = tempfile::NamedTempFile::new_in(self.dir)
-                    && serde_json::to_writer(&file, &snapshot).is_ok()
-                {
-                    let _ = file.persist(self.dir.join(FILE));
+            ticks += 1;
+            if ticks == 4 {
+                ticks = 0;
+                if let Some(meter) = &self.meter {
+                    meter.sample();
                 }
+            }
+            let rev = self.log.flush(self.id, |tail| self.save(log::FILE, tail));
+            if let Some(snapshot) = self.latest.borrow_mut().as_mut()
+                && (self.changed.get() || snapshot.log_revision != rev)
+            {
+                snapshot.log_revision = rev;
+                self.changed.set(!self.save(FILE, snapshot));
             }
         }
     }
@@ -87,7 +159,7 @@ impl<'a> Progress<'a> {
         let rows: Vec<_> = page["steps"]
             .as_array()?
             .iter()
-            .map(|s| row(s["id"].as_str().unwrap_or("?"), s, false))
+            .map(|s| row(s["id"].as_str().unwrap_or("?"), s, None))
             .collect();
         serde_json::to_value(rows).ok()
     }
@@ -95,15 +167,30 @@ impl<'a> Progress<'a> {
 
 impl Drop for Progress<'_> {
     fn drop(&mut self) {
-        let _ = fs::remove_file(self.dir.join(FILE));
+        for name in [FILE, log::FILE] {
+            let _ = fs::remove_file(self.dir.join(name));
+        }
     }
 }
 
-pub(crate) fn read(paths: &Paths) -> Option<Snapshot> {
+fn load<T: DeserializeOwned>(paths: &Paths, name: &str) -> Option<T> {
     let dir = files::directory(&paths.run).ok()?;
-    let file = files::open_relative(&dir, FILE, false).ok()?;
-    if !file.metadata().ok()?.is_file() {
+    let file = files::open_relative(&dir, name, false).ok()?;
+    let meta = file.metadata().ok()?;
+    if !meta.is_file() || meta.len() > 48 * 1024 {
         return None;
     }
-    serde_json::from_reader(file.take(32 * 1024)).ok()
+    serde_json::from_reader(file.take(48 * 1024 + 1)).ok()
+}
+
+pub(crate) fn read(paths: &Paths) -> Option<Snapshot> {
+    load(paths, FILE)
+}
+
+pub(crate) fn tail(paths: &Paths, id: &str) -> Option<Value> {
+    let tail: log::Tail = load(paths, log::FILE)?;
+    if tail.id != id {
+        return None;
+    }
+    serde_json::to_value(tail).ok()
 }

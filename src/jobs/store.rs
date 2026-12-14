@@ -27,6 +27,9 @@ impl Store {
         if !tx.column_exists(None, "jobs", "elapsed_ms")? {
             tx.execute_batch("ALTER TABLE jobs ADD COLUMN elapsed_ms INTEGER;")?;
         }
+        if !tx.column_exists(None, "job_steps", "usage")? {
+            tx.execute_batch("ALTER TABLE job_steps ADD COLUMN usage TEXT;")?;
+        }
         tx.commit()?;
         Ok(Self(conn))
     }
@@ -210,8 +213,12 @@ impl Store {
         ensure!(n == 1, "job no longer running");
         if let Some(steps) = &result.pipeline {
             tx.execute(
-                "INSERT INTO job_steps(job_id,steps) VALUES(?,?)",
-                params![id, steps.to_string()],
+                "INSERT INTO job_steps(job_id,steps,usage) VALUES(?,?,?)",
+                params![
+                    id,
+                    steps.to_string(),
+                    result.usage.as_ref().map(ToString::to_string)
+                ],
             )?;
         }
         if let Some(hash) = &result.verified {

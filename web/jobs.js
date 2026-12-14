@@ -1,19 +1,33 @@
 import { $, button, icon, update, escape as esc, date, duration, failure } from './ui.js';
 import { api } from './client.js';
-import { showSteps } from './pipeline.js';
+import { showResources, showSteps } from './pipeline.js';
+import { logPanel, showLog } from './job-log.js';
 import { names, comparison, bindComparison } from './checks.js';
 
 let jobs = [];
-let live = null, serverTime = 0;
+let live = null, serverTime = 0, worker, cores;
 
-export function pipelineProgress(info,at) {
-  serverTime=at;
+export function pipelineProgress(sample) {
+  serverTime=sample.at;
+  live=sample.pipeline;
+  cores=sample.metrics?.cores || 1;
+  worker=sample.services?.find(s=>s.service==='worker');
   const timer=$('#job-duration');
-  if (timer && detail && active(detail)) timer.textContent=elapsed(detail);
-  if (!info && !live) return;
-  live=info;
-  if (detail && active(detail) && detail.id===info?.id) showSteps($('#ci-progress'),info.steps,elapsed);
+  if (timer && detail && active(detail)) {
+    const value=elapsed(detail);
+    if (timer.textContent!==value) timer.textContent=value;
+    if (live?.id===detail.id) renderPipeline(detail);
+  }
 }
+
+function renderPipeline(job) {
+  const snapshot=active(job) && live?.id===job.id ? live : null;
+  const steps=job.pipeline || snapshot?.steps || [];
+  showResources(steps,job.usage,snapshot && worker,cores);
+  showSteps($('#ci-progress'),steps,elapsed);
+  showLog(job,snapshot);
+}
+
 let selected = null;
 let detail = null;
 let pending, refreshAgain=false, detailLoad=0;
@@ -103,17 +117,26 @@ export async function openJob(id) {
   detail = item;
   renderJobs(true);
   const node = $('#job-detail');
-  update($('#job-output'), `<div class="section-title"><h2 id="job-title">${esc(label(item))}</h2><span class="state ${esc(item.state)}">${esc(item.state)}</span></div>
-    <dl><dt>Project</dt><dd>${esc(item.project)}</dd>
-      <dt>Submitted</dt><dd>${esc(date(item.created))}</dd>
-      <dt>Duration</dt><dd id="job-duration">${esc(elapsed(item))}</dd>
-    </dl>
-    ${comparison(item)}
-    ${item.task==='ci'?'<div id="ci-progress" class="pipeline"></div>':''}
-    ${item.pipeline && item.output ? `<details id="ci-log"${item.state==='passed'?'':' open'}><summary>View log</summary><pre>${esc(item.output)}</pre></details>` : item.output ? `<pre>${esc(item.output)}</pre>` : `<p class="empty">${active(item) ? 'Output appears when this job ends.' : 'No saved output.'}</p>`}
-    ${active(item) && item.state!=='stopping' ? button('cancel','Cancel job','close') : ''}`);
+  const chain=item.task==='ci';
+  const heading=`<div class="section-title" data-result="${esc(item.id)}"><h2 id="job-title">${esc(label(item))}</h2>
+      <span class="state ${esc(item.state)}">${esc(item.state)}</span></div>`;
+  const time=esc(elapsed(item));
+  const when=esc(date(item.created));
+  const cancel=active(item) && item.state!=='stopping' ? button('cancel','Cancel job','close') : '';
+  const content=chain ?
+    `<div class="ci-meta"><b>${esc(item.project)}</b><span title="Submitted">${when}</span>
+      <span class="ci-elapsed" title="Duration">${icon('clock')}<b id="job-duration">${time}</b></span></div>
+      <dl id="ci-resources" aria-label="Worker usage" hidden></dl>
+      <div id="ci-progress" class="pipeline"></div>${logPanel()}` :
+    `<dl><dt>Project</dt><dd>${esc(item.project)}</dd>
+      <dt>Submitted</dt><dd>${when}</dd>
+      <dt>Duration</dt><dd id="job-duration">${time}</dd>
+    </dl>${item.output ? `<pre>${esc(item.output)}</pre>` : `<p class="empty">${active(item) ? 'Output appears when this job ends.' : 'No saved output.'}</p>`}`;
+  const output=$('#job-output');
+  output.dataset.task=item.task;
+  update(output,heading+content+comparison(item)+cancel);
   bindComparison(item);
-  if (item.task==='ci') showSteps($('#ci-progress'),item.pipeline || (live?.id===item.id && live.steps),elapsed);
+  if (chain) renderPipeline(item);
   if (node.dataset.jobId !== id) {
     node.dataset.jobId = id;
     if ($('#job-back').offsetHeight) {

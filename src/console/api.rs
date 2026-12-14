@@ -32,6 +32,15 @@ pub(super) async fn details(State(app): State<App>, Path(id): Path<String>) -> A
     Ok(Json(describe(job)))
 }
 
+pub(super) async fn live_log(State(app): State<App>, Path(id): Path<String>) -> Api {
+    uuid::Uuid::try_parse(&id).map_err(|_| Error::invalid())?;
+    // Completion may race the last event. The stored job then owns the log.
+    let tail = tokio::task::spawn_blocking(move || crate::run::ci::progress::tail(&app.paths, &id))
+        .await
+        .map_err(|_| Error::busy())?;
+    Ok(Json(tail.unwrap_or(Value::Null)))
+}
+
 pub(super) async fn submit(State(app): State<App>, Json(req): Json<Submit>) -> Api {
     let _guard = app.actions.lock().await;
     if !app.paths.mode().ci {

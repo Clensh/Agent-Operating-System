@@ -96,6 +96,7 @@ pub fn router(paths: Paths, key: Vec<u8>, web: PathBuf) -> Result<Router> {
         .route("/api/events", get(feed::events))
         .route("/api/jobs", get(api::jobs).post(api::submit))
         .route("/api/jobs/{id}", get(api::details))
+        .route("/api/jobs/{id}/log", get(api::live_log))
         .route("/api/jobs/{id}/cancel", post(api::cancel))
         .route("/api/projects", get(workspace::projects))
         .route("/api/capabilities", get(workspace::capabilities))

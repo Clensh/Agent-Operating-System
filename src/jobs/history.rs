@@ -20,6 +20,7 @@ pub(super) fn read(row: &Row) -> rusqlite::Result<Job> {
         verified_sha256: row.get(8)?,
         elapsed_ms: row.get(9)?,
         pipeline: None,
+        usage: None,
         output: row.get(10)?,
     })
 }
@@ -57,13 +58,22 @@ impl Store {
             && row.task == Task::Ci
             && row.output.is_some()
         {
-            let steps: Option<String> = self
+            // A read-only client can open a queue from before the usage column.
+            let query = if self.0.column_exists(None, "job_steps", "usage")? {
+                "SELECT steps,usage FROM job_steps WHERE job_id=?"
+            } else {
+                "SELECT steps,NULL FROM job_steps WHERE job_id=?"
+            };
+            if let Some((steps, usage)) = self
                 .0
-                .query_row("SELECT steps FROM job_steps WHERE job_id=?", [id], |r| {
-                    r.get(0)
+                .query_row(query, [id], |r| {
+                    Ok((r.get::<_, String>(0)?, r.get::<_, Option<String>>(1)?))
                 })
-                .optional()?;
-            row.pipeline = steps.and_then(|s| serde_json::from_str(&s).ok());
+                .optional()?
+            {
+                row.pipeline = serde_json::from_str(&steps).ok();
+                row.usage = usage.and_then(|s| serde_json::from_str(&s).ok());
+            }
         }
         Ok(job)
     }

@@ -20,9 +20,15 @@ pub(super) async fn step(
     i: usize,
     deadline: Instant,
     threads: usize,
+    observer: Option<&super::progress::Progress<'_>>,
 ) -> Result<Value> {
     let started = Instant::now();
     let spec = &pipeline.plan.steps[i];
+    let output = |chunk: &[u8]| {
+        if let Some(live) = observer {
+            live.log.append(&spec.id, chunk);
+        }
+    };
     let runner = pipeline.recipes[i].runner;
     let dir = under(root, spec)?;
     let deadline = spec
@@ -33,7 +39,7 @@ pub(super) async fn step(
     if let Some(prep) = &pipeline.recipes[i].prepare {
         return builds
             .context("missing build snapshot")?
-            .build(pipeline, i, prep, deadline, threads)
+            .build(pipeline, i, prep, deadline, threads, output)
             .await;
     }
     let commands = if let Some(task) = runner {
@@ -62,7 +68,7 @@ pub(super) async fn step(
         let remaining = deadline
             .checked_duration_since(Instant::now())
             .context("step deadline reached")?;
-        let mut page = command::step(cmd, &dir, remaining, pending()).await?;
+        let mut page = command::step_observed(cmd, &dir, remaining, pending(), output).await?;
         if let Some(task) = runner {
             no_tests::validate(task, &mut page);
         }

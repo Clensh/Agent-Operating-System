@@ -139,7 +139,10 @@ fn upgrading_history_preserves_evidence_and_never_invents_precise_timings() {
     let conn = rusqlite::Connection::open(&db).unwrap();
     conn.execute_batch(
         "CREATE TABLE jobs(id TEXT UNIQUE, project TEXT, task TEXT, state TEXT,
-         created INTEGER, started INTEGER, ended INTEGER, output TEXT) STRICT;",
+         created INTEGER, started INTEGER, ended INTEGER, output TEXT) STRICT;
+         CREATE TABLE job_steps(job_id TEXT PRIMARY KEY, steps TEXT NOT NULL) STRICT, WITHOUT ROWID;
+         INSERT INTO jobs VALUES ('ci-old', 'engine', 'ci', 'passed', 1, 2, 4, 'built');
+         INSERT INTO job_steps VALUES ('ci-old', '[{\"id\":\"compile\",\"state\":\"passed\"}]');",
     )
     .unwrap();
     conn.execute(
@@ -154,6 +157,9 @@ fn upgrading_history_preserves_evidence_and_never_invents_precise_timings() {
         assert_eq!(original.state, "passed");
         assert_eq!(original.output.as_deref(), Some("old log"));
         assert_eq!(original.elapsed_ms, None);
+        let ci = store.get("ci-old").unwrap().unwrap();
+        assert_eq!(ci.pipeline.unwrap()[0]["id"], "compile");
+        assert_eq!(ci.usage, None);
         assert!(store.claim(true).unwrap().is_none());
     }
 }

@@ -77,7 +77,7 @@ async fn cancel_drops_the_active_process_group_and_blocked_followers() {
     fs::create_dir_all(root.join(".aos")).unwrap();
     git(&root, &["init", "-q"]);
     let config = json!({"version":1,"steps":[
-        {"id":"child","argv":["sh","-c","touch started; sleep 10"]},
+        {"id":"child","argv":["sh","-c","echo starting; echo diagnostic >&2; touch started; sleep 10"]},
         {"id":"dependent","after":["child"],"argv":["touch","wrong"]}]});
     fs::write(root.join(".aos/ci.json"), config.to_string()).unwrap();
     let mut store = Store::open(&paths.database()).unwrap();
@@ -94,13 +94,32 @@ async fn cancel_drops_the_active_process_group_and_blocked_followers() {
             tokio::time::sleep(Duration::from_millis(5)).await;
         }
         let live = paths.run.join("pipeline.json");
-        while !live.exists() {
+        let log = paths.run.join("pipeline-log.json");
+        // A slow child may have its two pipes drained on separate ticks.
+        let (v, tail) = loop {
+            if let (Ok(state), Ok(output)) = (fs::read(&live), fs::read(&log)) {
+                let v: serde_json::Value = serde_json::from_slice(&state).unwrap();
+                let tail: serde_json::Value = serde_json::from_slice(&output).unwrap();
+                let text = tail["text"].as_str().unwrap();
+                if v["log_revision"] == tail["revision"]
+                    && text.contains("starting")
+                    && text.contains("diagnostic")
+                {
+                    break (v, tail);
+                }
+            }
             tokio::time::sleep(Duration::from_millis(10)).await;
-        }
-        let v: serde_json::Value = serde_json::from_slice(&fs::read(live).unwrap()).unwrap();
+        };
         assert_eq!(v["steps"][0]["state"], "running");
+        assert!(v["steps"][0]["started"].is_u64());
+        assert_eq!(v["steps"][0]["threads"], 1);
         assert_eq!(v["steps"][1]["state"], "pending");
         assert!(!v.to_string().contains("touch"));
+        assert!(!v.to_string().contains("diagnostic"));
+        assert_eq!(tail["id"], job.id);
+        assert!(tail["revision"].as_u64().unwrap() > 0);
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(log.metadata().unwrap().permissions().mode() & 0o077, 0);
         store.cancel(&job.id).unwrap();
     };
     let metrics = Metrics::default();
@@ -113,6 +132,7 @@ async fn cancel_drops_the_active_process_group_and_blocked_followers() {
     .unwrap();
     assert!(!result.ok && !root.join("wrong").exists());
     assert!(!paths.run.join("pipeline.json").exists());
+    assert!(!paths.run.join("pipeline-log.json").exists());
     store.finish(&job.id, &result).unwrap();
     assert_eq!(store.get(&job.id).unwrap().unwrap().state, "cancelled");
 }

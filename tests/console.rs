@@ -82,6 +82,32 @@ fn package_versions_are_on_demand_and_match_the_active_release() {
 }
 
 #[tokio::test]
+async fn live_logs_are_private_job_scoped_and_unavailable_after_cleanup() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let (app, grant) = fixture(root);
+    let id = uuid::Uuid::new_v4().to_string();
+    let path = format!("/api/jobs/{id}/log");
+    let file = root.join("pipeline-log.json");
+    let origin = "http://127.0.0.1:4710";
+    let tail = json!({"id":id,"revision":3,"text":"fixture output"});
+    std::fs::write(&file, tail.to_string()).unwrap();
+    let fetch = |path, key| call(&app, "GET", path, key, origin, Value::Null);
+    assert_eq!(fetch(&path, &grant).await.0, StatusCode::UNAUTHORIZED);
+    let (_, session) = call(&app, "POST", "/api/claim", &grant, origin, json!({})).await;
+    let key = session["key"].as_str().unwrap();
+    assert_eq!(fetch(&path, key).await, (StatusCode::OK, tail.clone()));
+    let stale = format!("/api/jobs/{}/log", uuid::Uuid::new_v4());
+    assert_eq!(fetch(&stale, key).await.1, Value::Null);
+    std::fs::remove_file(&file).unwrap();
+    assert_eq!(fetch(&path, key).await.1, Value::Null);
+    let target = root.join("unrelated");
+    std::fs::write(&target, tail.to_string()).unwrap();
+    std::os::unix::fs::symlink(target, file).unwrap();
+    assert_eq!(fetch(&path, key).await.1, Value::Null);
+}
+
+#[tokio::test]
 async fn submission_sends_a_wakeup_after_the_committed_job_is_visible() {
     use tokio::{
         net::UnixDatagram,

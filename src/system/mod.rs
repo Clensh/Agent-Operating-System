@@ -10,7 +10,7 @@ pub use mode::Mode;
 mod resources;
 pub(crate) use capacity::build_cap;
 pub use resources::resources;
-pub(crate) use resources::{Workloads, slots};
+pub(crate) use resources::{WorkerMeter, Workloads, slots};
 pub mod t3;
 pub mod terminal;
 mod updates;

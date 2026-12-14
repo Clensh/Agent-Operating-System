@@ -18,7 +18,8 @@ CREATE INDEX IF NOT EXISTS jobs_state ON jobs(state);
 -- Detailed steps follow the same retention window as the corresponding logs.
 CREATE TABLE IF NOT EXISTS job_steps (
     job_id TEXT PRIMARY KEY REFERENCES jobs(id),
-    steps TEXT NOT NULL
+    steps TEXT NOT NULL,
+    usage TEXT
 ) STRICT, WITHOUT ROWID;
 CREATE TRIGGER IF NOT EXISTS prune_steps AFTER UPDATE OF output ON jobs
 WHEN OLD.output IS NOT NULL AND NEW.output IS NULL AND OLD.task='ci'

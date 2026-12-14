@@ -38,6 +38,8 @@ pub struct Job {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub pipeline: Option<serde_json::Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub usage: Option<serde_json::Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub output: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub expected_sha256: Option<String>,

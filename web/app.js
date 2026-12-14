@@ -76,7 +76,7 @@ function syncSample(sample) {
   if (banner.hidden!==!notice) banner.hidden=!notice;
   text('#notice',notice);
   record(data);
-  pipelineProgress(data.pipeline,data.at);
+  pipelineProgress(data);
   if (!section || modeChanged) navigate(false);
   else {
     if (reconnected && section==='overview') loadProjects();

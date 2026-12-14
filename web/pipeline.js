@@ -1,4 +1,4 @@
-import { $, icon, escape as esc, update } from './ui.js';
+import { $, bytes, icon, escape as esc, update } from './ui.js';
 
 export function preview(form, call) {
   const block = $('#ci-plan',form);
@@ -31,20 +31,76 @@ const labels = {
 };
 const cache = {built:'Built',hit:'Reused',joined:'Shared',uncached:'Uncached',fresh:'Fresh'};
 
+export function showResources(steps, usage, worker, cores) {
+  const box=$('#ci-resources');
+  if (!box) return;
+  const artifacts=steps.filter(step=>step.artifact);
+  const hits=artifacts.filter(step=>['hit','joined'].includes(step.artifact)).length;
+  const cpu=usage?.wall_usec ? usage.cpu_usec/usage.wall_usec :
+    Number.isFinite(worker?.cpu_percent) ? worker.cpu_percent*cores/100 : null;
+  const memory=usage?usage.peak_anonymous_bytes:worker?.anonymous_bytes;
+  const entries=[
+    ['chip',usage?'Avg. CPU':'CPU',Number.isFinite(cpu)?cpu.toFixed(2)+' cores':'—',
+      'CPU time used by the worker, in cores'],
+    ['memory',usage?'Peak RAM':'RAM',Number.isFinite(memory)?bytes(memory):'—',
+      'Sampled worker memory, excluding file cache'],
+    ['disk','Artifacts',artifacts.length?`${hits}/${artifacts.length} reused`:'None',
+      'Verified cache hits and shared builds']
+  ];
+  box.hidden=!worker && !usage && !artifacts.length;
+  if (!box.hidden) update(box,entries.map(([glyph,label,value,note])=>
+    `<div title="${note}"><dt>${icon(glyph)}${label}</dt><dd>${esc(value)}</dd></div>`).join(''));
+}
+
 export function showSteps(node, steps, elapsed) {
   if (!node || !steps?.length) return;
-  const rows = steps.map(step => {
+  const counts={done:0, failed:0};
+  const rows=steps.map((step,i)=>{
     const [glyph,label]=Object.hasOwn(labels,step.state)?labels[step.state]:labels.pending;
+    if (step.state==='failed') counts.failed++;
+    if (!['running','pending'].includes(step.state)) counts.done++;
     const extra=Object.hasOwn(cache,step.artifact)?cache[step.artifact]:'';
     const timing=step.elapsed_ms==null?'':elapsed(step);
+    const running=step.state==='running' && step.started;
+    const hint=step.blocked_by ? `Needs ${step.blocked_by}` :
+      step.threads>1 ? `${step.threads} threads` : '';
     return `<li>
       <span class="ci-icon ${esc(step.state)}">${icon(glyph)}</span>
-      <b>${esc(step.id)}</b>
+      <span class="ci-name"><b>${esc(step.id)}</b>${hint?`<small>${esc(hint)}</small>`:''}</span>
       <span class="ci-state ${esc(step.state)}">${label}</span>
-      <span class="ci-duration">${[extra,timing].filter(Boolean).map(esc).join(' · ')}</span>
+      <span class="ci-duration"${running?` data-clock="${i}"`:''}>${[extra,timing].filter(Boolean).map(esc).join(' · ')}</span>
     </li>`;
   });
-  const done=steps.filter(s=>!['running','pending'].includes(s.state)).length;
-  update(node,`<div class="section-title"><h3>Steps</h3><span role="status">${done} of ${steps.length} finished</span></div>
-    <ol class="ci-steps">${rows.join('')}</ol>`);
+  const failed=counts.failed ? `<strong>${counts.failed} failed</strong> · `:'';
+  const compact=steps.length>7;
+  const status=`<div class="section-title"><h3>Steps</h3><span role="status">${failed}${counts.done} of ${steps.length} finished</span></div>`;
+  const list=`<ol class="ci-steps" id="step-rows">${rows.join('')}</ol>`;
+  update(node,status+list+(compact?'<button class="text" aria-controls="step-rows" aria-expanded="false"></button>':''));
+  if (compact) foldSteps(node,steps);
+  // Only live clocks change every second. Leave step markup and focus alone.
+  for (const cell of node.querySelectorAll('[data-clock]')) {
+    const value=elapsed(steps[cell.dataset.clock]);
+    if (cell.textContent!==value) cell.textContent=value;
+  }
+}
+
+// Keep a long graph navigable while surfacing failures and work in flight.
+function foldSteps(node, steps) {
+  const button=$('button',node);
+  if (button.onclick) return;
+  const priority=['failed','running','pending','skipped','passed'];
+  const ranked=steps.map((step,i)=>({i,rank:priority.indexOf(step.state)}));
+  ranked.sort((a,b)=>a.rank-b.rank || (a.rank>2?b.i-a.i:a.i-b.i));
+  const visible=new Set(ranked.slice(0,6).map(row=>row.i));
+  function fold() {
+    const expanded=node.dataset.expanded==='yes';
+    node.querySelectorAll('li').forEach((li,i)=>{li.hidden=!expanded && !visible.has(i);});
+    button.setAttribute('aria-expanded',String(expanded));
+    button.textContent=expanded?'Show fewer steps':`Show all ${steps.length} steps`;
+  }
+  button.onclick=()=>{
+    node.dataset.expanded=node.dataset.expanded==='yes'?'no':'yes';
+    fold();
+  };
+  fold();
 }

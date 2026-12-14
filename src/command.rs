@@ -27,7 +27,10 @@ pub(crate) struct Output {
 
 // Keep the first diagnostic and the end of a failure, even for long builds.
 // Always drain the pipes so the command can make progress after the limit.
-async fn collect(mut pipe: impl AsyncRead + Unpin) -> std::io::Result<(String, bool)> {
+async fn collect(
+    mut pipe: impl AsyncRead + Unpin,
+    observe: impl Fn(&[u8]),
+) -> std::io::Result<(String, bool)> {
     const HALF: usize = 4096;
     let mut buf = [0; HALF];
     let mut data = Vec::with_capacity(HALF * 2);
@@ -37,6 +40,7 @@ async fn collect(mut pipe: impl AsyncRead + Unpin) -> std::io::Result<(String, b
         if n == 0 {
             break;
         }
+        observe(&buf[..n]);
         if data.len() + n > HALF * 2 {
             let removed = data.len() + n - HALF * 2;
             data.drain(HALF..HALF + removed);
@@ -65,10 +69,20 @@ impl Drop for Group {
 }
 
 pub(crate) async fn step(
+    command: Command,
+    root: &Path,
+    limit: Duration,
+    cancel: impl Future<Output = ()>,
+) -> Result<Output> {
+    step_observed(command, root, limit, cancel, |_| {}).await
+}
+
+pub(crate) async fn step_observed(
     mut command: Command,
     root: &Path,
     limit: Duration,
     cancel: impl Future<Output = ()>,
+    observe: impl Fn(&[u8]),
 ) -> Result<Output> {
     let start = Instant::now();
     let mut child = command
@@ -85,8 +99,8 @@ pub(crate) async fn step(
     // Own the readers inside this future. Dropping a cancelled check closes
     // both pipes, even if a descendant has moved into another process group.
     let mut logs = Box::pin(futures_util::future::join(
-        collect(child.stdout.take().unwrap()),
-        collect(child.stderr.take().unwrap()),
+        collect(child.stdout.take().unwrap(), &observe),
+        collect(child.stderr.take().unwrap(), &observe),
     ));
     let ((ok, code, reason), read) = {
         let finish = async {

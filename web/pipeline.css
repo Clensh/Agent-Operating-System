@@ -16,12 +16,46 @@
 .ci-steps .pending, .ci-steps .skipped, .ci-duration { color:var(--muted) }
 .ci-steps .running { color:var(--running) }
 .ci-duration { text-align:right; font-variant-numeric:tabular-nums }
-.pipeline { container-type:inline-size }
+#job-output { container-type:inline-size }
 .pipeline:not(:empty) { margin:22px 0 }
 .pipeline .section-title { margin-bottom:0 }
 .ci-steps li:first-child { border-top:0 }
-#ci-log { margin:16px 0 }
+@media(min-width:991px) {
+  .two-col.jobs-space { grid-template-columns:minmax(0,.84fr) minmax(0,1.16fr) }
+}
+.ci-meta { display:flex; flex-wrap:wrap; gap:5px 16px; align-items:center; font-size:14px; padding-top:13px; color:var(--muted) }
+.ci-meta b { font-weight:580; color:var(--ink); overflow-wrap:anywhere }
+.ci-elapsed { display:flex; align-items:center; gap:6px; margin-left:auto; font-variant-numeric:tabular-nums }
+.ci-elapsed .icon, #ci-log .icon { width:16px; height:16px }
+#ci-resources {
+  display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:8px;
+  padding:12px 0; border-block:1px solid var(--line); font-variant-numeric:tabular-nums
+}
+#ci-resources dt { display:flex; align-items:center; gap:7px; font-size:13px; line-height:1.35 }
+#ci-resources .icon { color:var(--muted); width:16px; height:16px }
+#ci-resources dd { margin-top:4px; font-size:16px; font-weight:590; text-align:left }
+#ci-resources div+div { border-left:1px solid var(--line); padding-left:clamp(10px,2.4cqi,20px) }
+.pipeline .section-title { padding-bottom:10px }
+.pipeline .section-title strong { color:var(--failed); font-weight:600 }
+.pipeline .text { margin-top:4px }
+.ci-name small { margin-left:9px; font-size:13px; color:var(--muted); overflow-wrap:anywhere }
+.ci-name { min-width:0 }
+.ci-state.failed { font-weight:620 }
+#ci-log { margin:17px 0; min-width:0 }
+#ci-log>div { display:flex; justify-content:space-between; align-items:center; min-height:32px; gap:8px; margin-bottom:6px }
+#ci-log p { margin:4px 0 15px; color:var(--muted); font-size:14px }
+#ci-log pre { margin:0; padding:13px 15px; white-space:pre-wrap; max-height:330px; font-size:13px; line-height:1.55 }
+#ci-log:has([aria-expanded=false]) pre { max-height:145px }
+#ci-log button { font-size:13px; gap:5px }
+@container (max-width:455px) {
+  .ci-meta>b { flex-basis:100% }
+  #ci-resources dd { font-size:14px }
+  .ci-name small { display:block; margin:1px 0 0 }
+}
 @container (max-width:390px) {
+  #ci-resources dt { font-size:12px; gap:5px }
+  #ci-resources dd { font-size:13px }
+  .pipeline .section-title span { font-size:13px }
   .ci-steps li { grid-template-columns:17px minmax(0,1fr) auto; gap:2px 8px }
   .ci-duration:not(:empty) { grid-column:2/-1; text-align:left; font-size:13px }
 }

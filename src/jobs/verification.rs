@@ -11,6 +11,7 @@ pub struct Report {
     pub(super) verified: Option<String>,
     pub(super) elapsed_ms: Option<u32>,
     pub(super) pipeline: Option<serde_json::Value>,
+    pub(super) usage: Option<serde_json::Value>,
 }
 
 impl Report {
@@ -21,6 +22,7 @@ impl Report {
             verified: None,
             elapsed_ms: None,
             pipeline: None,
+            usage: None,
         }
     }
 }
@@ -68,6 +70,7 @@ pub(super) fn compare(
                 verified: Some(digest),
                 elapsed_ms: None,
                 pipeline: None,
+                usage: None,
             };
         }
     }
