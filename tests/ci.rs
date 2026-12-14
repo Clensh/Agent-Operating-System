@@ -34,6 +34,7 @@ fn validate_the_whole_dag_before_work_and_do_not_execute_during_preview() {
     let valid = json!({"id":"first","argv":["touch","started"]});
     for invalid in [
         json!({"id":"later","runner":"unknown"}),
+        json!({"id":"later","argv":["true"],"memory_mib":32,"scratch_mib":32}),
         json!({"id":"later","argv":["true"],"timeout_ms":7_200_001}),
         json!({"id":"later","argv":["true"],"runner":"go"}),
         json!({"id":"later","argv":["true"],"after":["later"]}),
@@ -88,6 +89,35 @@ fn bottleneck_first_declaration_order_reporting_failure_isolation_and_timeouts()
     assert_eq!(v["steps"][4]["reason"], "Time limit exceeded");
     assert!(!root.join("wrong").exists());
     assert_eq!(fs::read_to_string(root.join("done")).unwrap(), "A\nB\nC\n");
+}
+
+#[test]
+fn disposable_commands_get_separate_directories_and_cleanup_on_failure() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let script = r#"set -e
+        test "$TMPDIR" = "$TEMP" && test "$TMP" = "$TEST_TMPDIR"
+        test ! -f "$TMPDIR/fixture"
+        touch "$TMPDIR/fixture"
+        printf '%s' "$TMPDIR"
+        exit "$1""#;
+    write(
+        root,
+        json!({"version":1,"steps":[
+            {"id":"one","argv":["sh","-c",script,"sh","0"],"scratch_mib":8},
+            {"id":"two","argv":["sh","-c",script,"sh","7"],"scratch_mib":8}
+        ]}),
+    );
+    let v = invoke(root, &["run"], false);
+    let steps = v["steps"].as_array().unwrap();
+    assert_eq!(steps[0]["code"], 0);
+    assert_eq!(steps[1]["code"], 7);
+    assert_ne!(steps[0]["stdout"], steps[1]["stdout"]);
+    for job in steps {
+        assert!(matches!(job["scratch"].as_str(), Some("system" | "tmpfs")));
+        let path = Path::new(job["stdout"].as_str().unwrap());
+        assert!(path.is_absolute() && !path.exists());
+    }
 }
 
 #[test]

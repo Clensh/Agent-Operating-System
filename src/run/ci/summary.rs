@@ -46,6 +46,9 @@ pub(crate) fn summary(page: &Value) -> String {
         if let Some(cache) = step["artifact"]["status"].as_str() {
             let _ = write!(log, "  artifact {cache}");
         }
+        if let Some(scratch) = step["scratch"].as_str() {
+            let _ = write!(log, "  scratch {scratch}");
+        }
         if let Some(reason) = step["blocked_by"].as_str() {
             let _ = write!(log, "  blocked by {reason}");
         }

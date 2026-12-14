@@ -1,0 +1,77 @@
+#!/usr/bin/env python3
+"""Measure verified test execution and whole-command time independently."""
+
+import argparse
+import json
+import statistics
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+from qa.bench import executable
+
+
+def distribution(ns):
+    return {"median_ms": round(statistics.median(ns) / 1e6, 3), "samples_ns": ns}
+
+
+def transactions(root, args):
+    argv = [sys.executable, "-IB", str(HERE / "qa/transactions.py"), str(args.commits)]
+    manifest = root / ".aos/ci.json"
+    manifest.parent.mkdir()
+    timings = {"system": [], "scratch": []}
+    wall = {name: [] for name in timings}
+    backends, checksums = set(), set()
+    for trial in range(args.trials):
+        for name in reversed(timings) if trial % 2 else timings:
+            step = {"id": "ledger", "argv": argv, "memory_mib": 64}
+            if name == "scratch":
+                step["scratch_mib"] = 8
+            manifest.write_text(json.dumps({"version": 1, "steps": [step]}))
+            start = time.perf_counter_ns()
+            page = json.loads(
+                subprocess.check_output(
+                    [args.binary, "ci", "run", "--fresh"], cwd=root, timeout=3600
+                )
+            )
+            wall[name].append(time.perf_counter_ns() - start)
+            result = page["steps"][0]
+            if not page["ok"] or not result["ok"] or result["clipped"]:
+                raise RuntimeError(f"unverified {name} run")
+            if name == "scratch":
+                backends.add(result["scratch"])
+            row = json.loads(result["stdout"])
+            if row["commits"] != args.commits:
+                raise RuntimeError("incomplete transaction loop")
+            timings[name].append(row["body_ns"])
+            checksums.add(row["sha256"])
+    if len(checksums) != 1:
+        raise RuntimeError("reopened databases disagree")
+    return {
+        "commits_per_run": args.commits,
+        "digest": checksums.pop(),
+        "scratch_backends": sorted(backends),
+        "body": {k: distribution(v) for k, v in timings.items()},
+        "whole_command": {k: distribution(v) for k, v in wall.items()},
+    }
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("binary", nargs="?", type=executable, default="aos")
+    parser.add_argument("--trials", type=int, default=10)
+    parser.add_argument("--commits", type=int, default=128)
+    args = parser.parse_args()
+    if not (1 <= args.trials <= 500 and 1 <= args.commits <= 100000):
+        parser.error("use 1–500 trials and 1–100000 commits")
+    with tempfile.TemporaryDirectory(prefix="ci-tests-") as work:
+        result = transactions(Path(work), args)
+    print(json.dumps({"trials": args.trials, "transactions": result}, indent=2))
+
+
+if __name__ == "__main__":
+    main()

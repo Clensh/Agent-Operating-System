@@ -52,6 +52,18 @@ This example uses built-in runners and a separate tool. Each argument is one arr
 - Use `threads: "auto"` for a scalable command. Most native build runners do this by default. Interpreter checks start with one thread. The scheduler sets `AOS_THREADS` and common tool variables while respecting smaller configured limits. For a fixed request use a positive integer `threads`. For a mostly waiting single-threaded task use `cpu_millicores` from 1 to 1000. `memory_mib` is an estimate. These declarations guide scheduling. The kernel enforces the service limits.
 - Inspect `budget`, `waves`, `thread_plan` and `priority` in `aos ci plan`. Waves assume equal duration. The real scheduler launches work as soon as dependencies and capacity permit. It checks memory, process headroom and CPU quotas, and reduces concurrency under storage or memory pressure. With no fixed CPU claims, another task can use a fractional core above one full core.
 
+### Disposable test data
+
+A step can request a private working area for temporary files, for example `{"id":"db","argv":["python3","-m","unittest","test_ledger"],"memory_mib":256,"scratch_mib":32}`. This works for native runners and arbitrary commands. The estimate in MiB must be smaller than the step's total memory estimate (128 MiB if omitted). Include every simultaneous test in that estimate.
+
+On Linux the queue has a private tmpfs capped at 5% of RAM. A foreground run can use an executable `/dev/shm`. The scheduler reserves at most a quarter of available command memory for these requests. If space is short, pressure is high or the mount is unavailable, the step gets a private directory on the system temporary filesystem. Check `scratch` in the step result for `tmpfs` or `system`. The estimate is a hint. Exceeding actual free space can fail a test. Agent OS never retries side effects on another filesystem.
+
+Programs use `TMPDIR`, `TMP`, `TEMP` or `TEST_TMPDIR`. For a managed RAM directory, the JVM also gets `java.io.tmpdir` when no user JVM options are set. Tools can choose other paths. The working tree, build outputs, saved reports and absolute paths such as `/tmp/data` stay where the project puts them. The directory is removed on normal completion, failure and cancellation. The private mount disappears on worker restart.
+
+Leave this option out for crash recovery, power loss, storage benchmarks, cross-filesystem rename tests and any test that depends on the real device. RAM can validate transaction behavior within the run but cannot demonstrate persistence after power loss.
+
+Run `scripts/benchmark-tests /path/to/aos --trials 20 --commits 256` for an alternating SQLite comparison. Each trial commits transfers with full synchronization, exercises rollback, reopens the database, checks integrity and compares every row. The report separates loop time from whole-command latency and records the backend that actually ran.
+
 ### How timing estimates help
 
 Long downstream chains go first. `estimate_ms` takes precedence over observed times. Without either, the scheduler starts with 100 ms. After a successful full run, it can reuse smoothed timings on the same checkout and manifest. Up to 256 small records contain a key and costs in declaration order. A collision, invalid record or full cache only loses a hint. Timings never skip a test or certify a result.

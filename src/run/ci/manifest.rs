@@ -26,6 +26,7 @@ struct Manifest {
 struct Declaration {
     runner: Option<String>,
     prepare: Option<Preparation>,
+    scratch_mib: Option<u64>,
     inputs: Option<Vec<String>>,
     estimate_ms: Option<u64>,
     #[serde(flatten)]
@@ -43,6 +44,7 @@ pub(super) const ARTIFACT: &str = "@artifact:";
 
 pub(super) struct Recipe {
     pub prepare: Option<Preparation>,
+    pub scratch_mib: Option<u64>,
     pub runner: Option<Task>,
     pub elastic: bool,
     pub inputs: Vec<String>,
@@ -124,6 +126,14 @@ impl Pipeline {
                 || (runner.is_some_and(|t| !Task::SCRIPTS.contains(&t))
                     && step.threads.is_none()
                     && step.cpu_millicores.is_none());
+            if let Some(mib) = decl.scratch_mib {
+                ensure!(
+                    decl.prepare.is_none()
+                        && (1..=2048).contains(&mib)
+                        && mib < step.memory_mib.unwrap_or(128),
+                    "scratch_mib must fit inside the step's memory estimate and cannot be used with prepare"
+                );
+            }
             if let Some(ref build) = decl.prepare {
                 ensure!(
                     runner.is_none() && !elastic && step.cwd.is_none() && step.after.is_empty(),
@@ -155,6 +165,7 @@ impl Pipeline {
             steps.push(step);
             recipes.push(Recipe {
                 prepare: decl.prepare,
+                scratch_mib: decl.scratch_mib,
                 runner,
                 elastic,
                 inputs: decl.inputs.unwrap_or_default(),

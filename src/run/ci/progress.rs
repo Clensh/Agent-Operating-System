@@ -37,6 +37,8 @@ struct Row {
     #[serde(skip_serializing_if = "Option::is_none")]
     artifact: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    scratch: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     started: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     threads: Option<u64>,
@@ -63,6 +65,7 @@ fn row(name: &str, item: &Value, active: Option<(u64, u64)>) -> Row {
         state: state.to_owned(),
         elapsed_ms: item["elapsed_ms"].as_u64(),
         artifact: item["artifact"]["status"].as_str().map(str::to_owned),
+        scratch: item["scratch"].as_str().map(str::to_owned),
         started: active.map(|(at, _)| at),
         threads: active.map(|(_, n)| n).or_else(|| item["threads"].as_u64()),
         blocked_by: item["blocked_by"].as_str().map(str::to_owned),

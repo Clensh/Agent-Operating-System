@@ -9,6 +9,7 @@ mod manifest;
 mod prepare;
 mod priority;
 pub(crate) mod progress;
+mod scratch;
 mod select;
 mod summary;
 use super::{Budget, interruptible, schedule::Scheduler};
@@ -86,7 +87,7 @@ pub(crate) fn preview(root: &Path, base: Option<&str>, worker: bool) -> Result<V
     result["steps"] = json!(request.pipeline.plan.steps.iter().zip(&request.pipeline.recipes)
         .map(|(s,r)|json!({"id":s.id,"runner":r.runner.map(|t|t.name().trim_start_matches("test_")),
         "estimate_ms":r.estimate_ms,"observed_ms":r.observed_ms,
-        "after":s.after,"prepare":r.prepare.is_some(),"auto_threads":r.elastic,"inputs":r.inputs.len()})).collect::<Vec<_>>());
+        "after":s.after,"prepare":r.prepare.is_some(),"scratch_mib":r.scratch_mib,"auto_threads":r.elastic,"inputs":r.inputs.len()})).collect::<Vec<_>>());
     Ok(request.describe(result))
 }
 
@@ -156,21 +157,20 @@ pub(crate) async fn run(root: &Path, paths: &Paths, options: Options<'_>) -> Res
     let pipeline = &request.pipeline;
     let builds = prepare::Builds::open(root, paths, pipeline, overlay, fresh, prime)?;
     let schedule = request.scheduler(Budget::ci)?;
+    let runner = execute::Runner {
+        root,
+        pipeline,
+        builds: builds.as_ref(),
+        observer,
+        scratch: scratch::Pool::default(),
+    };
     let mut result = schedule
         .run_observed(
             |index, deadline, threads| {
                 if let Some(live) = observer {
                     live.start(index, threads);
                 }
-                execute::step(
-                    root,
-                    pipeline,
-                    builds.as_ref(),
-                    index,
-                    deadline,
-                    threads,
-                    observer,
-                )
+                runner.step(index, deadline, threads)
             },
             |out| {
                 if let Some(live) = observer {

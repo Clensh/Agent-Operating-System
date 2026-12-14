@@ -62,8 +62,10 @@ export function showSteps(node, steps, elapsed) {
     const extra=Object.hasOwn(cache,step.artifact)?cache[step.artifact]:'';
     const timing=step.elapsed_ms==null?'':elapsed(step);
     const running=step.state==='running' && step.started;
-    const hint=step.blocked_by ? `Needs ${step.blocked_by}` :
-      step.threads>1 ? `${step.threads} threads` : '';
+    const hint=step.blocked_by ? `Needs ${step.blocked_by}` : [
+      step.threads>1 && `${step.threads} threads`,
+      step.scratch==='tmpfs' && 'RAM scratch'
+    ].filter(Boolean).join(' · ');
     return `<li>
       <span class="ci-icon ${esc(step.state)}">${icon(glyph)}</span>
       <span class="ci-name"><b>${esc(step.id)}</b>${hint?`<small>${esc(hint)}</small>`:''}</span>
