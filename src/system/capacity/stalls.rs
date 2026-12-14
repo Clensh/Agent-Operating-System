@@ -40,7 +40,7 @@ impl Counters {
         let us = elapsed.as_micros();
         if scaled <= us * 2 {
             Some(64)
-        } else if scaled <= us * 10 {
+        } else if scaled <= us * 20 {
             // One disk waiter can block a serial queue. Allow a second
             // independent group but forbid a wider fan-out in this band.
             Some(2)
@@ -76,9 +76,9 @@ mod tests {
         current.add(2, Some(10_800));
         assert_eq!(current.max_lanes(start, span), Some(64));
         assert_eq!(current.max_lanes(start, Duration::from_millis(10)), None);
-        current.add(0, Some(13_000));
+        current.add(0, Some(23_000));
         assert_eq!(current.max_lanes(start, span), Some(2));
-        current.add(0, Some(13_001));
+        current.add(0, Some(23_001));
         assert_eq!(current.max_lanes(start, span), None);
         current.add(0, Some(2_999)); // reset despite a higher total
         assert_eq!(current.max_lanes(start, span), None);
