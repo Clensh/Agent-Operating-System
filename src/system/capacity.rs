@@ -48,7 +48,7 @@ fn full_stall(path: &Path) -> Option<(f64, Option<u64>)> {
     Some((avg, value("total=").and_then(|s| s.parse().ok())))
 }
 
-pub(super) fn pressure(path: &Path) -> f64 {
+fn pressure(path: &Path) -> f64 {
     full_stall(path).map_or(0., |(avg, _)| avg)
 }
 
@@ -71,7 +71,16 @@ pub(super) struct Limits {
 }
 
 impl Limits {
-    pub fn observe_io(&mut self, level: usize, path: &Path) {
+    fn host() -> Self {
+        let mut limits = Self {
+            memory_pressure: pressure(Path::new("/proc/pressure/memory")),
+            ..Default::default()
+        };
+        limits.observe_io(0, Path::new("/proc/pressure/io"));
+        limits
+    }
+
+    fn observe_io(&mut self, level: usize, path: &Path) {
         if let Some((avg, total)) = full_stall(path) {
             self.io_pressure = self.io_pressure.max(avg);
             self.io_stalls.add(level, total);
@@ -105,8 +114,20 @@ impl Limits {
         }
     }
 
+    pub(super) fn current() -> Self {
+        let mut limits = Self::host();
+        let Ok(group) = fs::read_to_string("/proc/self/cgroup") else {
+            return limits;
+        };
+        let Some(path) = group.lines().find_map(|s| s.strip_prefix("0::/")) else {
+            return limits;
+        };
+        limits.hierarchy(Path::new("/sys/fs/cgroup"), Path::new(path));
+        limits
+    }
+
     pub(super) fn worker() -> Self {
-        let mut limits = Self::default();
+        let mut limits = Self::host();
         limits.hierarchy(Path::new(SLICE), Path::new("agent-worker.service"));
         limits
     }

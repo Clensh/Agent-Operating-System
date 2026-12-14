@@ -180,6 +180,11 @@ if __name__ == "__main__":
     parser.add_argument("--memory", type=int, help="ceiling in MiB")
     parser.add_argument("--tasks", type=int, help="ceiling in tasks")
     parser.add_argument(
+        "--held",
+        action="store_true",
+        help="exercise queue recovery in a dedicated Linux cgroup with 24 tasks and 1 GiB",
+    )
+    parser.add_argument(
         "--large",
         action="store_true",
         help="also check a 250,001-entry index with agents enabled and 384 MiB to generate it",
@@ -187,6 +192,12 @@ if __name__ == "__main__":
     args = parser.parse_args()
     with tempfile.TemporaryDirectory(prefix="aos-capacity-") as tmp:
         verify(args.binary, args, Path(tmp))
+    if args.held:
+        from qa.worker import release_task_slots
+
+        with tempfile.TemporaryDirectory(prefix="aos-queue-") as tmp:
+            ms = release_task_slots(Path(tmp), Path(args.binary))
+            print(f"Verified the held job after freeing task slots in {ms:.1f} ms")
     if args.large:
         with tempfile.TemporaryDirectory(prefix="aos-inventory-") as tmp:
             oversized(args.binary, Path(tmp))

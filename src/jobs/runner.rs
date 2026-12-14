@@ -169,7 +169,10 @@ pub async fn run_worker(paths: Paths) -> Result<()> {
     let mut buf = [0; 1];
     let mut running = FuturesUnordered::new();
     let mut used = 0;
+    const FIRST_RECHECK: Duration = Duration::from_millis(125);
+    let mut backoff = FIRST_RECHECK;
     loop {
+        let mut held = false;
         if store.waiting()? && !paths.draining() {
             let metrics = sampler.measure_worker(&paths.projects);
             let room = metrics
@@ -180,9 +183,18 @@ pub async fn run_worker(paths: Paths) -> Result<()> {
                 running.push(timed(job, &paths, &status, slots));
                 used += slots;
             }
+            held = running.is_empty() && metrics.restriction().is_some();
         }
-        // The socket handles submissions. A bounded fallback covers lost
-        // notifications and pressure changes without polling at idle.
+        // A released resource hold has no socket notification or running
+        // child to wake us. Keep the slow lost-datagram fallback at idle.
+        let recheck = if held {
+            let delay = backoff;
+            backoff = (backoff * 2).min(Duration::from_secs(1));
+            delay
+        } else {
+            backoff = FIRST_RECHECK;
+            Duration::from_secs(8)
+        };
         tokio::select! {
             Some((id,result,slots))=running.next(),if !running.is_empty()=>{
                 used-=slots;
@@ -195,7 +207,7 @@ pub async fn run_worker(paths: Paths) -> Result<()> {
                     status.cancellations.notify_waiters();
                 }
             }
-            _=time::sleep(Duration::from_secs(8))=>{}
+            _=time::sleep(recheck)=>{}
         }
     }
 }

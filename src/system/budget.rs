@@ -1,9 +1,9 @@
 //! Foreground commands live in the caller's cgroup. The durable worker may
 //! have entirely different limits. Never size a local build from host RAM alone.
 use super::capacity::stalls::IoWindow;
-use super::capacity::{Limits, MIB, pressure};
+use super::capacity::{Limits, MIB};
 use serde::Serialize;
-use std::{fs, path::Path};
+use std::fs;
 
 #[derive(Debug, Clone, Copy, Serialize)]
 pub(crate) struct Budget {
@@ -55,14 +55,7 @@ impl Budget {
     }
 
     pub fn worker() -> Self {
-        let mut limits = Limits::worker();
-        limits.io_pressure = limits
-            .io_pressure
-            .max(pressure(Path::new("/proc/pressure/io")));
-        limits.memory_pressure = limits
-            .memory_pressure
-            .max(pressure(Path::new("/proc/pressure/memory")));
-        Self::sample(64, limits, true)
+        Self::sample(64, Limits::worker(), true)
     }
 
     fn sample(ceiling: usize, limits: Limits, share: bool) -> Self {
@@ -129,24 +122,6 @@ impl Budget {
                 .clamp(1, if pressure { 1 } else { ceiling }),
             command_memory_mib: memory,
         }
-    }
-}
-
-impl Limits {
-    pub(super) fn current() -> Self {
-        let mut limits = Self {
-            memory_pressure: pressure(Path::new("/proc/pressure/memory")),
-            ..Default::default()
-        };
-        limits.observe_io(0, Path::new("/proc/pressure/io"));
-        let Ok(group) = fs::read_to_string("/proc/self/cgroup") else {
-            return limits;
-        };
-        let Some(path) = group.lines().find_map(|s| s.strip_prefix("0::/")) else {
-            return limits;
-        };
-        limits.hierarchy(Path::new("/sys/fs/cgroup"), Path::new(path));
-        limits
     }
 }
 

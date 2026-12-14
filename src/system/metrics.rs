@@ -1,4 +1,4 @@
-use super::capacity::{Limits, MIB, pressure};
+use super::capacity::{Limits, MIB};
 use serde::Serialize;
 use std::{fs, path::Path, time::Instant};
 
@@ -86,12 +86,8 @@ pub struct Sampler {
 }
 
 impl Sampler {
-    pub fn measure(&mut self, workspace: &Path) -> Metrics {
-        self.collect(workspace, Limits::worker())
-    }
-
     pub(crate) fn measure_worker(&mut self, workspace: &Path) -> Metrics {
-        self.collect(workspace, Limits::current())
+        self.admission(workspace, Limits::current())
     }
 
     // The idle console retains a real one-second CPU and memory trace.
@@ -121,15 +117,25 @@ impl Sampler {
         }
     }
 
-    fn collect(&mut self, workspace: &Path, worker: Limits) -> Metrics {
+    // Both paths need the same admission checks. Only the console needs
+    // uptime, load and traffic, even while the worker is waiting for room.
+    fn admission(&mut self, workspace: &Path, worker: Limits) -> Metrics {
         let (disk_total, disk_free) = disk(workspace).unwrap_or_default();
-        let mut m = Metrics {
+        Metrics {
             build_memory: worker.memory,
             build_tasks: worker.tasks,
             build_millicores: worker.millicores,
             disk_total,
             disk_free,
             host_free: disk(Path::new("/")).unwrap_or_default().1,
+            memory_pressure: worker.memory_pressure,
+            io_pressure: worker.io_pressure,
+            ..self.vitals()
+        }
+    }
+
+    pub fn measure(&mut self, workspace: &Path) -> Metrics {
+        let mut m = Metrics {
             load: read("/proc/loadavg")
                 .split_whitespace()
                 .next()
@@ -140,10 +146,7 @@ impl Sampler {
                 .next()
                 .and_then(|v| v.parse().ok())
                 .unwrap_or(0),
-            memory_pressure: pressure(Path::new("/proc/pressure/memory"))
-                .max(worker.memory_pressure),
-            io_pressure: pressure(Path::new("/proc/pressure/io")).max(worker.io_pressure),
-            ..self.vitals()
+            ..self.admission(workspace, Limits::worker())
         };
         // Aggregate only non-loopback interfaces visible to this workspace.
         let (rx, tx) = read("/proc/net/dev")
