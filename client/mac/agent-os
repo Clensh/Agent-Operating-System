@@ -72,7 +72,8 @@ def receive(response):
 
 
 def request(client, key, path, data=None):
-    client.request("GET" if data is None else "POST", "/api/" + path,
+    method = "POST" if data is not None or path == "claim" else "GET"
+    client.request(method, "/api/" + path,
                    None if data is None else json.dumps(data), {
         "Content-Type": "application/json",
         "Origin": "http://" + HOST,
@@ -175,7 +176,7 @@ def local_checkout():
 
 def ci(client, grant, args):
     project, commit = (args.project, args.commit) if args.project else local_checkout()
-    session = api(client, grant, "claim", {})
+    session = api(client, grant, "claim")
     if session.get("drain"):
         sys.exit("Maintenance pending. Retry after the update.")
     if session.get("roles", {}).get("ci") is False:

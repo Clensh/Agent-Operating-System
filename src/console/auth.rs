@@ -4,6 +4,7 @@
 use super::App;
 use crate::system::now;
 use axum::{
+    body::Bytes,
     extract::{Request, State},
     http::{HeaderMap, HeaderValue, Method, StatusCode as Code, header},
     middleware::Next,
@@ -78,7 +79,9 @@ pub(super) fn bearer(headers: &HeaderMap) -> &str {
         .unwrap_or_default()
 }
 
-pub async fn exchange(State(app): State<App>, headers: HeaderMap) -> Response {
+// Read the bounded body before spending a grant. Older SSH clients send
+// an empty JSON object in a second write after the request headers.
+pub async fn exchange(State(app): State<App>, headers: HeaderMap, _: Bytes) -> Response {
     if !app.consume(bearer(&headers), "grant", 60).await {
         return Code::UNAUTHORIZED.into_response();
     }

@@ -217,6 +217,14 @@ async fn browser_boundary_blocks_cross_site_calls_and_reused_or_mis_scoped_crede
             .0,
         401
     );
+    // The full bounded request must arrive before consuming the grant.
+    let oversized = json!("x".repeat(16 * 1024));
+    assert_eq!(
+        call(&app, "POST", "/api/claim", &grant, origin, oversized)
+            .await
+            .0,
+        StatusCode::PAYLOAD_TOO_LARGE
+    );
     let (code, session) = call(&app, "POST", "/api/claim", &grant, origin, json!({})).await;
     assert_eq!(code, 200);
     let token = session["key"].as_str().unwrap();

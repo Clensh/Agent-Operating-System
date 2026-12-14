@@ -10,6 +10,7 @@ import json
 import re
 import runpy
 import secrets
+import select
 import subprocess
 import sys
 import tempfile
@@ -70,6 +71,22 @@ def check(home, binary):
                 if time.monotonic() > until or child.poll() is not None:
                     raise RuntimeError("no test console")
                 time.sleep(0.02)
+
+            # An earlier client sends the headers and {} in separate writes.
+            # A premature reply could spend the grant and break the second write.
+            with contextlib.closing(client["Tunnel"](str(path))) as http:
+                http.putrequest("POST", "/api/claim")
+                http.putheader("Origin", "http://" + client["HOST"])
+                http.putheader("Authorization", "Bearer " + grant())
+                http.putheader("Content-Type", "application/json")
+                http.putheader("Content-Length", "2")
+                http.endheaders()
+                if select.select([http.sock], [], [], 0.05)[0]:
+                    raise RuntimeError("console replied before the complete claim")
+                http.send(b"{}")
+                reply = http.getresponse()
+                if reply.status != 200 or not json.loads(reply.read())["key"]:
+                    raise RuntimeError("split claim was not accepted")
 
             def run(expected, error=None):
                 out = io.StringIO()
@@ -154,7 +171,7 @@ def check(home, binary):
             if output.getvalue().splitlines() != ["running  tests", "failed   tests/bad"]:
                 raise RuntimeError("live updates arrived out of order or more than once")
             with contextlib.closing(client["Tunnel"](str(path))) as http:
-                session = client["api"](http, grant(), "claim", {})["key"]
+                session = client["api"](http, grant(), "claim")["key"]
                 log = client["api"](http, session, f"jobs/{job}/log")
                 if log != json.loads(tail.read_bytes()) or len(log["text"]) != 4096:
                     raise RuntimeError("selected job log did not preserve the full tail")

@@ -5,6 +5,7 @@ use crate::{
 };
 use axum::{
     Json,
+    body::Bytes,
     extract::{Path, State},
 };
 use serde_json::{Value, json};
@@ -66,7 +67,7 @@ pub(super) async fn submit(State(app): State<App>, Json(req): Json<Submit>) -> A
     Ok(Json(describe(job)))
 }
 
-pub(super) async fn cancel(State(app): State<App>, Path(id): Path<String>) -> Api {
+pub(super) async fn cancel(State(app): State<App>, Path(id): Path<String>, _: Bytes) -> Api {
     let paths = app.paths.clone();
     if !app.database(move |s| s.request_cancel(&paths, &id)).await? {
         return Err(Error(Code::CONFLICT, "This task is no longer cancellable."));
@@ -89,7 +90,7 @@ async fn output(binary: &str, args: &[&str]) -> Option<std::process::Output> {
     .ok()
 }
 
-pub(super) async fn pair(State(app): State<App>) -> Api {
+pub(super) async fn pair(State(app): State<App>, _: Bytes) -> Api {
     if !app.paths.mode().agents {
         return Err(Error(Code::CONFLICT, "T3 is disabled on this host."));
     }
