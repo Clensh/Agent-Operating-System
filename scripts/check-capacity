@@ -14,6 +14,10 @@ from qa.bench import executable, fixture, request
 
 
 def verify(binary, limits, tmp):
+    env = {**os.environ, "XDG_CACHE_HOME": str(tmp / "cache")}
+    tmp = tmp / "project"
+    tmp.mkdir()
+
     def call(command, body=None, ok=True):
         argv = command.split()
         proc = subprocess.run(
@@ -23,6 +27,7 @@ def verify(binary, limits, tmp):
             capture_output=True,
             timeout=10,
             cwd=tmp,
+            env=env,
         )
         if proc.returncode == 0 and ok:
             return json.loads(proc.stdout)
@@ -71,6 +76,35 @@ def verify(binary, limits, tmp):
         else:
             assert peak <= max(1, (cpu + 999) // 1000)
         stats["ci_" + name] = {"peak": peak, "elapsed_ms": result["elapsed_ms"]}
+    # A high wait fraction is a performance hint only. Check it under the
+    # actual quota, including a change in behavior with unchanged commands.
+    suite = {
+        "case_memory_mib": 16,
+        "cases": [
+            {"id": "io", "argv": ["sh", "-ec", "test -e fast || sleep 0.13"]},
+            {"id": "other", "argv": ["sh", "-ec", "echo run >> trace"]},
+        ],
+    }
+    test = {"id": "groups", "memory_mib": 48, "suite": suite}
+    plan = {"version": 1, "parallelism": 2, "steps": [test]}
+    manifest.write_text(json.dumps(plan))
+    cold = call("ci run")["steps"][0]["suite"]
+    assert not cold["learned"] and cold["paired"] == 0
+    assert cold["results"][0]["cpu_ms"] >= 0
+    (tmp / "fast").touch()
+    warm = call("ci run")["steps"][0]["suite"]
+    assert warm["learned"] and warm["passed"] == 2
+    assert 1 <= warm["peak_parallelism"] <= (2 if cpu >= 1000 else 1)
+    if cpu < 1000:
+        assert warm["paired"] == 0
+    fresh = call("ci run --fresh")["steps"][0]["suite"]
+    assert not fresh["learned"] and not fresh["paired"]
+    plan["parallelism"] = 1
+    manifest.write_text(json.dumps(plan))
+    serial = call("ci run")["steps"][0]["suite"]
+    assert not serial["learned"] and serial["peak_parallelism"] == 1
+    assert (tmp / "trace").read_text().splitlines() == ["run"] * 4
+    stats["suite"] = {"peak": warm["peak_parallelism"], "paired": warm["paired"]}
     # A bad last reservation must fail before even the first command runs.
     invalid = {
         "steps": [

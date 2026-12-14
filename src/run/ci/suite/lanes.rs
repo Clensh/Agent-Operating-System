@@ -17,6 +17,7 @@ pub(super) struct Lanes {
     ceiling: usize,
     cost: u64,
     allowed: usize,
+    pair_cap: usize,
     previous: Instant,
     interval: Duration,
     sample: Option<crate::system::CpuSample>,
@@ -59,6 +60,7 @@ impl Lanes {
             ceiling,
             cost,
             allowed: base,
+            pair_cap: 0,
             previous: Instant::now(),
             interval: if sample.is_some() { QUICK } else { STEADY },
             sample,
@@ -68,12 +70,16 @@ impl Lanes {
             recoveries: 0,
             increases: 0,
         };
-        this.cap(budget, 0)?;
+        this.cap(budget, 0, true)?;
         Ok(this)
     }
 
-    pub fn allowed(&self) -> usize {
-        self.allowed
+    pub fn pairing_width(&self) -> usize {
+        if self.sample.is_some() { self.base } else { 0 }
+    }
+
+    pub fn allowed(&self, pairs: usize) -> usize {
+        self.allowed.max((self.base + pairs).min(self.pair_cap))
     }
 
     pub fn refresh(&mut self, active: usize, running_before_wake: usize) -> Result<()> {
@@ -88,14 +94,15 @@ impl Lanes {
             let load = self
                 .sample
                 .as_mut()
-                .and_then(|meter| meter.read(cap_millis));
+                .and_then(|meter| meter.read(cap_millis))
+                .unwrap_or_default();
             self.previous = Instant::now();
             let previous = self.requested;
             self.requested = target(
                 self.base,
                 self.ceiling,
                 self.requested,
-                load,
+                load.percent,
                 running_before_wake >= self.allowed && self.allowed >= self.requested,
                 budget.io_pressure_10s > 5. || budget.memory_pressure_10s > 2.,
             );
@@ -108,7 +115,7 @@ impl Lanes {
                 Duration::from_millis(100)
             };
             let old = self.allowed;
-            self.cap(budget, active)?;
+            self.cap(budget, active, load.can_pair)?;
             // Count a transition out of a pressure cap only once. More
             // loans under the same quiet window are ordinary increases.
             if self.io_constrained && recovered && self.allowed > old {
@@ -125,7 +132,7 @@ impl Lanes {
             .then(|| self.interval.saturating_sub(self.previous.elapsed()))
     }
 
-    fn cap(&mut self, b: Budget, active: usize) -> Result<()> {
+    fn cap(&mut self, b: Budget, active: usize, reliable: bool) -> Result<()> {
         let free = b
             .command_memory_mib
             .map_or(self.ceiling, |m| (m / self.cost) as usize);
@@ -135,7 +142,15 @@ impl Lanes {
         } else {
             self.requested
         };
-        self.allowed = goal.min(active + free).min(b.hinted_parallelism);
+        let room = self.ceiling.min(active + free).min(b.hinted_parallelism);
+        self.allowed = goal.min(room);
+        // A previous low-CPU group may overlap one busy group. Missing
+        // counters, sustained throttling or pressure revoke that prediction immediately.
+        self.pair_cap = if reliable && default == self.base && b.cpu_millicores >= 1000 {
+            room.min(2 * self.pairing_width())
+        } else {
+            0
+        };
         ensure!(
             active > 0 || self.allowed > 0,
             "not enough memory for a test process"

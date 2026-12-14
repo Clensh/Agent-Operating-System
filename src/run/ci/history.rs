@@ -12,10 +12,12 @@ use std::{
     path::{Path, PathBuf},
 };
 
-#[derive(Serialize, Deserialize)]
-struct Record {
+#[derive(Default, Serialize, Deserialize)]
+pub(super) struct Record {
     key: String,
-    costs_ms: Vec<u64>,
+    pub costs_ms: Vec<u64>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub waits: Vec<usize>,
 }
 
 pub(super) struct History {
@@ -47,8 +49,8 @@ impl History {
             staged: RefCell::default(),
             key: format!("{:x}", hash.finalize()),
         };
-        if let Ok(costs) = this.read(&this.key, pipeline.recipes.len()) {
-            for (r, cost) in pipeline.recipes.iter_mut().zip(costs) {
+        if let Ok(record) = this.read(&this.key, pipeline.recipes.len()) {
+            for (r, cost) in pipeline.recipes.iter_mut().zip(record.costs_ms) {
                 if r.estimate_ms.is_none() && r.prepare.is_none() && cost != 0 {
                     r.observed_ms = Some(cost);
                 }
@@ -66,19 +68,22 @@ impl History {
         Ok(format!("{:x}", hash.finalize()))
     }
 
-    pub fn read(&self, key: &str, len: usize) -> Result<Vec<u64>> {
+    pub fn read(&self, key: &str, len: usize) -> Result<Record> {
         let file = files::open_relative(&files::directory(&self.dir)?, &key[..2], false)?;
         let meta = file.metadata()?;
-        let limit = 256 + len as u64 * 10;
+        // A duration, an optional sorted group index and JSON separators.
+        let limit = 256 + len as u64 * 16;
         ensure!(meta.is_file() && meta.len() <= limit, "invalid timing file");
         let record: Record = serde_json::from_reader(file.take(limit + 1))?;
         ensure!(
             record.key == key
                 && record.costs_ms.len() == len
+                && record.waits.last().is_none_or(|&i| i < len)
+                && record.waits.windows(2).all(|pair| pair[0] < pair[1])
                 && record.costs_ms.iter().all(|&ms| ms <= super::MAX_TEST_MS),
             "stale timing data"
         );
-        Ok(record.costs_ms)
+        Ok(record)
     }
 
     // Commit timing data only after every step and the final input check pass.
@@ -87,8 +92,10 @@ impl History {
         key: String,
         costs: impl Iterator<Item = (Option<u64>, u64)>,
         elapsed_ms: u64,
+        previous_waits: &[usize],
+        waits: Vec<usize>,
     ) {
-        let mut changed = false;
+        let mut changed = waits != previous_waits;
         let costs_ms = costs
             .map(|(old, ms)| {
                 if ms == 0 {
@@ -105,7 +112,11 @@ impl History {
             })
             .collect();
         if changed {
-            self.staged.borrow_mut().push(Record { key, costs_ms });
+            self.staged.borrow_mut().push(Record {
+                key,
+                costs_ms,
+                waits,
+            });
         }
     }
 
@@ -126,6 +137,8 @@ impl History {
                 self.key.clone(),
                 costs,
                 result["elapsed_ms"].as_u64().unwrap_or(0),
+                &[],
+                Vec::new(),
             );
         }
         if self.staged.borrow().is_empty() {

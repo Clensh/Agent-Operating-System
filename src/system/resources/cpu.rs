@@ -10,6 +10,13 @@ use std::{
 struct Reading {
     used: u64,
     throttled: u64,
+    blocked_us: Option<u64>,
+}
+
+#[derive(Default)]
+pub(crate) struct Load {
+    pub percent: Option<u32>,
+    pub can_pair: bool,
 }
 
 impl Reading {
@@ -23,16 +30,27 @@ impl Reading {
         Some(Self {
             used: get("usage_usec ")?,
             throttled: get("nr_throttled ").unwrap_or(0),
+            blocked_us: get("throttled_usec "),
         })
     }
 
-    fn percent(self, old: Self, micros: u128, millicores: usize) -> Option<u32> {
-        if self.throttled != old.throttled {
-            return None;
-        }
+    fn measure(self, old: Self, micros: u128, millicores: usize) -> Option<Load> {
+        let events = self.throttled.checked_sub(old.throttled)?;
         let delta = self.used.checked_sub(old.used)? as u128;
         let capacity = micros.checked_mul(millicores as u128)?;
-        u32::try_from((delta * 100_000).checked_div(capacity)?).ok()
+        let percent = u32::try_from((delta * 100_000).checked_div(capacity)?).ok()?;
+        // A single short quota boundary counts as a throttle. Suspend
+        // normal expansion on any such event. Allow a known waiter to
+        // overlap only when total throttled time is at most 5% of wall.
+        let brief = self
+            .blocked_us
+            .zip(old.blocked_us)
+            .and_then(|(next, prev)| next.checked_sub(prev))
+            .is_some_and(|us| u128::from(us) * 20 <= micros);
+        Some(Load {
+            percent: (events == 0).then_some(percent),
+            can_pair: events == 0 || brief,
+        })
     }
 }
 
@@ -60,17 +78,17 @@ impl CpuSample {
         })
     }
 
-    pub fn read(&mut self, capacity_millicores: usize) -> Option<u32> {
+    pub fn read(&mut self, capacity_millicores: usize) -> Option<Load> {
         let next = Reading::at(&self.path)?;
         let instant = Instant::now();
-        let pct = next.percent(
+        let load = next.measure(
             self.previous,
             (instant - self.since).as_micros(),
             capacity_millicores,
         );
         self.previous = next;
         self.since = instant;
-        pct
+        load
     }
 }
 
@@ -82,22 +100,31 @@ mod tests {
         let start = Reading {
             used: 25_000,
             throttled: 0,
+            blocked_us: Some(50),
         };
         let end = Reading {
             used: 55_000,
             throttled: 0,
+            blocked_us: Some(50),
         };
-        assert_eq!(end.percent(start, 40_000, 1500), Some(50));
-        assert_eq!(end.percent(start, 40_000, 500), Some(150));
-        assert_eq!(start.percent(end, 40_000, 1000), None);
-        assert_eq!(end.percent(start, 0, 1000), None);
-        assert_eq!(
-            Reading {
+        assert_eq!(end.measure(start, 40_000, 1500).unwrap().percent, Some(50));
+        assert_eq!(end.measure(start, 40_000, 500).unwrap().percent, Some(150));
+        assert!(start.measure(end, 40_000, 1000).is_none());
+        assert!(end.measure(start, 0, 1000).is_none());
+        for (blocked_us, can_pair) in [
+            (Some(2050), true),
+            (Some(2051), false),
+            (None, false),
+            (Some(0), false),
+        ] {
+            let current = Reading {
                 throttled: 1,
+                blocked_us,
                 ..end
-            }
-            .percent(start, 40_000, 1000),
-            None
-        );
+            };
+            let load = current.measure(start, 40_000, 1000).unwrap();
+            assert_eq!(load.percent, None);
+            assert_eq!(load.can_pair, can_pair);
+        }
     }
 }

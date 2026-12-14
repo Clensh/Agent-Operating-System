@@ -2,6 +2,7 @@
 //! reservation. Only a trusted, explicitly selected manifest can opt in.
 mod fixture;
 mod lanes;
+mod ready;
 mod results;
 mod slots;
 mod spec;
@@ -15,6 +16,7 @@ use anyhow::{Context, Result, ensure};
 use fixture::Seed;
 use futures_util::{StreamExt, stream::FuturesUnordered};
 use lanes::Lanes;
+use ready::Ready;
 use results::Outcomes;
 use serde_json::{Value, json};
 use spec::Case;
@@ -137,7 +139,7 @@ impl Execution<'_, '_> {
         let previous = |i: usize| {
             times
                 .as_ref()
-                .and_then(|(_, _, times)| times.get(i).copied())
+                .and_then(|(_, _, old)| old.costs_ms.get(i).copied())
         };
         let mut order: Vec<usize> = (0..count).collect();
         order
@@ -160,22 +162,47 @@ impl Execution<'_, '_> {
                 .unwrap_or(count)
                 .min(count),
         )?;
+        let waits = times.as_ref().map_or(&[][..], |(_, _, old)| &old.waits);
+        let width = lanes.pairing_width();
+        let limit = self
+            .runner
+            .pipeline
+            .plan
+            .parallelism
+            .unwrap_or(super::manifest::MAX_LANES);
+        let mut ready = Ready::new(order, waits, if limit > width { width } else { 0 });
         let start = Instant::now();
-        let outcomes = self
-            .dispatch(&cases, &order, &mut lanes, scratch.as_ref(), seed.as_ref())
+        let mut outcomes = self
+            .dispatch(
+                &cases,
+                &mut ready,
+                &mut lanes,
+                scratch.as_ref(),
+                seed.as_ref(),
+            )
             .await?;
         let elapsed = start.elapsed();
-        let learned = times.as_ref().is_some_and(|(_, _, v)| !v.is_empty());
+        let learned = times
+            .as_ref()
+            .is_some_and(|(_, _, old)| !old.costs_ms.is_empty());
         if let Some((history, key, old)) = times {
+            outcomes.waits.sort_unstable();
             let costs = outcomes
                 .costs
                 .iter()
                 .enumerate()
-                .map(|(i, &ms)| (old.get(i).copied(), ms));
-            history.stage(key, costs, elapsed.as_millis() as u64);
+                .map(|(i, &ms)| (old.costs_ms.get(i).copied(), ms));
+            history.stage(
+                key,
+                costs,
+                elapsed.as_millis() as u64,
+                &old.waits,
+                std::mem::take(&mut outcomes.waits),
+            );
         }
         let mut page = outcomes.finish(&cases, setup, elapsed, lanes.increases, learned);
         page["suite"]["io_recoveries"] = json!(lanes.recoveries);
+        page["suite"]["paired"] = json!(ready.paired);
         if let Some(seed) = seed {
             page["suite"]["fixture"] = seed.report();
         }
@@ -188,7 +215,7 @@ impl Execution<'_, '_> {
     async fn dispatch(
         &self,
         cases: &[Case],
-        order: &[usize],
+        ready: &mut Ready,
         lanes: &mut Lanes,
         scratch: Option<&Scratch<'_>>,
         seed: Option<&Seed>,
@@ -196,27 +223,26 @@ impl Execution<'_, '_> {
         let mut active = FuturesUnordered::new();
         let mut slots = slots::Slots::new(&self.runner.commands);
         let mut results = Outcomes::new(cases.len());
-        let mut next = 0;
         let mut running = 0;
         if let Some(live) = self.runner.observer {
             live.groups(self.index, cases.len(), 0, 0, None);
         }
         loop {
-            let waiting = next < order.len() && Instant::now() < self.deadline;
+            let waiting = ready.len() > 0 && Instant::now() < self.deadline;
             if waiting {
                 // A completion can coincide with a sampling deadline. The
                 // just-finished process occupied its slot during that sample.
                 lanes.refresh(active.len(), running)?;
-                while active.len() < lanes.allowed() && next < order.len() {
+                let limit = ready.limit(active.len(), lanes);
+                while active.len() < limit && ready.len() > 0 {
                     if !slots.reserve(active.len()) {
                         break;
                     }
-                    let i = order[next];
-                    next += 1;
+                    let (i, predicted_wait) = ready.take(active.len());
                     active.push(async move {
                         let start = Instant::now();
                         let result = self.one(&cases[i], scratch, seed).await;
-                        (i, start.elapsed(), result)
+                        (i, predicted_wait, start.elapsed(), result)
                     });
                 }
             }
@@ -227,20 +253,22 @@ impl Execution<'_, '_> {
             }
             // Drop a newly reserved slot if a pressure sample lowered the cap.
             slots.release(running);
-            let queued = waiting && next < order.len();
-            let blocked = queued && running < lanes.allowed();
+            let queued = waiting && ready.len() > 0;
+            let blocked = queued && running < ready.limit(running, lanes);
             let wake = if queued { lanes.wake_after() } else { None };
             let Some(finished) = slots.wait(active.next(), blocked, wake).await? else {
                 continue;
             };
-            let (i, elapsed, result) = finished.context("missing test command result")?;
+            let (i, predicted_wait, elapsed, result) =
+                finished.context("missing test command result")?;
             slots.release(active.len());
-            results.record(i, &cases[i], elapsed, result);
+            let actual_wait = results.record(i, &cases[i], elapsed, result);
+            ready.finish(predicted_wait, actual_wait);
             if let Some(live) = self.runner.observer {
                 live.groups(
                     self.index,
                     cases.len(),
-                    next - active.len(),
+                    cases.len() - ready.len() - active.len(),
                     results.passed,
                     results.reported,
                 );

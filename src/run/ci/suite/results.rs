@@ -30,6 +30,7 @@ impl Reporter {
 pub(super) struct Outcomes {
     results: Vec<Value>,
     pub costs: Vec<u64>,
+    pub waits: Vec<usize>,
     pub passed: usize,
     pub reported: Option<u64>,
     ok_log: String,
@@ -53,6 +54,7 @@ impl Outcomes {
         Self {
             results: vec![Value::Null; count],
             costs: vec![0; count],
+            waits: Vec::new(),
             passed: 0,
             reported: None,
             ok_log: String::new(),
@@ -62,7 +64,13 @@ impl Outcomes {
         }
     }
 
-    pub fn record(&mut self, idx: usize, case: &Case, elapsed: Duration, result: Result<Output>) {
+    pub fn record(
+        &mut self,
+        idx: usize,
+        case: &Case,
+        elapsed: Duration,
+        result: Result<Output>,
+    ) -> bool {
         let cpu = result.as_ref().ok().and_then(|out| out.cpu_ms);
         let (mut ok, mut reason, stdout, stderr) = match result {
             Ok(out) => {
@@ -105,6 +113,11 @@ impl Outcomes {
         }
         self.results[idx] = row;
         self.costs[idx] = (elapsed.as_micros().div_ceil(1000) as u64).max(1);
+        let waiting = ok && super::ready::waiting(self.costs[idx], cpu);
+        if waiting {
+            self.waits.push(idx);
+        }
+        waiting
     }
 
     pub fn finish(
