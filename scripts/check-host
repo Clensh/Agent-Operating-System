@@ -53,6 +53,7 @@ print(f"Agent OS {meta['version']} (release {state['current']}, commit {meta['co
 if c.DRAIN.exists() or c.PENDING.exists() or c.TRANSACTION.exists() or c.REBOOT.exists():
     sys.exit("Maintenance pending. Retry health probes after activation.")
 health.healthy(meta["version"])
+health.validate_providers()
 summary=json.loads(c.run_agent("/usr/local/bin/aos","activity"))
 for label,count in summary.items():
     print(label,count)

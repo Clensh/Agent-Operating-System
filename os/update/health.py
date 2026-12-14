@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 import subprocess
 import time
 from pathlib import Path
@@ -88,14 +89,14 @@ def healthy(version: str) -> None:
 
 def validate_providers() -> None:
     tools = load(CURRENT / "os/runtime/tools.json")
-    commands = {
-        "/usr/local/bin/" + name: spec
-        for name, spec in json.loads((CONFIG / "providers.json").read_bytes()).items()
-    }
+    pins = json.loads((CURRENT / "os/providers.json").read_bytes())
+    if not pins or pins != load(CONFIG / "providers.json"):
+        raise RuntimeError("installed provider pins differ from the selected release")
+    commands = {"/usr/local/bin/" + name: spec for name, spec in pins.items()}
     if tools:
         for name in ("gh", "git-lfs", "uv", "uvx"):
             commands["/opt/agent-os/sdk/bin/" + name] = tools["uv" if name == "uvx" else name]
     for binary, spec in commands.items():
         version = run_agent(binary, "--version", timeout=20).decode().partition("\n")[0]
-        if spec["version"] not in version:
+        if not re.search(r"(?<![0-9.])" + re.escape(spec["version"]) + r"(?![0-9.])", version):
             raise RuntimeError(f"unexpected {binary} version")

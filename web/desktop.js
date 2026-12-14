@@ -41,6 +41,7 @@ async function attach(id,reconnecting) {
     rfb.focus();
   });
   rfb.addEventListener('disconnect',()=>{
+    if (session === rfb) session = null;
     if (attempt!==id) return;
     $('#paste').disabled=true;
     reconnect();
