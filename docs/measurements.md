@@ -2,6 +2,14 @@
 
 Measured on 14 December 2026 on a small VPS shared with existing applications. These are engineering measurements for a particular build. They do not predict model latency, hosted token throughput or performance on another machine.
 
+## CI and agent checks in 0.8.0
+
+The Linux build passed 136 Rust and 42 Python tests. The Mac passed 130 Rust and 42 Python tests. Both passed strict Clippy. The [project benchmark](benchmarks/0.8.0.md#full-project-on-two-vcpus) checked all 178 Linux test names and results in 128 uninstrumented runs. Separate [individual measurements](benchmarks/0.8.0.md#individual-tests-on-one-cpu) record time inside the tests, with process launches and during concurrent suite execution.
+
+We tested read-only sharing on RAM and Btrfs, including denied or lost watches and clean closes of inherited handles. The optimized worker accepted 8,832 clean suites and rejected all 384 suites that changed permissions and data, replaced the file or added a sidecar. A separate [17-language check](benchmarks/0.8.0.md#checking-the-complete-export-in-17-languages) read every record of a new 64 MiB input, with a negative control that corrupted only the last row.
+
+The [private Mac client check](../scripts/check-ci-client) exercised shared inputs through a real Linux worker and console. Browser checks covered compact layouts and both themes in Chromium, Firefox and WebKit. All [19 built-in runners](../scripts/check-runners) passed through the queue, a project pipeline and independent groups. The agent checks covered browser access, guarded edits and all 32 tools through a local Codex session. Seven language servers returned workspace references. Swift returned references in the open file and correctly reported partial coverage.
+
 ## CI and agent checks in 0.7.3
 
 The Linux build passed 132 Rust and 42 Python tests. The Mac passed 128 Rust and 42 Python tests. Both passed strict Clippy. We verified the same 174 Linux names in 192 timed runs over three comparisons. [The report](benchmarks/0.7.3.md) separates the effect of storage from the effect of changing concurrent group limits.

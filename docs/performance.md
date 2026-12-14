@@ -2,6 +2,16 @@
 
 Agent OS runs on Ubuntu 24.04 LTS. The useful comparison is how quickly a specific job finishes on the same machine. Agent OS can schedule independent work, shorten a dependency chain's idle time, share file reads and move a build into review time. It cannot change a provider's response time or the CPU's peak throughput.
 
+## Agent OS 0.8.0 execution time
+
+The same 178 tests on two vCPUs took **4.19 s directly, 2.99 s in a fixed pool and 2.09 s in the project configuration**. The project configuration used 21.7% less CPU time than direct execution. It won all 16 pairs and halved time in six. With all strategies on RAM, the fixed pool took 2.29 s and the project configuration took 2.06 s. On disk alone, adaptive scheduling was 5.3% slower than the fixed pool.
+
+On a single vCPU, eight serial lookups against a freshly generated 64 MiB table took **392 ms with private copies and 83 ms with one monitored input**. Eight full SHA-256 checks took 841 and 601 ms respectively. For writers, a [vectorized scan](benchmarks/0.8.0.md#fewer-cpu-instructions-per-page) of zero-padded data beat 0.7.3 in 48 of 48 pairs. Sparse writes took about 1 ms more.
+
+Seventeen programs verifying every record in a fresh 64 MiB export ran in 2.92 s instead of 3.62 s on one CPU. They spent 19.3% less CPU time, including setup and cleanup. The [per-language table](benchmarks/0.8.0-languages.csv) separates each group’s time from shared costs.
+
+See the [workloads and controls](benchmarks/0.8.0.md), [individual times](benchmarks/0.8.0-cases.csv) and [tests running together](benchmarks/0.8.0-parallel.csv). Project timings exclude compilation. Reader and writer timings include data generation, copies and cleanup.
+
 ## Agent OS 0.7.3 execution and project search
 
 All 174 checks took **3.83 s directly and 2.10 s using adaptive groups and private RAM scratch** on two vCPUs. The second setup used 14.6% less CPU time. When every strategy used RAM, the fixed pool took 2.10 s and the adaptive setup took 2.07 s. In a separate experiment that changed only adaptive overlap within Agent OS, it saved a median of 44 ms across 32 pairs and used 1.5% more CPU time.
