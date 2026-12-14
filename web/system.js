@@ -24,7 +24,6 @@ aos git</pre>
     </section>
   </div>`;
   providerRows(data);
-  systemStatus(data);
 }
 
 function providerRows(data,auth={}) {

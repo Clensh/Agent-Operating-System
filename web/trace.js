@@ -63,9 +63,12 @@ export function record({at,metrics:m}) {
   if (rows.at(-1)?.at > at) rows = [];
   rows.push(p);
   rows = rows.filter(r => at-r.at < 60);
-  if (!$('#wave')) return;
-  $('#cpu').textContent = pc(p.cpu);
-  $('#memory').textContent = pc(p.memory);
+  draw();
+}
+
+export function readings(m) {
+  $('#cpu').textContent = pc(m.cpu);
+  $('#memory').textContent = pc(memory(m));
   $('#cores').textContent = `${m.cores} vCPU · ${m.load.toFixed(2)} load`;
   $('#ram').textContent = bytes(m.mem_total-m.mem_free) + ' of ' + bytes(m.mem_total);
   const used = m.disk_total ? 100 * (1-m.disk_free/m.disk_total) : null;
@@ -74,7 +77,6 @@ export function record({at,metrics:m}) {
   $('#storage').textContent = bytes(m.disk_free)+' free of '+bytes(m.disk_total);
   $('#rx').textContent = bytes(m.read_bps)+'/s';
   $('#tx').textContent = bytes(m.write_bps)+'/s';
-  draw();
 }
 
 function inspect(x) {

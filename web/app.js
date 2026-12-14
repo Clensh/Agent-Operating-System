@@ -1,8 +1,8 @@
 import { $, icon, button, duration, stamp, failure, update } from './ui.js';
 import { connect, api, events, popup } from './client.js';
-import { trace, traceControls, record, seed } from './trace.js';
+import { trace, traceControls, record, readings, seed } from './trace.js';
 import { projectsPage, overviewList, excerpt } from './projects.js';
-import { jobsPage, refreshJobs, openJob, cancelJob } from './jobs.js';
+import { jobsPage, renderJobs, refreshJobs, openJob, cancelJob } from './jobs.js';
 import { systemPage, systemStatus, desktopPage, checkProviders } from './system.js';
 import { signIn } from './sign-in.js';
 
@@ -37,8 +37,19 @@ function overview() {
       </section>
     </div>`;
   traceControls();
+  renderJobs();
+  loadProjects();
+}
+
+function loadProjects() {
+  const box = $('#project-list');
+  if (!connected) {
+    box.textContent='Waiting for the server to reconnect…';
+    return;
+  }
   overviewList().catch(error => {
-    if ($('#project-list')) $('#project-list').textContent='Could not inspect projects. Refresh to try again.';
+    if (!box.isConnected) return;
+    box.textContent='Could not inspect projects. Refresh to try again.';
     failure(error);
   });
 }
@@ -57,23 +68,39 @@ function syncSample(sample) {
     !data.worker?'Job worker unavailable. Queued work will wait.':!data.t3?'T3 Code is unavailable. Reconnecting…':'';
   $('#notice').hidden=!notice;
   $('#notice').textContent=notice;
+  record(data);
   if (!section) navigate();
+  else {
+    if (reconnected && section==='overview') loadProjects();
+    showSample();
+  }
+  if (reconnected) api('history').then(seed).catch(failure);
+  if (reconnected || data.jobRevision !== lastJobs) {
+    lastJobs=data.jobRevision;
+    refreshJobs().catch(error=>{ lastJobs = null; failure(error); });
+  }
+}
+
+function launchControls() {
+  for (const node of document.querySelectorAll('[data-action="pair"],[data-action="desktop"]')) {
+    const unavailable = node.dataset.action==='pair' ? !data?.t3 : data?.desktop==='starting';
+    node.disabled=!connected || data?.drain || unavailable || node.dataset.busy==='true';
+  }
+}
+
+// Navigation can repaint the last sample without marking a lost connection live.
+function showSample() {
   if (section==='overview') {
+    readings(data.metrics);
     const active=data.activity?.active;
     const threads=active==null?'Agent activity unknown':active===0?'No active agents':active+' active agent'+(active===1?'':'s');
     $('#subtitle').textContent=threads+' · Up '+duration(data.metrics.uptime);
     const desk=$('[data-action="desktop"]',$('#actions'));
     if (desk) update(desk, icon('desktop')+(data.desktop==='off'?'Start desktop':data.desktop==='running'?'Open desktop':data.desktop==='failed'?'Retry desktop':'Starting…'));
   }
-  for(const node of document.querySelectorAll('[data-action="pair"]')) node.disabled=!data.t3 || data.drain || node.dataset.busy==='true';
   if (section==='desktop') desktopPage(data);
   if (section==='system') systemStatus(data);
-  record(data);
-  if (reconnected) api('history').then(seed).catch(failure);
-  if (reconnected || data.jobRevision !== lastJobs) {
-    lastJobs=data.jobRevision;
-    refreshJobs().catch(error=>{ lastJobs = null; failure(error); });
-  }
+  launchControls();
 }
 
 function navigate() {
@@ -82,6 +109,7 @@ function navigate() {
   section=Object.hasOwn(pages,key)?key:'overview';
   const [title,subtitle]=pages[section];
   document.title=title+' · Agent OS';
+  delete $('#view').dataset.render;
   $('#view').setAttribute('aria-busy','false');
   $('#page-title').textContent=title;
   $('#subtitle').textContent=subtitle;
@@ -94,7 +122,7 @@ function navigate() {
     $('#actions').innerHTML=button('desktop','Start desktop','desktop')+
       `<button class="primary" data-action="pair">Open T3 Code ${icon('up-right')}</button>`;
     overview();
-    refreshJobs().catch(failure);
+    if (connected) refreshJobs().catch(failure);
   }
   if (section==='projects') {
     $('#actions').innerHTML='<select id="project-select" aria-label="Project"></select>'+button('reload','Refresh','refresh');
@@ -108,8 +136,8 @@ function navigate() {
     if (target) {openJob(target).catch(failure); target = null;}
     refreshJobs().catch(failure);
   }
-  if (section==='desktop') desktopPage(data);
   if (section==='system') systemPage(data);
+  showSample();
   window.scrollTo({top:0});
 }
 
@@ -153,11 +181,12 @@ document.addEventListener('click',async event=>{
   d.busy='true';
   try {await action(d.action);}
   catch(error) {failure(error);}
-  finally {el.disabled=false;delete d.busy;}
+  finally {el.disabled=false;delete d.busy;launchControls();}
 });
 
 function offline(message) {
   connected=false;
+  launchControls();
   if (message) {
     signIn(message);
     return;

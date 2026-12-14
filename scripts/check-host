@@ -4,6 +4,10 @@
 set -euo pipefail
 export PATH=/usr/local/sbin:/usr/sbin:/usr/bin:/sbin:/bin
 [[ $EUID = 0 ]] || { echo 'Run as the workstation administrator.' >&2; exit 1; }
+# Hold the same lock as the updater so checks cannot observe half of a slot
+# switch or open a T3 connection in the middle of a drain.
+exec 9</var/lib/agent-os-update/lock
+flock -sn 9 || { echo 'Update in progress. Retry after activation.' >&2; exit 1; }
 [[ $(systemctl get-default) == agent-os.target ]]
 grep -qx 'VARIANT_ID=agent-os' /etc/os-release
 for unit in agent-os.target agent-boot.service agent-egress.service agent-fabric.service \
