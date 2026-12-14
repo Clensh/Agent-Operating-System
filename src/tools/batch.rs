@@ -1,6 +1,8 @@
 //! One inventory lookup per batch. Bound fan-out and response size even when
 //! several tool calls would each fill a context window.
-use super::{Toolset, query};
+use super::{Need, Toolset, need, query};
+mod search;
+use crate::project::Index;
 use anyhow::{Result, bail, ensure};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -29,6 +31,23 @@ fn empty() -> Value {
     json!({})
 }
 
+fn cheap(tool: &str) -> bool {
+    matches!(
+        tool,
+        "project_map" | "directory_tree" | "read_excerpt" | "find_files"
+    )
+}
+
+fn page(result: Result<Value>) -> Value {
+    match result {
+        Ok(data) if data.to_string().len() <= PAGE_BYTES => json!({"result":data}),
+        Ok(_) => {
+            json!({"error":"Result too large. Reduce the limit or call this tool separately."})
+        }
+        Err(e) => json!({"error":e.to_string()}),
+    }
+}
+
 impl Toolset {
     pub(super) fn batch(&mut self, args: &Value) -> Result<Value> {
         let Batch { calls, refresh } = serde_json::from_value(args.clone())?;
@@ -45,37 +64,32 @@ impl Toolset {
         }
         let root = self.root.clone();
         let refresh = refresh || calls.iter().any(|c| c.arguments["refresh"] == true);
-        let index = calls
+        let scope = calls
             .iter()
-            .any(|c| {
-                matches!(
-                    c.tool.as_str(),
-                    "project_map"
-                        | "file_outline"
-                        | "directory_tree"
-                        | "find_files"
-                        | "search_code"
-                        | "find_symbols"
-                        | "find_references"
-                        | "trace_symbols"
-                        | "file_context"
-                        | "read_excerpt"
-                )
-            })
-            .then(|| self.snapshot(refresh).map_err(|e| e.to_string()));
+            .map(|c| need(&c.tool))
+            .max()
+            .unwrap_or(Need::None);
+        let scoped;
+        let index = match scope {
+            Need::None => None,
+            Need::Files if !self.persistent => {
+                let paths: Vec<_> = calls
+                    .iter()
+                    .filter(|c| need(&c.tool) == Need::Files)
+                    .filter_map(|c| c.arguments["path"].as_str())
+                    .collect();
+                scoped = Index::for_files(&root, &paths);
+                Some(scoped.as_ref().map_err(|e| e.to_string()))
+            }
+            _ => Some(self.snapshot(refresh).map_err(|e| e.to_string())),
+        };
         let read = |call: &Call| {
             let result = query(&root, &call.tool, &call.arguments, || match &index {
                 Some(Ok(i)) => Ok(*i),
                 Some(Err(e)) => bail!("{e}"),
                 None => bail!("inventory unavailable"),
             });
-            match result {
-                Ok(data) if data.to_string().len() <= PAGE_BYTES => json!({"result":data}),
-                Ok(_) => {
-                    json!({"error":"Result too large. Reduce the limit or call this tool separately."})
-                }
-                Err(e) => json!({"error":e.to_string()}),
-            }
+            page(result)
         };
         // Coalesce identical requests. Repeated calls report the very same observation.
         let mut unique = Vec::<&Call>::new();
@@ -90,35 +104,48 @@ impl Toolset {
                 });
             order.push(pos);
         }
-        let parallel = thread::available_parallelism()
-            .map_or(1, |n| n.get())
-            .min(4);
-        let mut pages = Vec::with_capacity(unique.len());
-        for group in unique.chunks(parallel) {
-            if group.len() == 1
-                || group.iter().all(|c| {
-                    matches!(
-                        c.tool.as_str(),
-                        "project_map" | "directory_tree" | "read_excerpt" | "find_files"
-                    )
-                })
-            {
-                pages.extend(group.iter().map(|call| read(call)));
+        let mut pages = vec![Value::Null; unique.len()];
+        let shared = match index.as_ref() {
+            Some(Ok(i)) if unique.len() > 1 => search::combine(i, &unique, &mut pages),
+            _ => 0,
+        };
+        let remaining: Vec<_> = (0..pages.len()).filter(|&i| pages[i].is_null()).collect();
+        let simple = |&i: &usize| cheap(&unique[i].tool);
+        // Large scans parallelize their own file reads. Never multiply
+        // their reader pools by the number of simultaneous tool calls.
+        let scan = |&i: &usize| {
+            matches!(
+                unique[i].tool.as_str(),
+                "search_code" | "find_references" | "find_symbols" | "trace_symbols"
+            )
+        };
+        let parallel =
+            if remaining.len() <= 1 || remaining.iter().all(simple) || remaining.iter().any(scan) {
+                1
+            } else {
+                crate::system::Budget::local().read_parallelism
+            };
+        for group in remaining.chunks(parallel) {
+            if group.len() == 1 || group.iter().all(simple) {
+                for &i in group {
+                    pages[i] = read(unique[i]);
+                }
                 continue;
             }
             thread::scope(|scope| {
                 let mut tasks = Vec::new();
-                for &call in &group[1..] {
+                for &i in &group[1..] {
+                    let call = unique[i];
                     tasks.push(thread::Builder::new().spawn_scoped(scope, move || read(call)));
                 }
-                pages.push(read(group[0]));
-                for (task, call) in tasks.into_iter().zip(&group[1..]) {
-                    pages.push(match task {
+                pages[group[0]] = read(unique[group[0]]);
+                for (task, &i) in tasks.into_iter().zip(&group[1..]) {
+                    pages[i] = match task {
                         Ok(handle) => handle
                             .join()
                             .unwrap_or_else(|_| json!({"error":"Read interrupted"})),
-                        Err(_) => read(call),
-                    });
+                        Err(_) => read(unique[i]),
+                    };
                 }
             });
         }
@@ -136,6 +163,6 @@ impl Toolset {
                 ),
             }
         }
-        Ok(json!({"results":results, "unique_calls":unique.len()}))
+        Ok(json!({"results":results, "unique_calls":unique.len(),"scans_saved":shared}))
     }
 }

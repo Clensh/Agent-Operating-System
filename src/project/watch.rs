@@ -14,12 +14,23 @@ pub(crate) struct Monitor {
 }
 
 impl Monitor {
+    pub fn lifetime(&self) -> Duration {
+        #[cfg(target_os = "linux")]
+        if self.watches.is_some() {
+            return Duration::from_secs(30);
+        }
+        Duration::from_secs(3)
+    }
+
     pub fn fresh(&self, index: &Index) -> bool {
+        if index.built.elapsed() >= self.lifetime() {
+            return false;
+        }
         #[cfg(target_os = "linux")]
         if let Some(watches) = &self.watches {
-            return index.built.elapsed() < Duration::from_secs(30) && watches.unchanged(index);
+            return watches.unchanged(index);
         }
-        index.built.elapsed() < Duration::from_secs(3)
+        true
     }
 
     pub fn start(_index: &Index) -> Self {

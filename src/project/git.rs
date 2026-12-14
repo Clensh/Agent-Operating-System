@@ -1,4 +1,5 @@
 use super::{Changes, Inventory, VersionControl};
+mod listing;
 use anyhow::{Result, ensure};
 use std::{path::Path, process::Command, time::Duration};
 
@@ -46,43 +47,6 @@ pub(super) fn git(root: &Path, args: &[&str], max: usize) -> Result<Vec<u8>> {
     ensure!(status.success(), "Git could not inspect this working tree");
     Ok(data)
 }
-impl Git {
-    pub(super) fn list(root: &Path, path: Option<&str>, out: &mut Inventory) -> Result<()> {
-        let mut args = vec![
-            "--literal-pathspecs",
-            "ls-files",
-            "-t",
-            "-z",
-            "--cached",
-            "--others",
-            "--exclude-standard",
-            "--",
-        ];
-        let limit = if let Some(path) = path {
-            args.push(path);
-            // Enough for all conflict stages of a long path. A directory
-            // given in place of a file must never require an unbounded list.
-            64 * 1024
-        } else {
-            33 * 1024 * 1024
-        };
-        let bytes = git(root, &args, limit)?;
-        for entry in bytes.split(|&v| v == 0).filter(|r| !r.is_empty()) {
-            ensure!(
-                entry.len() >= 3 && entry[1] == b' ',
-                "invalid inventory record"
-            );
-            // S is the skip-worktree bit, used by Git sparse checkouts.
-            if entry[0] == b'S' {
-                out.exclude()
-            } else {
-                out.add(&entry[2..])?
-            }
-        }
-        Ok(())
-    }
-}
-
 impl VersionControl for Git {
     fn inventory(&self, root: &Path, out: &mut Inventory) -> Result<()> {
         Self::list(root, None, out)

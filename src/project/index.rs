@@ -98,12 +98,31 @@ impl Index {
     // never populate the project cache or drive a search for related paths.
     pub(crate) fn for_file(root: &Path, path: &str) -> Result<Self> {
         ensure!(files::visible_path(path), "path excluded");
-        let index = Self::collect(root, |out| Git::list(root, Some(path), out))?;
+        let index = Self::collect(root, |out| Git::list(root, Some(&[path]), out))?;
         ensure!(
             index.paths == [path],
             "file is not in the project inventory"
         );
         Ok(index)
+    }
+
+    pub(crate) fn for_files(root: &Path, paths: &[&str]) -> Result<Self> {
+        let dir = files::directory(root)?;
+        // An invalid directory argument must not expand the pathspec into
+        // a whole tree and prevent unrelated valid batch items from succeeding.
+        let mut files: Vec<_> = paths
+            .iter()
+            .copied()
+            .filter(|path| {
+                path.len() <= 4096
+                    && files::open_relative(&dir, path, false)
+                        .and_then(|f| Ok(f.metadata()?))
+                        .is_ok_and(|m| m.is_file())
+            })
+            .collect();
+        files.sort_unstable();
+        files.dedup();
+        Self::collect(root, |out| Git::list(root, Some(&files), out))
     }
 
     pub fn from_backend(root: &Path, vcs: &dyn VersionControl) -> Result<Self> {

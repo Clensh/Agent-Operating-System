@@ -12,9 +12,14 @@ use std::{
     time::{Duration, Instant},
 };
 
-fn read(child: &mut Child, max: usize, deadline: Instant) -> Result<(ExitStatus, Vec<u8>)> {
+fn read(
+    child: &mut Child,
+    mut remaining_bytes: usize,
+    deadline: Instant,
+    mut accept: impl FnMut(&[u8]) -> Result<()>,
+) -> Result<ExitStatus> {
     let mut pipe = child.stdout.take().context("missing output pipe")?;
-    let mut data = Vec::new();
+
     let mut buf = [0; 16384];
     loop {
         let remaining = deadline
@@ -32,14 +37,15 @@ fn read(child: &mut Child, max: usize, deadline: Instant) -> Result<(ExitStatus,
             break;
         }
         ensure!(
-            count <= max - data.len(),
+            count <= remaining_bytes,
             "command output exceeded safety budget"
         );
-        data.extend_from_slice(&buf[..count]);
+        remaining_bytes -= count;
+        accept(&buf[..count])?;
     }
     loop {
         if let Some(status) = child.try_wait()? {
-            return Ok((status, data));
+            return Ok(status);
         }
         ensure!(
             Instant::now() < deadline,
@@ -63,6 +69,21 @@ pub(super) fn capture_input(
     max: usize,
     limit: Duration,
 ) -> Result<(ExitStatus, Vec<u8>)> {
+    let mut data = Vec::new();
+    let status = stream(command, input, max, limit, |chunk| {
+        data.extend_from_slice(chunk);
+        Ok(())
+    })?;
+    Ok((status, data))
+}
+
+pub(super) fn stream(
+    command: &mut Command,
+    input: Stdio,
+    max: usize,
+    limit: Duration,
+    accept: impl FnMut(&[u8]) -> Result<()>,
+) -> Result<ExitStatus> {
     let mut child = command
         .process_group(0)
         .stdin(input)
@@ -70,7 +91,7 @@ pub(super) fn capture_input(
         .stdout(Stdio::piped())
         .spawn()
         .context("cannot start repository tool")?;
-    let result = read(&mut child, max, Instant::now() + limit);
+    let result = read(&mut child, max, Instant::now() + limit, accept);
     if result.is_err() {
         if let Some(pid) = Pid::from_raw(child.id() as i32) {
             let _ = kill_process_group(pid, Signal::KILL);

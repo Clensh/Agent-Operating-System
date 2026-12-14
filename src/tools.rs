@@ -8,6 +8,22 @@ pub use schema::definitions;
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Need {
+    None,
+    Files,
+    Project,
+}
+
+fn need(tool: &str) -> Need {
+    match tool {
+        "read_excerpt" | "file_outline" => Need::Files,
+        "project_map" | "directory_tree" | "find_files" | "search_code" | "find_symbols"
+        | "find_references" | "trace_symbols" | "file_context" => Need::Project,
+        _ => Need::None,
+    }
+}
+
 #[derive(Default)]
 pub struct Toolset {
     root: PathBuf,
@@ -32,6 +48,17 @@ impl Toolset {
         }
     }
 
+    pub(crate) fn release_expired(&mut self) -> Option<std::time::Duration> {
+        let elapsed = self.index.as_ref()?.built.elapsed();
+        let remaining = self.monitor.lifetime().saturating_sub(elapsed);
+        if remaining.is_zero() {
+            self.monitor = Monitor::default();
+            self.index = None;
+            return None;
+        }
+        Some(remaining)
+    }
+
     fn snapshot(&mut self, refresh: bool) -> Result<&Index> {
         if refresh
             || !self
@@ -54,7 +81,7 @@ impl Toolset {
         if name == "batch" {
             return self.batch(args);
         }
-        if !self.persistent && matches!(name, "read_excerpt" | "file_outline") {
+        if !self.persistent && need(name) == Need::Files {
             let path = args["path"].as_str().context("path is required")?;
             let file = Index::for_file(&self.root, path)?;
             return query(&self.root, name, args, || Ok(&file));
@@ -65,7 +92,31 @@ impl Toolset {
     }
 }
 
-/// A batch shares just the file inventory. Source bytes and Git state remain live.
+fn lines<'a>(tool: &str, args: &'a Value) -> Result<(&'a str, crate::project::LineQuery<'a>)> {
+    let kind = match tool {
+        "search_code" => Search::Literal,
+        "find_symbols" => Search::Declaration,
+        "find_references" => Search::Identifier,
+        _ => bail!("not a text query"),
+    };
+    let optional = |key: &str| {
+        args.get(key)
+            .filter(|v| !v.is_null())
+            .map(|s| s.as_str().context("expected a string"))
+            .transpose()
+    };
+    Ok((
+        optional("directory")?.unwrap_or("."),
+        crate::project::LineQuery {
+            kind,
+            text: args["query"].as_str().context("query is required")?,
+            cursor: optional("cursor")?,
+            limit: args["limit"].as_u64().unwrap_or(25).clamp(1, 80) as usize,
+        },
+    ))
+}
+
+/// A batch shares its inventory. Compatible searches also share a scan.
 fn query<'a>(
     root: &Path,
     name: &str,
@@ -99,18 +150,8 @@ fn query<'a>(
         )?),
         "find_files" => json!(snapshot()?.find(query()?, limit)?),
         "search_code" | "find_symbols" | "find_references" => {
-            let kind = match name {
-                "search_code" => Search::Literal,
-                "find_symbols" => Search::Declaration,
-                _ => Search::Identifier,
-            };
-            json!(snapshot()?.search(
-                kind,
-                query()?,
-                optional("directory")?.unwrap_or("."),
-                optional("cursor")?,
-                limit
-            )?)
+            let (dir, q) = lines(name, args)?;
+            json!(snapshot()?.search(q.kind, q.text, dir, q.cursor, q.limit)?)
         }
         "trace_symbols" => {
             let names = args["symbols"]

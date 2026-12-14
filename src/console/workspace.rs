@@ -27,6 +27,17 @@ impl Default for Cache {
 }
 
 impl Cache {
+    pub(super) fn release_expired(&self) {
+        let Ok(recent) = self.recent.try_lock() else {
+            return;
+        };
+        for (_, project) in recent.iter() {
+            if let Ok(mut tools) = project.try_lock() {
+                tools.release_expired();
+            }
+        }
+    }
+
     fn get(&self, parent: &Path, name: &str) -> Api<Project> {
         let root = resolve(parent, name).map_err(|_| Error::invalid())?;
         let mut entries = self.recent.lock().map_err(|_| Error::busy())?;

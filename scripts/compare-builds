@@ -1,0 +1,172 @@
+#!/usr/bin/env python3
+"""Compare Agent OS builds on identical Git inputs. No model or network access."""
+
+import argparse
+import contextlib
+import hashlib
+import json
+import math
+import os
+import statistics
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from qa.bench import SYMBOLS, executable, fixture, request
+
+
+def path(i):
+    return f"packages/lib{i // 1000:03d}/src/module_{i:06d}.rs"
+
+
+def verify_batch(server, n, digest):
+    pending = [
+        {"tool": tool, "arguments": {"query": symbol}}
+        for tool, symbol in zip(
+            ["search_code", "find_symbols", "find_references", "search_code"], SYMBOLS
+        )
+    ]
+    total = {symbol: 0 for symbol in SYMBOLS}
+    hits = {}
+    while pending:
+        rows = request(server, "batch", {"calls": pending})[1]["results"]
+        follow = []
+        for call, row in zip(pending, rows, strict=True):
+            result = row["result"]
+            name = call["arguments"]["query"]
+            total[name] += result["scanned"]
+            if result["skipped"] or not result["scanned"] or total[name] > n:
+                raise ValueError(f"incomplete traversal for {name}")
+            for hit in result["results"]:
+                if name in hits or result["file_hashes"][hit["path"]] != digest:
+                    raise ValueError(f"duplicate or stale match for {name}")
+                hits[name] = (hit["path"], hit["line"])
+            if result["truncated"]:
+                call["arguments"]["cursor"] = result["next"]
+                follow.append(call)
+        pending = follow
+    expected = {name: (path(n - 1), i) for i, name in enumerate(SYMBOLS, 2)}
+    if hits != expected or set(total.values()) != {n}:
+        raise ValueError("batch did not cover the expected files and symbols")
+
+
+def measure(root, binaries, n, count):
+    fixture(root, n, True)
+    digest = hashlib.sha256((root / path(n - 1)).read_bytes()).hexdigest()
+    excerpts = [path(i * (n - 1) // 7) for i in range(8)]
+    reads = {
+        "calls": [{"tool": "read_excerpt", "arguments": {"path": p}} for p in excerpts]
+    }
+    payload = json.dumps(reads).encode()
+
+    def cli(binary, cmd, data=None):
+        output = subprocess.run(
+            [binary, cmd],
+            cwd=root,
+            input=data,
+            capture_output=True,
+            check=True,
+            timeout=30,
+        )
+        return json.loads(output.stdout)
+
+    def verify(server, binary, case):
+        if case == "cold_map":
+            if cli(binary, "map")["files"] != n:
+                raise ValueError("incorrect file count")
+        elif case == "eight_reads":
+            rows = cli(binary, "batch", payload)["results"]
+            if [r["result"]["path"] for r in rows] != excerpts or rows[-1]["result"][
+                "sha256"
+            ] != digest:
+                raise ValueError("incorrect excerpt")
+        elif case == "four_searches":
+            verify_batch(server, n, digest)
+        else:
+            args = {"symbols": SYMBOLS}
+            hits = []
+            scanned = 0
+            while True:
+                result = request(server, "trace_symbols", args)[1]
+                scanned += result["scanned"]
+                if result["skipped"] or not result["scanned"] or scanned > n:
+                    raise ValueError("trace skipped files or stalled")
+                hits.extend(result["results"])
+                if not result["truncated"]:
+                    break
+                args["cursor"] = result["next"]
+            (row,) = hits
+            if (scanned, row["path"], row["sha256"]) != (n, path(n - 1), digest):
+                raise ValueError("incomplete trace")
+            if {k: v["lines"] for k, v in row["symbols"].items()} != {
+                k: [i] for i, k in enumerate(SYMBOLS, 2)
+            }:
+                raise ValueError("wrong trace locations")
+
+    with contextlib.ExitStack() as stack:
+        runs = {}
+        for binary in binaries:
+            server = stack.enter_context(
+                subprocess.Popen(
+                    [binary, "mcp"],
+                    cwd=root,
+                    stdin=subprocess.PIPE,
+                    stdout=subprocess.PIPE,
+                )
+            )
+            if request(server, "project_map", {})[1]["files"] != n:
+                raise ValueError("incomplete map")
+            runs[binary] = server
+        result = {}
+        for case in ("cold_map", "eight_reads", "trace", "four_searches"):
+            values = {key: [] for key in runs}
+            for trial in range(-1, count):
+                for binary in binaries if trial % 2 == 0 else binaries[::-1]:
+                    start = time.perf_counter_ns()
+                    verify(runs[binary], binary, case)
+                    if trial >= 0:
+                        values[binary].append((time.perf_counter_ns() - start) / 1e6)
+            result[case] = [
+                {
+                    "median_ms": round(statistics.median(v), 3),
+                    "p95_ms": round(sorted(v)[math.ceil(0.95 * count) - 1], 3),
+                }
+                for v in values.values()
+            ]
+        for server in runs.values():
+            server.stdin.close()
+            if server.wait(timeout=5):
+                raise RuntimeError("reader failed")
+        return result
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--paths", type=int, default=10_000)
+    parser.add_argument("--trials", type=int, default=15)
+    parser.add_argument("binaries", type=executable, nargs="+")
+    args = parser.parse_args()
+    if not 100 <= args.paths <= 100_000 or not 3 <= args.trials <= 100:
+        parser.error("use 100–100,000 files and 3–100 trials")
+    if len(args.binaries) > 2 or len(set(args.binaries)) != len(args.binaries):
+        parser.error("pass one or two distinct executables")
+    os.environ.update(GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull)
+    versions = [
+        subprocess.check_output([b, "version"], text=True).strip()
+        for b in args.binaries
+    ]
+    with tempfile.TemporaryDirectory(prefix="agent-compare-") as tmp:
+        data = measure(Path(tmp), args.binaries, args.paths, args.trials)
+    print(
+        json.dumps(
+            {
+                "versions": versions,
+                "files": args.paths,
+                "trials": args.trials,
+                "tasks": data,
+            }
+        )
+    )

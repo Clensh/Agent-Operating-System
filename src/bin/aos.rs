@@ -155,7 +155,7 @@ fn main() -> Result<()> {
             println!("{}", serde_json::to_string_pretty(&result)?);
             return Ok(());
         }
-        "mcp" => return protocol::serve(io::stdin().lock(), io::stdout().lock(), &mut tools),
+        "mcp" => return protocol::stdio(&mut tools),
         "version" | "--version" => {
             println!("Agent OS {VERSION}");
             return Ok(());

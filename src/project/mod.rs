@@ -27,6 +27,7 @@ pub use fingerprint::Fingerprint;
 pub use git::Git;
 pub(crate) use git::inspection;
 pub use index::{Index, ProjectMap};
+pub(crate) use search::LineQuery;
 pub use search::{Hits, Line, Search};
 use std::path::{Path, PathBuf};
 pub use trace::{MAX_FILES as TRACE_FILES, MAX_SYMBOLS as TRACE_SYMBOLS, Trace};

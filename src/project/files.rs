@@ -13,8 +13,12 @@ pub(super) const EDIT_PREFIX: &str = ".aos-edit-";
 /// Keep common private files out of tool results even if they were committed.
 /// This is defense in depth. A project may still contain secrets in ordinary text.
 pub fn visible_path(path: &str) -> bool {
-    !path.starts_with('/')
-        && !path.contains(['\0', '\\'])
+    path.len() <= 4096
+        && !path
+            .as_bytes()
+            .iter()
+            .any(|b| b.is_ascii_control() || *b == b'\\')
+        && (path.is_ascii() || !path.chars().any(char::is_control))
         && path.split('/').all(|part| {
             let folded;
             let p = if part.bytes().any(|b| b.is_ascii_uppercase()) {
@@ -25,7 +29,6 @@ pub fn visible_path(path: &str) -> bool {
             };
             !p.is_empty()
                 && !p.starts_with(EDIT_PREFIX)
-                && !p.chars().any(char::is_control)
                 && !matches!(
                     p,
                     "." | ".."
@@ -58,11 +61,21 @@ pub fn visible_path(path: &str) -> bool {
                         | "secrets.yml"
                 )
                 && !(p.starts_with(".env") && p != ".env.example" && p != ".env.sample")
-                && ![
-                    ".pem", ".key", ".p12", ".pfx", ".kdbx", ".jks", ".sqlite", ".sqlite3", ".db",
-                ]
-                .iter()
-                .any(|suffix| p.ends_with(suffix))
+                && !matches!(
+                    p.rsplit_once('.'),
+                    Some((
+                        _,
+                        "pem"
+                            | "key"
+                            | "p12"
+                            | "pfx"
+                            | "kdbx"
+                            | "jks"
+                            | "sqlite"
+                            | "sqlite3"
+                            | "db"
+                    ))
+                )
         })
 }
 
@@ -102,14 +115,26 @@ pub(super) fn open_relative(root: &File, path: &str, directory: bool) -> Result<
 pub(super) fn read_data(root: &File, path: &str, bytes: &mut Vec<u8>) -> Result<bool> {
     use std::os::unix::fs::PermissionsExt;
     bytes.clear();
-    let file = open_relative(root, path, false)?;
+    let mut file = open_relative(root, path, false)?;
     let meta = file.metadata()?;
     ensure!(
         meta.is_file() && meta.len() <= MAX_FILE_BYTES as u64,
         "not a small regular file"
     );
-    bytes.reserve(meta.len() as usize + 1);
-    file.take((MAX_FILE_BYTES + 1) as u64).read_to_end(bytes)?;
+    let expected = meta.len() as usize;
+    // A single short read normally covers a tiny regular file. Request one
+    // extra byte so growth or a short transfer takes the bounded slow path.
+    if expected <= 4096 {
+        bytes.resize(expected + 1, 0);
+        let n = file.read(bytes)?;
+        bytes.truncate(n);
+        if n == expected {
+            return Ok(meta.permissions().mode() & 0o111 != 0);
+        }
+    }
+    bytes.reserve((expected + 1).saturating_sub(bytes.len()));
+    file.take((MAX_FILE_BYTES + 1 - bytes.len()) as u64)
+        .read_to_end(bytes)?;
     ensure!(bytes.len() <= MAX_FILE_BYTES, "oversized file");
     Ok(meta.permissions().mode() & 0o111 != 0)
 }

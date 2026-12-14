@@ -32,6 +32,7 @@ pub struct Inventory {
     pub(super) paths: Vec<String>,
     pub(super) excluded: usize,
     bytes: usize,
+    room: Option<u64>,
 }
 
 impl Inventory {
@@ -52,6 +53,20 @@ impl Inventory {
                 self.paths.len() < 250_000,
                 "project exceeds index budget, narrow the root"
             );
+            // Check memory only for nontrivial inventories. Account for
+            // packed names, offsets, owned paths and allocator overhead.
+            if self.bytes >= 512 * 1024 || self.paths.len() >= 4096 {
+                let ceiling = self.room.get_or_insert_with(|| {
+                    crate::system::Budget::local()
+                        .command_memory_mib
+                        .map_or(u64::MAX, |m| m.saturating_mul(1 << 20))
+                });
+                let projected = 2 * self.bytes + 64 * (self.paths.len() + 1);
+                ensure!(
+                    projected as u64 <= *ceiling,
+                    "project exceeds current memory headroom, narrow the root or read individual files"
+                );
+            }
             self.paths.push(path.to_owned());
         } else {
             self.exclude();
@@ -60,6 +75,9 @@ impl Inventory {
     }
 
     fn visible(&self, path: &str) -> bool {
+        if path.len() > 4096 {
+            return false;
+        }
         // Git emits runs of siblings. Only reuse the lexical decision for
         // an identical parent of a path already admitted into this inventory.
         // The filesystem lookup still verifies the entire path on every open.

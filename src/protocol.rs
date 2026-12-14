@@ -76,9 +76,49 @@ fn dispatch(tools: &mut Toolset, message: Value) -> Option<Value> {
     Some(json!({"jsonrpc":"2.0","id":id,"result":result}))
 }
 
-pub fn serve(mut input: impl BufRead, mut output: impl Write, tools: &mut Toolset) -> Result<()> {
+pub fn serve(input: impl BufRead, output: impl Write, tools: &mut Toolset) -> Result<()> {
+    transport(input, output, tools, |_, _| Ok(()))
+}
+
+/// Sleep in the kernel until input arrives or the current index expires.
+/// Use our own buffer so a burst of already-read requests never waits on poll.
+pub fn stdio(tools: &mut Toolset) -> Result<()> {
+    use rustix::event::{PollFd, PollFlags, Timespec, poll};
+    use std::{
+        fs::File,
+        io::{self, BufReader},
+        os::fd::AsFd,
+    };
+    let reader = BufReader::new(File::from(io::stdin().as_fd().try_clone_to_owned()?));
+    transport(reader, io::stdout().lock(), tools, |input, tools| {
+        while let Some(remaining) = tools.release_expired() {
+            if !input.buffer().is_empty() {
+                break;
+            }
+            let mut fds = [PollFd::new(input.get_ref(), PollFlags::IN)];
+            let timeout = Timespec::try_from(remaining)
+                .map_err(|_| anyhow::anyhow!("timeout out of range"))?;
+            match poll(&mut fds, Some(&timeout)) {
+                Err(rustix::io::Errno::INTR) | Ok(0) => continue,
+                outcome => {
+                    outcome?;
+                    break;
+                }
+            }
+        }
+        Ok(())
+    })
+}
+
+fn transport<R: BufRead>(
+    mut input: R,
+    mut output: impl Write,
+    tools: &mut Toolset,
+    wait: impl Fn(&R, &mut Toolset) -> Result<()>,
+) -> Result<()> {
     let mut buf = Vec::new();
     loop {
+        wait(&input, tools)?;
         buf.clear();
         let size = input
             .by_ref()

@@ -55,6 +55,7 @@ pub(super) fn start(app: &App, tx: watch::Sender<String>) {
     let paths = app.paths.clone();
     let history = app.history.clone();
     let database = app.db.clone();
+    let workspaces = app.workspaces.clone();
     tokio::spawn(async move {
         let mut sampler = Sampler::default();
         let mut workloads = Workloads::default();
@@ -73,7 +74,9 @@ pub(super) fn start(app: &App, tx: watch::Sender<String>) {
             let paths = paths.clone();
             let rows = history.clone();
             let db = database.clone();
+            let cache = workspaces.clone();
             let Ok((s, w, mut data)) = tokio::task::spawn_blocking(move || {
+                cache.release_expired();
                 let m = sampler.measure(&paths.projects);
                 if let Ok(mut points) = rows.lock() {
                     if points.len() >= 60 {

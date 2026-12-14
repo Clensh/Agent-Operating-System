@@ -65,10 +65,13 @@ impl Index {
         }
         self.scan(
             directory,
-            cursor,
-            "trace",
-            &names.join("\0"),
-            |path, body, _, results| {
+            &[super::scan::Target {
+                cursor,
+                method: "trace",
+                query: &names.join("\0"),
+            }],
+            |_, source, _, page| {
+                let (path, body, results) = (source.path, source.body, &mut page.results);
                 // Most files contain none of these identifiers. Avoid splitting
                 // them into tokens or allocating a result for each name.
                 if !needles.iter().any(|q| q.find(body.as_bytes()).is_some()) {
@@ -99,12 +102,13 @@ impl Index {
                     .collect();
                 results.push(Trace {
                     path: path.into(),
-                    sha256: super::files::digest(body),
+                    sha256: source.hash(),
                     test_candidate: context::test_path(path),
                     symbols,
                 });
                 None
             },
         )
+        .map(|mut pages| pages.pop().expect("single query"))
     }
 }

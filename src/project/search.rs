@@ -1,4 +1,7 @@
-use super::{Index, context};
+use super::{
+    Index, context,
+    scan::{Source, Target},
+};
 use anyhow::{Result, ensure};
 use memchr::memmem::Finder;
 use serde::Serialize;
@@ -55,6 +58,62 @@ impl Search {
     }
 }
 
+pub(crate) struct LineQuery<'a> {
+    pub kind: Search,
+    pub text: &'a str,
+    pub cursor: Option<&'a str>,
+    pub limit: usize,
+}
+
+impl LineQuery<'_> {
+    fn target(&self) -> Result<Target<'_>> {
+        validate(self.text)?;
+        ensure!(
+            self.kind != Search::Identifier || self.text.chars().all(word),
+            "expected an identifier"
+        );
+        let method = match self.kind {
+            Search::Literal => "Literal",
+            Search::Identifier => "Identifier",
+            Search::Declaration => "Declaration",
+        };
+        Ok(Target {
+            method,
+            query: self.text,
+            cursor: self.cursor,
+        })
+    }
+
+    fn collect(
+        &self,
+        needle: &Finder,
+        source: &Source<'_>,
+        skip: usize,
+        page: &mut Hits<Line>,
+    ) -> Option<usize> {
+        needle.find(source.body.as_bytes())?;
+        let mut recorded = false;
+        for (n, line) in source.body.lines().enumerate().skip(skip) {
+            if let Some(position) = self.kind.locate(self.text, needle, line) {
+                if page.results.len() >= self.limit.clamp(1, 80) {
+                    return Some(n);
+                }
+                if !recorded {
+                    page.file_hashes.insert(source.path.into(), source.hash());
+                    recorded = true;
+                }
+                let from = line.floor_char_boundary(position.saturating_sub(100));
+                page.results.push(Line {
+                    path: source.path.into(),
+                    line: n + 1,
+                    text: line[from..].chars().take(300).collect(),
+                });
+            }
+        }
+        None
+    }
+}
+
 impl Index {
     pub fn find(&self, q: &str, limit: usize) -> Result<Hits<String>> {
         self.names().search(&self.paths, q, limit)
@@ -76,43 +135,33 @@ impl Index {
         cursor: Option<&str>,
         limit: usize,
     ) -> Result<Hits<Line>> {
-        validate(q)?;
-        ensure!(
-            kind != Search::Identifier || q.chars().all(word),
-            "expected an identifier"
-        );
-        let needle = Finder::new(q.as_bytes());
-        let mut hashes = BTreeMap::new();
-        let mut page = self.scan(
+        self.search_group(
             directory,
-            cursor,
-            &format!("{kind:?}"),
-            q,
-            |path, body, skip, results| {
-                needle.find(body.as_bytes())?;
-                let mut recorded = false;
-                for (n, line) in body.lines().enumerate().skip(skip) {
-                    if let Some(position) = kind.locate(q, &needle, line) {
-                        if results.len() >= limit.clamp(1, 80) {
-                            return Some(n);
-                        }
-                        if !recorded {
-                            hashes.insert(path.to_owned(), super::files::digest(body));
-                            recorded = true;
-                        }
-                        let from = line.floor_char_boundary(position.saturating_sub(100));
-                        let text = line[from..].chars().take(300).collect();
-                        results.push(Line {
-                            path: path.into(),
-                            line: n + 1,
-                            text,
-                        });
-                    }
-                }
-                None
-            },
-        )?;
-        page.file_hashes = hashes;
-        Ok(page)
+            &[LineQuery {
+                kind,
+                text: q,
+                cursor,
+                limit,
+            }],
+        )
+        .map(|mut pages| pages.pop().expect("single query"))
+    }
+
+    pub(crate) fn search_group(
+        &self,
+        directory: &str,
+        queries: &[LineQuery<'_>],
+    ) -> Result<Vec<Hits<Line>>> {
+        let targets = queries
+            .iter()
+            .map(LineQuery::target)
+            .collect::<Result<Vec<_>>>()?;
+        let needles: Vec<_> = queries
+            .iter()
+            .map(|q| Finder::new(q.text.as_bytes()))
+            .collect();
+        self.scan(directory, &targets, |i, source, skip, page| {
+            queries[i].collect(&needles[i], source, skip, page)
+        })
     }
 }
