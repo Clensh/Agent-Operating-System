@@ -11,6 +11,17 @@
   <script type="module" src="/app.js"></script>
 </head>
 <body>
+<main class="sign-in" id="login" hidden>
+  <div class="brand"><img src="/mark.svg" width="36" height="36" alt="">Agent OS</div>
+  <h1>Connect to your workspace</h1>
+  <p id="login-message" role="status"></p>
+  <form id="grant-form" autocomplete="off">
+    <label for="access-code">One-time code</label>
+    <input id="access-code" type="password" maxlength="160" autocomplete="one-time-code" required>
+    <button class="primary">Connect</button>
+  </form>
+  <p class="subtle">SSH codes expire after 60 seconds. Keep your tunnel open while you work.</p>
+</main>
 <a class="skip" href="#main">Skip to workspace</a>
 <aside class="rail">
   <a class="brand" href="#overview"><img src="/mark.svg" width="32" height="32" alt="">Agent OS</a>
@@ -34,7 +45,7 @@
   <main id="main" tabindex="-1">
     <div id="notice" role="status" hidden></div>
     <div id="heading">
-      <div><h1>Overview</h1><p id="subtitle">Connecting to your workspace…</p></div>
+      <div><h1 id="page-title">Overview</h1><p id="subtitle">Connecting to your workspace…</p></div>
       <div class="actions" id="actions"></div>
     </div>
     <div id="view" aria-busy="true"></div>

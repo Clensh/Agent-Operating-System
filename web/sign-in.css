@@ -1,0 +1,12 @@
+#login:not([hidden]) ~ :is(.rail, .page, .skip, #toast) { display:none }
+.sign-in:not([hidden]) {
+  width: min(440px, 100% - 44px);
+  margin: clamp(42px, 14vh, 176px) auto 48px;
+  padding: 0;
+}
+.sign-in .brand { height: auto; margin-bottom: 48px; padding: 0; color: var(--ink) }
+.sign-in .brand img { padding: 6px; background: var(--night); border-radius: 9px }
+.sign-in h1 { font-size: clamp(25px, 5vw, 32px); margin-bottom: 12px }
+#grant-form { margin: 28px 0 16px; display: grid; gap: 8px; font-weight: 600 }
+#grant-form input, #grant-form button { width:100%; min-height:44px }
+#grant-form button { margin-top: 8px }

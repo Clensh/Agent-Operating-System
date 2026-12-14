@@ -49,6 +49,23 @@ impl Store {
         Ok(self.0.total_changes().wrapping_add(other as u64))
     }
 
+    pub(crate) fn consume_grant(&mut self, digest: [u8; 32], expires: u64) -> Result<bool> {
+        let tx = self
+            .0
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        tx.execute(
+            "DELETE FROM consumed_grants WHERE expires <= unixepoch()",
+            [],
+        )?;
+        let inserted = tx.execute(
+            "INSERT OR IGNORE INTO consumed_grants(digest, expires)
+             SELECT ?, ?2 WHERE ?2 > unixepoch() AND (SELECT count(*) FROM consumed_grants) < 512",
+            params![digest, i64::try_from(expires)?],
+        )?;
+        tx.commit()?;
+        Ok(inserted == 1)
+    }
+
     /// The request ID and its immutable intent are checked under the same write
     /// lock as admission. Losing an HTTP response cannot double-submit a test.
     pub fn submit(&mut self, req: &Submit) -> Result<Job> {

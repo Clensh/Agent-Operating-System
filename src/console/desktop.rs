@@ -77,7 +77,7 @@ pub(super) async fn attach(
         .and_then(|v| v.to_str().ok())
         .and_then(|p| p.split(',').map(str::trim).find(|s| s.starts_with("rfb.")))
         .unwrap_or_default();
-    if !app.auth.consume(ticket, "rfb", 15) {
+    if !app.consume(ticket, "rfb", 15).await {
         return Err(Error(Code::UNAUTHORIZED, "Desktop ticket expired."));
     }
     let socket = app.paths.run.join("rfb.sock");

@@ -11,8 +11,7 @@ use axum::{
 };
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD as BASE64};
 use hmac::{Hmac, Mac};
-use sha2::Sha256;
-use std::{collections::HashMap, sync::Mutex};
+use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
 const ORIGIN: &str = "http://127.0.0.1:4710";
@@ -21,16 +20,12 @@ const CSP: &str = "default-src 'self'; connect-src 'self' ws://127.0.0.1:4710; s
 
 pub struct Auth {
     key: Vec<u8>,
-    used: Mutex<HashMap<String, u64>>,
 }
 
 impl Auth {
     pub fn new(key: Vec<u8>) -> anyhow::Result<Self> {
         anyhow::ensure!(key.len() >= 32, "console credential too short");
-        Ok(Self {
-            key,
-            used: Mutex::default(),
-        })
+        Ok(Self { key })
     }
 
     fn mac(&self, message: &str) -> Hmac<Sha256> {
@@ -61,17 +56,17 @@ impl Auth {
             .ok()?;
         Some(exp)
     }
+}
 
-    pub fn consume(&self, token: &str, kind: &str, ttl: u64) -> bool {
-        let Some(exp) = self.verify(token, kind, ttl) else {
+impl App {
+    pub(super) async fn consume(&self, token: &str, kind: &str, ttl: u64) -> bool {
+        let Some(exp) = self.auth.verify(token, kind, ttl) else {
             return false;
         };
-        let Ok(mut seen) = self.used.lock() else {
-            return false;
-        };
-        let t = now();
-        seen.retain(|_, expires| *expires > t);
-        seen.len() < 512 && seen.insert(token.into(), exp).is_none()
+        let digest = Sha256::digest(token.as_bytes()).into();
+        self.database(move |db| db.consume_grant(digest, exp))
+            .await
+            .unwrap_or(false)
     }
 }
 
@@ -84,7 +79,7 @@ fn bearer(headers: &HeaderMap) -> &str {
 }
 
 pub async fn exchange(State(app): State<App>, headers: HeaderMap) -> Response {
-    if !app.auth.consume(bearer(&headers), "grant", 60) {
+    if !app.consume(bearer(&headers), "grant", 60).await {
         return Code::UNAUTHORIZED.into_response();
     }
     axum::Json(serde_json::json!({"key":app.auth.issue("session",SESSION)})).into_response()
@@ -139,7 +134,7 @@ pub async fn perimeter(req: Request, next: Next) -> Response {
 mod tests {
     use super::*;
     #[test]
-    fn restricts_a_grant_to_its_purpose_lifetime_and_single_use() {
+    fn restricts_a_grant_to_its_purpose_issuer_and_lifetime() {
         let a = Auth::new(vec![8; 32]).unwrap();
         let other = Auth::new(vec![7; 32]).unwrap();
         let t = a.issue("grant", 60);
@@ -149,8 +144,7 @@ mod tests {
             a.verify(&t.replace("grant", "session"), "session", SESSION)
                 .is_none()
         );
-        assert!(!a.consume(&a.issue("grant", 0), "grant", 60));
-        assert!(a.consume(&t, "grant", 60));
-        assert!(!a.consume(&t, "grant", 60));
+        assert!(a.verify(&a.issue("grant", 0), "grant", 60).is_none());
+        assert!(a.verify(&t, "grant", 60).is_some());
     }
 }

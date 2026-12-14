@@ -69,10 +69,10 @@ async fn submission_sends_a_wakeup_after_the_committed_job_is_visible() {
     std::fs::create_dir(p.join("demo")).unwrap();
     let (app, grant) = fixture(p);
     let queue = agent_os::jobs::Store::open(&p.join("jobs.db")).unwrap();
-    let before = queue.revision().unwrap();
     let wake = UnixDatagram::bind(p.join("wakeup.sock")).unwrap();
     let origin = "http://127.0.0.1:4710";
     let (_, session) = call(&app, "POST", "/api/claim", &grant, origin, json!({})).await;
+    let before = queue.revision().unwrap();
     let id = uuid::Uuid::new_v4().to_string();
     let request = json!({"id":id,"task":"map","project":"demo"});
     let (code, _) = call(
@@ -122,6 +122,9 @@ async fn browser_boundary_blocks_cross_site_calls_and_reused_or_mis_scoped_crede
     let (code, session) = call(&app, "POST", "/api/claim", &grant, origin, json!({})).await;
     assert_eq!(code, 200);
     let token = session["key"].as_str().unwrap();
+    // Replacing the console must preserve sessions and reject a replay.
+    drop(app);
+    let (app, _) = fixture(&p);
     assert_eq!(
         call(&app, "POST", "/api/claim", &grant, origin, json!({}))
             .await

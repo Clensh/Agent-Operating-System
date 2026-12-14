@@ -4,6 +4,7 @@ import { trace, traceControls, record, seed } from './trace.js';
 import { projectsPage, overviewList, excerpt } from './projects.js';
 import { jobsPage, refreshJobs, openJob, cancelJob } from './jobs.js';
 import { systemPage, systemStatus, desktopPage, checkProviders } from './system.js';
+import { signIn } from './sign-in.js';
 
 const pages = {
   overview:['Overview',''],
@@ -82,7 +83,7 @@ function navigate() {
   const [title,subtitle]=pages[section];
   document.title=title+' · Agent OS';
   $('#view').setAttribute('aria-busy','false');
-  $('h1').textContent=title;
+  $('#page-title').textContent=title;
   $('#subtitle').textContent=subtitle;
   for (const link of document.querySelectorAll('nav a')) {
     if (link.hash==='#'+section) link.setAttribute('aria-current','page');
@@ -157,6 +158,10 @@ document.addEventListener('click',async event=>{
 
 function offline(message) {
   connected=false;
+  if (message) {
+    signIn(message);
+    return;
+  }
   $('#connection').textContent=message?'Disconnected':'Reconnecting';
   $('#connection').className='offline';
   $('#notice').hidden=false;
@@ -168,4 +173,4 @@ function offline(message) {
 }
 
 window.onhashchange=navigate;
-connect().then(()=>events(syncSample,offline)).catch(error=>offline(error.message));
+connect().then(()=>events(syncSample,offline)).catch(error=>signIn(error.message));

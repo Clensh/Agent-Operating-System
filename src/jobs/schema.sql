@@ -18,3 +18,9 @@ CREATE TABLE IF NOT EXISTS jobs (
 ) STRICT;
 CREATE INDEX IF NOT EXISTS jobs_waiting ON jobs(state) WHERE ended IS NULL;
 CREATE INDEX IF NOT EXISTS jobs_state ON jobs(state);
+
+-- A consumed grant stays consumed through a restart. No bearer bytes on disk.
+CREATE TABLE IF NOT EXISTS consumed_grants (
+    digest BLOB PRIMARY KEY CHECK(length(digest) = 32),
+    expires INTEGER NOT NULL
+) STRICT, WITHOUT ROWID;

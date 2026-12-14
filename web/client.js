@@ -1,19 +1,20 @@
 const base = '/api/';
 const storage = 'aos-session';
 let key = sessionStorage.getItem(storage);
-const grant = location.hash.startsWith('#grant.') ? location.hash.slice(1) : null;
+let grant = location.hash.startsWith('#grant.') ? location.hash.slice(1) : null;
 if (grant) history.replaceState(null, '', location.pathname);
 
-export async function connect() {
-  if (grant) {
+export async function connect(code=grant) {
+  grant=null;
+  if (code) {
     const res = await fetch('/api/claim', {
-      method: 'POST', headers: { Authorization: 'Bearer ' + grant }, cache: 'no-store'
+      method: 'POST', headers: { Authorization: 'Bearer ' + code }, cache: 'no-store'
     });
-    if (!res.ok) throw new Error('Launch link expired. Open Agent OS again from your computer.');
+    if (!res.ok) throw new Error('This code has expired or was already used. Request a new one.');
     key = (await res.json()).key;
     sessionStorage.setItem(storage, key);
   }
-  if (!key) throw new Error('Open the Agent OS launcher on your computer to sign in.');
+  if (!key) throw new Error('Open the Agent OS launcher or enter a one-time code from SSH.');
 }
 
 export async function request(path, data, signal) {
