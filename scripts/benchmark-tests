@@ -3,6 +3,8 @@
 
 import argparse
 import json
+import os
+import resource
 import statistics
 import subprocess
 import sys
@@ -60,17 +62,96 @@ def transactions(root, args):
     }
 
 
+def fixture(root, args):
+    project = root / "project"
+    manifest = project / ".aos/ci.json"
+    manifest.parent.mkdir(parents=True)
+    env = {**os.environ, "XDG_CACHE_HOME": str(root / "cache")}
+    argv = [sys.executable, "-IB", str(HERE / "qa/ledger.py"), str(args.rows)]
+    groups = range(1, args.groups + 1)
+    cases = [{"id": f"case{i}", "argv": [*argv, str(i)]} for i in groups]
+    expected = None
+    samples = {"per_case": [], "fork": []}
+    for trial in range(args.trials):
+        for name in reversed(samples) if trial % 2 else samples:
+            suite = {"case_memory_mib": 64, "cases": cases}
+            if name == "fork":
+                suite["fixture"] = {"argv": [*argv, "0"], "max_mib": 64}
+            step = {"id": "test", "memory_mib": 128, "suite": suite}
+            manifest.write_text(
+                json.dumps({"version": 1, "parallelism": 1, "steps": [step]})
+            )
+            cpu = resource.getrusage(resource.RUSAGE_CHILDREN)
+            start = time.perf_counter_ns()
+            output = subprocess.check_output(
+                [args.binary, "ci", "run", "--fresh"],
+                cwd=project,
+                env=env,
+                timeout=3600,
+            )
+            total = time.perf_counter_ns() - start
+            after = resource.getrusage(resource.RUSAGE_CHILDREN)
+            elapsed_cpu = after.ru_utime + after.ru_stime - cpu.ru_utime - cpu.ru_stime
+            job = json.loads(output)["steps"][0]
+            rows = [
+                json.loads(line)
+                for line in job["stdout"].splitlines()
+                if line.startswith("{")
+            ]
+            identities = sorted((row["group"], row["sha256"]) for row in rows)
+            if (
+                not job["ok"]
+                or job["clipped"]
+                or [i for i, _ in identities] != list(groups)
+            ):
+                raise RuntimeError("missing or duplicate test outputs")
+            if expected is not None and identities != expected:
+                raise RuntimeError("ledger results changed")
+            expected = identities
+            result = job["suite"]
+            stats = result.get("fixture")
+            if name == "fork" and (not stats or stats["copies"] != args.groups):
+                raise RuntimeError("missing fixture measurements")
+            samples[name].append(
+                {
+                    "wall_ms": round(total / 1e6, 3),
+                    "cpu_ms": round(elapsed_cpu * 1000, 3),
+                    "execution_ms": result["execution_ms"],
+                    "sum_body_ms": round(sum(row["body_ns"] for row in rows) / 1e6, 3),
+                    "fixture": stats,
+                }
+            )
+    medians = {
+        k: statistics.median(row["wall_ms"] for row in v) for k, v in samples.items()
+    }
+    return {
+        "rows": args.rows,
+        "groups": args.groups,
+        "parallelism": 1,
+        "median_ms": medians,
+        "samples": samples,
+    }
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("binary", nargs="?", type=executable, default="aos")
+    parser.add_argument(
+        "--workload", choices=["transactions", "fixture"], default="transactions"
+    )
+    parser.add_argument("--groups", type=int, default=8)
+    parser.add_argument("--rows", type=int, default=50000)
     parser.add_argument("--trials", type=int, default=10)
     parser.add_argument("--commits", type=int, default=128)
     args = parser.parse_args()
     if not (1 <= args.trials <= 500 and 1 <= args.commits <= 100000):
         parser.error("use 1–500 trials and 1–100000 commits")
+    if not (2 <= args.groups <= 32 and 128 <= args.rows <= 1_000_000):
+        parser.error("use 2–32 groups and 128–1,000,000 ledger rows")
     with tempfile.TemporaryDirectory(prefix="ci-tests-") as work:
-        result = transactions(Path(work), args)
-    print(json.dumps({"trials": args.trials, "transactions": result}, indent=2))
+        measure = fixture if args.workload == "fixture" else transactions
+        result = measure(Path(work), args)
+    print(json.dumps({"trials": args.trials, args.workload: result}, indent=2))
 
 
 if __name__ == "__main__":

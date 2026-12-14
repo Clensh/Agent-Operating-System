@@ -1,0 +1,199 @@
+#!/usr/bin/env python3
+"""Compare this project's real test binaries, verifying every named outcome."""
+
+import argparse
+import hashlib
+import json
+import os
+import re
+import resource
+import statistics
+import subprocess
+import sys
+import tempfile
+import time
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+from qa.bench import executable
+
+ROOT = HERE.parent
+# The exact same wrapper records full native results for every strategy.
+# No user values are interpolated into shell source.
+WRAP = 'cd "$1" && log=$2 && shift 2 && exec "$@" >"$log" 2>&1'
+
+
+def verify(group, log):
+    text = log.read_text()
+    if group["report"] == "libtest":
+        # A Git subprocess can write to the same descriptor between the
+        # test name and "ok". Require every name plus a clean final count.
+        pattern = r"^test (\S+) \.\.\. "
+        count = r"^test result: ok\. (\d+) passed; 0 failed; 0 ignored;"
+    else:
+        pattern = r"^(.+?) \.\.\. ok$"
+        count = r"^Ran (\d+) tests? in "
+    names = re.findall(pattern, text, re.MULTILINE)
+    total = re.search(count, text, re.MULTILINE)
+    if not total or len(names) != int(total[1]) or len(set(names)) != len(names):
+        raise RuntimeError(f"unverified {group['id']} output\n{text[-800:]}")
+    return sorted(names)
+
+
+def case(group, logs, threads=1):
+    args = list(group["argv"])
+    if group["report"] == "libtest":
+        args.remove("--quiet")
+        args[args.index("--test-threads") + 1] = str(threads)
+    else:
+        args.append("-v")
+    name = group["id"]
+    argv = ["sh", "-ec", WRAP, "case", str(ROOT), str(logs / name), *args]
+    return {"id": name, "argv": argv}
+
+
+def direct(commands, pool):
+    def one(spec):
+        start = time.monotonic_ns()
+        subprocess.run(
+            spec["argv"], check=True, timeout=600, env={**os.environ, "CI": "true"}
+        )
+        return spec["id"], (time.monotonic_ns() - start) // 1000
+
+    if pool == 1:
+        return dict(map(one, commands))
+    with ThreadPoolExecutor(max_workers=pool) as executor:
+        return dict(executor.map(one, commands))
+
+
+def cpu():
+    usage = resource.getrusage(resource.RUSAGE_CHILDREN)
+    return usage.ru_utime + usage.ru_stime
+
+
+def compare(work, args):
+    start = time.monotonic_ns()
+    groups = json.loads(
+        subprocess.check_output(
+            [ROOT / "scripts/test", "--groups"], cwd=ROOT, timeout=1200
+        )
+    )
+    discovery = (time.monotonic_ns() - start) / 1e6
+    logs = work / "logs"
+    logs.mkdir()
+    project = work / "project"
+    config = project / ".aos/ci.json"
+    config.parent.mkdir(parents=True)
+    env = {**os.environ, "XDG_CACHE_HOME": str(work / "cache")}
+    commands = [case(group, logs) for group in groups]
+    step = {
+        "id": "test",
+        "memory_mib": 896,
+        "threads": "auto",
+        "suite": {"cases": commands, "case_memory_mib": 144},
+    }
+
+    def write(scratch):
+        test = step | ({"scratch_mib": 64} if scratch else {})
+        config.write_text(json.dumps({"version": 1, "steps": [test]}))
+
+    def ci(command):
+        proc = subprocess.run(
+            [args.binary, "ci", command],
+            cwd=project,
+            env=env,
+            capture_output=True,
+            timeout=1200,
+            check=False,
+        )
+        if proc.returncode:
+            raise RuntimeError(
+                (proc.stderr + proc.stdout)[-1400:].decode(errors="replace")
+            )
+        return json.loads(proc.stdout)
+
+    write(False)
+    plan = ci("plan")
+    slots = plan["thread_plan"]["test"]
+    conventional = [case(group, logs, slots) for group in groups]
+    reference = None
+    samples = {k: [] for k in ("conventional", "fixed_pool", "adaptive", "scratch")}
+    variants = list(samples)
+    for trial in range(args.trials):
+        # Rotate and reverse order so a variant does not always get a cold or busy host.
+        order = variants[trial % len(variants) :] + variants[: trial % len(variants)]
+        if (trial // len(variants)) % 2:
+            order.reverse()
+        for name in order:
+            for group in groups:
+                (logs / group["id"]).unlink(missing_ok=True)
+            write(name == "scratch")
+            previous = cpu()
+            start = time.monotonic_ns()
+            sample = {"trial": trial}
+            if name in ("conventional", "fixed_pool"):
+                durations = (
+                    direct(conventional, 1)
+                    if name == "conventional"
+                    else direct(commands, slots)
+                )
+            else:
+                job = ci("run")["steps"][0]
+                suite = job["suite"]
+                if not job["ok"] or suite["passed"] != len(groups):
+                    raise RuntimeError("incomplete suite")
+                durations = {row["id"]: row["elapsed_us"] for row in suite["results"]}
+                sample.update(
+                    execution_ms=suite["execution_ms"],
+                    peak=suite["peak_parallelism"],
+                    learned=suite["learned"],
+                    backend=job.get("scratch", "default"),
+                )
+            sample.update(
+                wall_ms=round((time.monotonic_ns() - start) / 1e6, 3),
+                cpu_ms=round((cpu() - previous) * 1000, 3),
+                group_us=durations,
+            )
+            outcomes = {g["id"]: verify(g, logs / g["id"]) for g in groups}
+            if reference is None:
+                reference = outcomes
+            if reference != outcomes or set(durations) != set(outcomes):
+                raise RuntimeError(f"test identities changed in {name}")
+            samples[name].append(sample)
+    count = sum(len(names) for names in reference.values())
+    if not count:
+        raise RuntimeError("no named tests")
+    return {
+        "trials": args.trials,
+        "groups": len(groups),
+        "passed": count,
+        "test_names_sha256": hashlib.sha256(
+            json.dumps(reference, sort_keys=True).encode()
+        ).hexdigest(),
+        "build_and_discovery_ms": round(discovery, 3),
+        "cpu_millicores": plan["budget"]["cpu_millicores"],
+        "slots": slots,
+        "median_ms": {
+            name: statistics.median(row["wall_ms"] for row in rows)
+            for name, rows in samples.items()
+        },
+        "samples": samples,
+    }
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("binary", nargs="?", type=executable, default="aos")
+    parser.add_argument("--trials", type=int, default=8)
+    args = parser.parse_args()
+    if not 1 <= args.trials <= 100:
+        parser.error("use 1–100 trials")
+    with tempfile.TemporaryDirectory(prefix="ci-suite-") as work:
+        result = compare(Path(work), args)
+    print(json.dumps(result, indent=2))
+
+
+if __name__ == "__main__":
+    main()
