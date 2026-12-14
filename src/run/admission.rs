@@ -28,11 +28,27 @@ impl Step {
             (1..=16_777_216).contains(&self.memory_mib.unwrap_or(1)),
             "invalid memory estimate"
         );
+        if let Some(cpu) = self.cpu_millicores {
+            ensure!(
+                (1..=1000).contains(&cpu) && self.threads.unwrap_or(1) == 1,
+                "cpu_millicores must be 1–1000 for a single-threaded step"
+            );
+        }
         Ok(())
     }
 
+    fn cpu(&self, available: usize) -> usize {
+        self.cpu_millicores
+            .unwrap_or_else(|| match self.threads.unwrap_or(1) {
+                1 => available.min(1000),
+                n => n * 1000,
+            })
+    }
+
     pub(super) fn hint_threads(&self, cmd: &mut Command) {
-        let Some(n) = self.threads else { return };
+        let Some(n) = self.threads.or(self.cpu_millicores.map(|_| 1)) else {
+            return;
+        };
         // CLI flags and project configuration may take precedence. Keep
         // explicitly smaller numeric limits from the user's environment.
         for key in [
@@ -55,6 +71,20 @@ impl Step {
     }
 }
 
+impl Plan {
+    fn concurrency(&self, budget: Budget) -> usize {
+        if self
+            .steps
+            .iter()
+            .any(|s| s.cpu_millicores.is_some() || s.memory_mib.is_some())
+        {
+            budget.hinted_parallelism
+        } else {
+            budget.command_parallelism
+        }
+    }
+}
+
 pub(super) struct Pool<'a> {
     plan: &'a Plan,
     initial: Budget,
@@ -68,7 +98,7 @@ impl<'a> Pool<'a> {
         let limit = plan
             .parallelism
             .unwrap_or(2)
-            .min(initial.command_parallelism)
+            .min(plan.concurrency(initial))
             .min(plan.steps.len());
         let pool = Self {
             plan,
@@ -80,9 +110,9 @@ impl<'a> Pool<'a> {
         for s in &plan.steps {
             ensure!(
                 pool.fits(s),
-                "step {} exceeds current capacity ({} CPU slots, {} MiB for commands, {} spare task slots)",
+                "step {} exceeds current capacity ({} millicores, {} MiB for commands, {} spare task slots)",
                 s.id,
-                initial.cpu_slots(),
+                initial.cpu_millicores,
                 initial
                     .command_memory_mib
                     .map_or("unknown".into(), |n| n.to_string()),
@@ -96,14 +126,20 @@ impl<'a> Pool<'a> {
 
     pub fn fits(&self, next: &Step) -> bool {
         let now = self.current;
-        if self.active.len() >= self.limit.min(now.command_parallelism)
-            || now.task_slots == Some(0)
+        if self.active.len() >= self.limit.min(self.plan.concurrency(now))
+            || now
+                .task_slots
+                .is_some_and(|available| available < next.threads.unwrap_or(1) as u64)
             || now.command_memory_mib == Some(0)
         {
             return false;
         }
-        let mut threads = next.threads.unwrap_or(1);
-        let mut memory = next.memory_mib.unwrap_or(0);
+        let available = self.initial.cpu_millicores.min(now.cpu_millicores);
+        let mut cpu = next.cpu(available);
+        // Keep a single unestimated step possible in a small container.
+        let mut memory = next
+            .memory_mib
+            .unwrap_or(if self.active.is_empty() { 0 } else { 128 });
         if now.command_memory_mib.is_some_and(|n| memory > n) {
             return false;
         }
@@ -112,14 +148,10 @@ impl<'a> Pool<'a> {
             if next.exclusive.is_some() && next.exclusive == step.exclusive {
                 return false;
             }
-            threads += step.threads.unwrap_or(1);
+            cpu += step.cpu(available);
             memory += step.memory_mib.unwrap_or(128);
         }
-        if !self.active.is_empty() && next.memory_mib.is_none() {
-            memory += 128;
-        }
-        threads <= self.initial.cpu_slots().min(now.cpu_slots())
-            && self.initial.command_memory_mib.is_none_or(|n| memory <= n)
+        cpu <= available && self.initial.command_memory_mib.is_none_or(|n| memory <= n)
     }
 
     pub fn preview(mut self, deps: &[Vec<usize>]) -> Result<Value> {
@@ -153,6 +185,35 @@ impl<'a> Pool<'a> {
 mod tests {
     use super::*;
     #[test]
+    fn explicit_io_reservations_fill_fractional_cpu_without_displacing_a_build() {
+        let plan: Plan = serde_json::from_value(json!({"parallelism":8,"steps":[
+            {"id":"a","argv":["true"],"cpu_millicores":100,"memory_mib":16},
+            {"id":"b","argv":["true"],"cpu_millicores":120,"memory_mib":32},
+            {"id":"c","argv":["true"],"cpu_millicores":100,"memory_mib":16},
+            {"id":"d","argv":["true"]}
+        ]}))
+        .unwrap();
+        let limit = Budget {
+            cpu_millicores: 250,
+            command_parallelism: 1,
+            hinted_parallelism: 4,
+            command_memory_mib: Some(70),
+            task_slots: Some(28),
+            ..Budget::local()
+        };
+        let mut pool = Pool::new(&plan, limit).unwrap();
+        pool.active.push(0);
+        assert!(pool.fits(&plan.steps[1]));
+        pool.current.hinted_parallelism = 1;
+        assert!(!pool.fits(&plan.steps[1]));
+        let result = Pool::new(&plan, limit)
+            .unwrap()
+            .preview(&vec![vec![]; 4])
+            .unwrap();
+        assert_eq!(result["waves"], json!([["a", "b"], ["c"], ["d"]]));
+    }
+
+    #[test]
     fn backfill_small_steps_and_recheck_spare_memory() {
         let plan: Plan = serde_json::from_value(json!({"parallelism":4,"steps":[
             {"id":"compile","argv":["cargo","build"],"threads":3,"memory_mib":2000},
@@ -163,6 +224,7 @@ mod tests {
         let limit = Budget {
             cpu_millicores: 4000,
             command_parallelism: 4,
+            hinted_parallelism: 8,
             command_memory_mib: Some(2304),
             task_slots: Some(128),
             ..Budget::local()

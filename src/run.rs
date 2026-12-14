@@ -34,6 +34,7 @@ struct Step {
     #[serde(default)]
     after: Vec<String>,
     threads: Option<usize>,
+    cpu_millicores: Option<usize>,
     memory_mib: Option<u64>,
     exclusive: Option<String>,
     timeout_ms: Option<u64>,

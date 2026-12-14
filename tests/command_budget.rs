@@ -84,6 +84,8 @@ fn invalid_reservation_on_a_later_step_does_not_run_first_step() {
     for invalid in [
         json!({"threads":0}),
         json!({"memory_mib":0}),
+        json!({"cpu_millicores":0}),
+        json!({"cpu_millicores":100,"threads":2}),
         json!({"exclusive":"group/name"}),
     ] {
         let mut step = json!({"id":"b","argv":["true"]});

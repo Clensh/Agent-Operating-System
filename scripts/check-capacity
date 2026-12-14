@@ -1,0 +1,89 @@
+#!/usr/bin/env python3
+"""Exercise default and I/O-weighted scheduling under the caller's Linux caps."""
+
+import argparse
+import json
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from qa.bench import executable
+
+
+def verify(binary, limits, tmp):
+    def call(command, body=None, ok=True):
+        proc = subprocess.run(
+            [binary, command],
+            input=json.dumps(body).encode(),
+            check=False,
+            capture_output=True,
+            timeout=10,
+            cwd=tmp,
+        )
+        if proc.returncode == 0 and ok:
+            return json.loads(proc.stdout)
+        if (proc.returncode == 0) != ok:
+            raise RuntimeError(f"{command} {proc.returncode} {proc.stderr[:240]}")
+
+    capacity = call("resources")["local"]
+    cpu = capacity["cpu_millicores"]
+    if limits.cpu:
+        assert 0 < cpu <= limits.cpu
+    if limits.memory:
+        assert 0 < capacity["command_memory_mib"] < limits.memory
+    if limits.tasks:
+        assert 0 < capacity["task_slots"] < limits.tasks
+    stats = {}
+    for name, reservation in (
+        ("default", {}),
+        ("waiting", {"cpu_millicores": min(100, cpu), "memory_mib": 16}),
+    ):
+        steps = [
+            {"id": str(i), "argv": ["sleep", "0.05"], **reservation} for i in range(8)
+        ]
+        plan = {"parallelism": 8, "steps": steps}
+        preview = call("plan", plan)
+        assert preview["preview"] and sum(map(len, preview["waves"])) == 8
+        actual = call("run", plan)
+        assert actual["ok"] and all(item["ok"] for item in actual["steps"])
+        assert [item["id"] for item in actual["steps"]] == [str(i) for i in range(8)]
+        high = actual["peak_parallelism"]
+        assert 1 <= high <= actual["parallelism"] <= 8
+        if name == "waiting":
+            assert high * reservation["cpu_millicores"] <= cpu
+        else:
+            assert high <= max(1, cpu // 1000)
+        stats[name] = {"peak": high, "elapsed_ms": actual["elapsed_ms"]}
+    # A bad last reservation must fail before even the first command runs.
+    invalid = {
+        "steps": [
+            {"id": "write", "argv": ["touch", "unexpected"]},
+            {"id": "too-large", "argv": ["true"], "memory_mib": 16_777_216},
+        ]
+    }
+    if (capacity["command_memory_mib"] or 0) in range(1, 16_777_216):
+        call("run", invalid, False)
+        assert not (tmp / "unexpected").exists()
+    print(
+        json.dumps(
+            {
+                "millicores": cpu,
+                "memory_mib": capacity["command_memory_mib"],
+                "tasks": capacity["task_slots"],
+                **stats,
+            }
+        )
+    )
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("binary", type=executable)
+    parser.add_argument("--cpu", type=int, help="ceiling in millicores")
+    parser.add_argument("--memory", type=int, help="ceiling in MiB")
+    parser.add_argument("--tasks", type=int, help="ceiling in tasks")
+    args = parser.parse_args()
+    with tempfile.TemporaryDirectory(prefix="aos-capacity-") as tmp:
+        verify(args.binary, args, Path(tmp))

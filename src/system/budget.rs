@@ -13,6 +13,7 @@ pub(crate) struct Budget {
     pub io_pressure_10s: f64,
     pub read_parallelism: usize,
     pub command_parallelism: usize,
+    pub hinted_parallelism: usize,
     pub command_memory_mib: Option<u64>,
 }
 
@@ -69,12 +70,12 @@ impl Budget {
             io_pressure_10s: l.io_pressure,
             read_parallelism: cap(4, 48),
             command_parallelism: cap(8, 128),
+            // Even explicitly tiny I/O reservations need process space.
+            hinted_parallelism: max_procs
+                .min(memory.map_or(8, |n| (n / 16) as usize))
+                .clamp(1, if pressure { 1 } else { 8 }),
             command_memory_mib: memory,
         }
-    }
-
-    pub fn cpu_slots(self) -> usize {
-        (self.cpu_millicores / 1000).max(1)
     }
 }
 
@@ -132,7 +133,7 @@ mod tests {
                 millicores: Some(2500),
                 ..limits
             })
-            .cpu_slots(),
+            .command_parallelism,
             2
         );
         assert_eq!(

@@ -1,0 +1,84 @@
+#!/usr/bin/env python3
+"""Hold Linux MCP channels open and measure idle watch release and reuse."""
+
+import argparse
+import contextlib
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from qa.bench import executable, fixture, request
+
+
+def measure(proc):
+    path = Path(f"/proc/{proc.pid}")
+    status = (path / "status").read_text()
+    fields = {
+        line.split(":", 1)[0]: int(line.split()[1])
+        for line in status.splitlines()
+        if line.startswith(("RssAnon:", "VmRSS:"))
+    }
+    return {
+        "anon_kib": fields["RssAnon"],
+        "resident_kib": fields["VmRSS"],
+        "inotify": sum("inotify" in str(e.readlink()) for e in (path / "fd").iterdir()),
+    }
+
+
+def verify(root, binaries):
+    fixture(root, 100000, False)
+    for i in range(100):
+        (root / f"packages/lib{i:03d}/src").mkdir(parents=True)
+    with contextlib.ExitStack() as stack:
+        processes = []
+        for binary in binaries:
+            proc = stack.enter_context(
+                subprocess.Popen(
+                    [binary, "mcp"],
+                    stdin=subprocess.PIPE,
+                    stdout=subprocess.PIPE,
+                    cwd=root,
+                )
+            )
+            processes.append(proc)
+            assert request(proc, "project_map", {})[1]["files"] == 100000
+            assert request(proc, "find_files", {"query": "module_099999.rs"})[1][
+                "results"
+            ] == ["packages/lib099/src/module_099999.rs"]
+        hot = [measure(proc) for proc in processes]
+        assert all(m["inotify"] for m in hot), "inventory was not watched"
+        time.sleep(32)
+        idle = [measure(proc) for proc in processes]
+        assert idle[-1]["inotify"] == 0, "candidate retained its idle watches"
+        (root / "new.txt").write_text("new content")
+        for proc in processes:
+            assert request(proc, "project_map", {})[1]["files"] == 100001
+            assert request(proc, "read_excerpt", {"path": "new.txt"})[1]["lines"] == [
+                "new content"
+            ]
+            proc.stdin.close()
+            assert proc.wait(timeout=4) == 0
+        print(json.dumps({"hot": hot, "idle": idle, "resumed": True}))
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "binaries",
+        type=executable,
+        nargs="+",
+        help="optional baseline first, candidate last",
+    )
+    args = parser.parse_args()
+    if not sys.platform.startswith("linux") or len(args.binaries) > 2:
+        parser.error("Pass one or two Linux binaries on a Linux host.")
+    os.environ.update(
+        GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull, GIT_OPTIONAL_LOCKS="0"
+    )
+    with tempfile.TemporaryDirectory(prefix="aos-qa-idle-") as tmp:
+        verify(Path(tmp), args.binaries)
