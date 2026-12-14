@@ -3,6 +3,7 @@
 //! twice, or a completed build can prevent the next one from ever starting.
 use std::{fs, path::Path};
 
+pub(super) const MIB: u64 = 1 << 20;
 pub(super) const SLICE: &str = "/sys/fs/cgroup/agentos.slice";
 
 fn clean_cache(stat: &str) -> u64 {
@@ -34,13 +35,68 @@ fn headroom(path: &Path) -> Option<u64> {
     Some(ceiling.saturating_sub(used.saturating_sub(cached)))
 }
 
-pub(super) fn available() -> Option<u64> {
-    let parent = Path::new(SLICE);
-    let worker = parent.join("agent-worker.service");
-    [parent, worker.as_path()]
-        .into_iter()
-        .filter_map(headroom)
-        .min()
+pub(super) fn pressure(path: &Path) -> f64 {
+    fs::read_to_string(path)
+        .unwrap_or_default()
+        .lines()
+        .find(|line| line.starts_with("full "))
+        .and_then(|line| {
+            line.split_whitespace()
+                .find_map(|s| s.strip_prefix("avg10=")?.parse().ok())
+        })
+        .unwrap_or(0.)
+}
+
+fn quota(s: &str) -> Option<usize> {
+    let mut fields = s.split_whitespace();
+    let micros = fields.next()?.parse::<u64>().ok()?;
+    let period = fields.next()?.parse::<u64>().ok()?;
+    let millis = micros.checked_mul(1000)?.checked_div(period)?;
+    usize::try_from(millis.max(1)).ok()
+}
+
+#[derive(Default, Debug, Clone, Copy)]
+pub(super) struct Limits {
+    pub memory: Option<u64>,
+    pub tasks: Option<u64>,
+    pub millicores: Option<usize>,
+    pub memory_pressure: f64,
+    pub io_pressure: f64,
+}
+
+impl Limits {
+    // At every level subtract the usage of that same cgroup. Sibling usage
+    // matters at an ancestor, and must never be subtracted from the child twice.
+    pub(super) fn hierarchy(&mut self, mount: &Path, relative: &Path) {
+        use std::path::Component;
+        if relative
+            .components()
+            .any(|c| !matches!(c, Component::Normal(_)))
+        {
+            return;
+        }
+        for suffix in relative.ancestors() {
+            let path = mount.join(suffix);
+            let read = |key| fs::read_to_string(path.join(key)).ok();
+            let number = |key| read(key)?.trim().parse::<u64>().ok();
+            let tasks =
+                number("pids.max").and_then(|n| Some(n.saturating_sub(number("pids.current")?)));
+            self.tasks = self.tasks.into_iter().chain(tasks).min();
+            let cpu = read("cpu.max").as_deref().and_then(quota);
+            self.millicores = self.millicores.into_iter().chain(cpu).min();
+            self.memory = self.memory.into_iter().chain(headroom(&path)).min();
+            self.memory_pressure = self
+                .memory_pressure
+                .max(pressure(&path.join("memory.pressure")));
+            self.io_pressure = self.io_pressure.max(pressure(&path.join("io.pressure")));
+        }
+    }
+
+    pub(super) fn worker() -> Self {
+        let mut limits = Self::default();
+        limits.hierarchy(Path::new(SLICE), Path::new("agent-worker.service"));
+        limits
+    }
 }
 
 pub(crate) fn build_cap() -> usize {
@@ -55,6 +111,43 @@ pub(crate) fn build_cap() -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn intersect_parent_and_leaf_quotas_without_trusting_path_traversal() {
+        let dir = tempfile::tempdir().unwrap();
+        let base = dir.path();
+        let leaf = base.join("team/step");
+        fs::create_dir_all(&leaf).unwrap();
+        for (dir, cpu, max, used, tasks, active) in [
+            (base, "max 100000", 600, 200, 40, 38),
+            (&base.join("team"), "90000 100000", 500, 410, 40, 32),
+            (&leaf, "300000 100000", 300, 40, 10, 3),
+        ] {
+            for (file, value) in [
+                ("cpu.max", cpu.to_owned()),
+                ("memory.max", max.to_string()),
+                ("memory.current", used.to_string()),
+                ("pids.max", tasks.to_string()),
+                ("pids.current", active.to_string()),
+            ] {
+                fs::write(dir.join(file), value).unwrap();
+            }
+        }
+        fs::write(
+            leaf.join("io.pressure"),
+            "some avg10=9.0\nfull avg10=6.2 avg60=4.2",
+        )
+        .unwrap();
+        let mut observed = Limits::default();
+        observed.hierarchy(base, Path::new("../team/step"));
+        assert!(observed.memory.is_none());
+        observed.hierarchy(base, Path::new("team/step"));
+        assert_eq!(
+            (observed.millicores, observed.memory, observed.tasks),
+            (Some(900), Some(90), Some(2))
+        );
+        assert_eq!(observed.io_pressure, 6.2);
+        assert!(quota("2 0").is_none());
+    }
     #[test]
     fn reserve_dirty_shared_and_mapped_data_but_reuse_clean_cache() {
         let dir = tempfile::tempdir().unwrap();

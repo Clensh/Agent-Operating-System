@@ -1,6 +1,8 @@
 //! Dependency-aware multi-command execution. This is a local terminal command,
 //! never a remote shell endpoint or a read-only model tool.
-use crate::command;
+mod admission;
+use crate::{command, system::Budget};
+use admission::Pool;
 use anyhow::{Context, Result, ensure};
 use futures_util::{StreamExt, stream::FuturesUnordered};
 use serde::Deserialize;
@@ -31,6 +33,9 @@ struct Step {
     cwd: Option<PathBuf>,
     #[serde(default)]
     after: Vec<String>,
+    threads: Option<usize>,
+    memory_mib: Option<u64>,
+    exclusive: Option<String>,
     timeout_ms: Option<u64>,
 }
 
@@ -61,13 +66,7 @@ impl Plan {
         );
         let mut deps = Vec::new();
         for (i, s) in self.steps.iter().enumerate() {
-            ensure!(
-                (1..=48).contains(&s.id.len())
-                    && s.id
-                        .bytes()
-                        .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b)),
-                "invalid step id"
-            );
+            s.validate()?;
             let previous = &self.steps[..i];
             ensure!(!previous.iter().any(|p| p.id == s.id), "duplicate step id");
             ensure!(
@@ -104,6 +103,7 @@ async fn execute(root: &Path, s: &Step, index: usize, deadline: Instant) -> (usi
         let dir = under(root, s)?;
         let mut cmd = Command::new(&s.argv[0]);
         cmd.args(&s.argv[1..]);
+        s.hint_threads(&mut cmd);
         let remaining = deadline
             .checked_duration_since(Instant::now())
             .context("Plan deadline reached")?;
@@ -118,52 +118,63 @@ async fn execute(root: &Path, s: &Step, index: usize, deadline: Instant) -> (usi
     (index, data)
 }
 
-async fn schedule(plan: &Plan, root: &Path) -> Result<Value> {
+async fn schedule(plan: &Plan, root: &Path, preview: bool) -> Result<Value> {
     let deps = plan.validate(root)?;
     let total = plan.timeout_ms.unwrap_or(120000);
     ensure!((1..=1200000).contains(&total), "invalid plan timeout");
-    let cores = std::thread::available_parallelism().map_or(1, |n| n.get());
-    let limit = plan
-        .parallelism
-        .unwrap_or(2)
-        .min(cores)
-        .min(plan.steps.len());
+    let mut pool = Pool::new(plan, Budget::local())?;
+    if preview {
+        return pool.preview(&deps);
+    }
     let begin = Instant::now();
+    let mut sample = begin;
+    let mut peak = 0;
     let deadline = begin + Duration::from_millis(total);
     let mut out = vec![Value::Null; plan.steps.len()];
     let mut started = vec![false; out.len()];
     let mut running = FuturesUnordered::new();
     loop {
+        if sample.elapsed() >= Duration::from_millis(100) && started.contains(&false) {
+            pool.current = Budget::local();
+            sample = Instant::now();
+        }
         for (i, step) in plan.steps.iter().enumerate() {
-            if running.len() == limit {
+            if running.len() == pool.limit {
                 break;
             }
             if started[i] || deps[i].iter().any(|&p| out[p].is_null()) {
                 continue;
             }
-            started[i] = true;
             let blocked = deps[i].iter().find(|&&p| out[p]["ok"] != true);
             if let Some(&j) = blocked {
                 out[i] =
                     json!({"id":step.id,"ok":false,"skipped":true,"blocked_by":plan.steps[j].id});
             } else if Instant::now() >= deadline {
                 out[i] = json!({"id":step.id,"ok":false,"skipped":true,"reason":"Plan deadline reached"});
-            } else {
+            } else if pool.fits(step) {
+                pool.active.push(i);
                 running.push(execute(root, step, i, deadline));
+                peak = peak.max(running.len());
+            } else if running.is_empty() {
+                out[i] = json!({"id":step.id,"ok":false,"skipped":true,"reason":"Available resources fell below the requested budget"});
+            } else {
+                continue;
             }
+            started[i] = true;
         }
         let Some((index, page)) = running.next().await else {
             break;
         };
+        pool.active.retain(|&i| i != index);
         out[index] = page;
     }
     Ok(
         json!({"ok":out.iter().all(|item|item["ok"]==true), "steps":out,
-        "parallelism":limit,"elapsed_ms":begin.elapsed().as_millis()}),
+        "parallelism":pool.limit,"peak_parallelism":peak,"elapsed_ms":begin.elapsed().as_millis()}),
     )
 }
 
-pub fn terminal(input: Value) -> Result<()> {
+pub fn terminal(input: Value, preview: bool) -> Result<()> {
     let plan: Plan = serde_json::from_value(input)?;
     let root = std::env::current_dir()?;
     let result = tokio::runtime::Builder::new_current_thread()
@@ -174,13 +185,16 @@ pub fn terminal(input: Value) -> Result<()> {
             let mut terminate = signal(SignalKind::terminate())?;
             let mut hangup = signal(SignalKind::hangup())?;
             tokio::select! {
-                result=schedule(&plan,&root)=>result,
+                result=schedule(&plan,&root,preview)=>result,
                 _=interrupt.recv()=>anyhow::bail!("plan interrupted"),
                 _=terminate.recv()=>anyhow::bail!("plan terminated"),
                 _=hangup.recv()=>anyhow::bail!("terminal disconnected"),
             }
         })?;
     println!("{result}");
-    ensure!(result["ok"] == true, "one or more steps did not pass");
+    ensure!(
+        preview || result["ok"] == true,
+        "one or more steps did not pass"
+    );
     Ok(())
 }

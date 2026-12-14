@@ -69,7 +69,13 @@ pub async fn run_worker(paths: Paths) -> Result<()> {
     let mut sampler = Sampler::default();
     let mut buf = [0; 1];
     loop {
-        let metrics = sampler.measure(&paths.projects);
+        // A datagram wakes pending work immediately. The timeout covers a
+        // lost wakeup, without taking a write lock or sampling an idle host.
+        if !store.waiting()? {
+            let _ = time::timeout(Duration::from_secs(8), wake.recv(&mut buf)).await;
+            continue;
+        }
+        let metrics = sampler.measure_worker(&paths.projects);
         if !paths.draining()
             && let Some(job) = store.claim(metrics.restriction().is_none())?
         {

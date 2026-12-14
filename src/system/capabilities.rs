@@ -1,6 +1,6 @@
 //! Describe the current account without invoking project or vendor binaries.
 //! Keep environment variables, credential locations and arbitrary PATH entries private.
-use super::{Paths, build_cap};
+use super::{Paths, Sampler, slots};
 use crate::{
     VERSION,
     jobs::{CHECKS, ProjectChecks, Task},
@@ -78,7 +78,7 @@ pub fn capabilities(root: &Path) -> Value {
         .collect();
     let paths = Paths::from_env();
     json!({
-        "version": VERSION, "commands": commands, "checks":checks, "build_slots":build_cap(),
+        "version": VERSION, "commands": commands, "checks":checks, "build_slots":slots(&Sampler::default().measure(root)), "local":super::Budget::local(),
         "read_tools":crate::tools::definitions().iter().map(|d|&d["name"]).collect::<Vec<_>>(),
         "desktop":paths.desktop_state(), "queue":paths.run.join("wakeup.sock").exists(),
         "maintenance": paths.draining(),

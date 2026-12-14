@@ -1,0 +1,152 @@
+//! Foreground commands live in the caller's cgroup. The durable worker may
+//! have entirely different limits. Never size a local build from host RAM alone.
+use super::capacity::{Limits, MIB, pressure};
+use serde::Serialize;
+use std::{fs, path::Path};
+
+#[derive(Debug, Clone, Copy, Serialize)]
+pub(crate) struct Budget {
+    pub cpu_millicores: usize,
+    pub memory_available_bytes: Option<u64>,
+    pub task_slots: Option<u64>,
+    pub memory_pressure_10s: f64,
+    pub io_pressure_10s: f64,
+    pub read_parallelism: usize,
+    pub command_parallelism: usize,
+    pub command_memory_mib: Option<u64>,
+}
+
+fn affinity() -> usize {
+    #[cfg(target_os = "linux")]
+    if let Ok(set) = rustix::thread::sched_getaffinity(None) {
+        return (set.count() as usize).max(1);
+    }
+    std::thread::available_parallelism().map_or(1, |n| n.get())
+}
+
+impl Budget {
+    pub fn local() -> Self {
+        let limits = Limits::current();
+        let host = fs::read_to_string("/proc/meminfo").ok().and_then(|s| {
+            let line = s.lines().find(|line| line.starts_with("MemAvailable:"))?;
+            line.split_whitespace()
+                .nth(1)?
+                .parse::<u64>()
+                .ok()?
+                .checked_mul(1024)
+        });
+        Self::compute(limits, host, affinity())
+    }
+
+    fn compute(l: Limits, host: Option<u64>, cores: usize) -> Self {
+        let cpu_millicores = l.millicores.unwrap_or(usize::MAX).min(cores * 1000);
+        let memory_available_bytes = host.into_iter().chain(l.memory).min();
+        // Leave some space for other activity even if only the host has a cap.
+        // On tiny delegated services use a proportional reserve instead.
+        let usable = host
+            .map(|n| n.saturating_sub((n / 4).min(512 * MIB)))
+            .into_iter()
+            .chain(l.memory.map(|n| n.saturating_sub((n / 4).min(128 * MIB))))
+            .min();
+        let memory = usable.map(|bytes| bytes / MIB);
+        let max_procs = l
+            .tasks
+            .map_or(usize::MAX, |n| n.saturating_sub(2) as usize / 4);
+        let pressure = l.memory_pressure > 2. || l.io_pressure > 5.;
+        let cap = |n: usize, mib| {
+            let slots = memory.map_or(n, |size| (size / mib) as usize);
+            let ceiling = if pressure { 1 } else { n };
+            (cpu_millicores / 1000)
+                .min(slots)
+                .min(max_procs)
+                .clamp(1, ceiling)
+        };
+        Self {
+            cpu_millicores,
+            memory_available_bytes,
+            task_slots: l.tasks,
+            memory_pressure_10s: l.memory_pressure,
+            io_pressure_10s: l.io_pressure,
+            read_parallelism: cap(4, 48),
+            command_parallelism: cap(8, 128),
+            command_memory_mib: memory,
+        }
+    }
+
+    pub fn cpu_slots(self) -> usize {
+        (self.cpu_millicores / 1000).max(1)
+    }
+}
+
+impl Limits {
+    pub(super) fn current() -> Self {
+        let mut limits = Self {
+            memory_pressure: pressure(Path::new("/proc/pressure/memory")),
+            io_pressure: pressure(Path::new("/proc/pressure/io")),
+            ..Default::default()
+        };
+        let Ok(group) = fs::read_to_string("/proc/self/cgroup") else {
+            return limits;
+        };
+        let Some(path) = group.lines().find_map(|s| s.strip_prefix("0::/")) else {
+            return limits;
+        };
+        limits.hierarchy(Path::new("/sys/fs/cgroup"), Path::new(path));
+        limits
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn budgets_follow_nested_caps_and_pressure_without_disabling_one_light_task() {
+        let host = Some(64 * 1024 * MIB);
+        let limits = Limits::default();
+        let local = |l| Budget::compute(l, host, 32);
+        assert_eq!(local(limits).command_parallelism, 8);
+        let tiny = local(Limits {
+            memory: Some(80 * MIB),
+            ..limits
+        });
+        assert_eq!(tiny.command_memory_mib, Some(60));
+        assert_eq!(tiny.command_parallelism, 1);
+        assert_eq!(
+            local(Limits {
+                tasks: Some(10),
+                ..limits
+            })
+            .command_parallelism,
+            2
+        );
+        assert_eq!(
+            local(Limits {
+                millicores: Some(250),
+                ..limits
+            })
+            .read_parallelism,
+            1
+        );
+        assert_eq!(
+            local(Limits {
+                millicores: Some(2500),
+                ..limits
+            })
+            .cpu_slots(),
+            2
+        );
+        assert_eq!(
+            local(Limits {
+                io_pressure: 8.,
+                ..limits
+            })
+            .command_parallelism,
+            1
+        );
+        assert_eq!(
+            Budget::compute(limits, Some(132 * MIB), 64).command_parallelism,
+            1
+        );
+        assert_eq!(Budget::compute(limits, None, 2).command_parallelism, 2);
+    }
+}

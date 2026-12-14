@@ -1,5 +1,7 @@
+mod budget;
 mod capabilities;
 mod capacity;
+pub(crate) use budget::Budget;
 pub use capabilities::capabilities;
 mod metrics;
 mod resources;

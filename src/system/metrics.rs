@@ -1,7 +1,7 @@
+use super::capacity::{Limits, MIB, pressure};
 use serde::Serialize;
 use std::{fs, path::Path, time::Instant};
 
-const MIB: u64 = 1 << 20;
 #[derive(Clone, Copy, Default, Serialize, Debug)]
 pub struct Metrics {
     pub cpu: Option<f64>,
@@ -10,6 +10,8 @@ pub struct Metrics {
     pub mem_total: u64,
     pub mem_free: u64,
     pub build_memory: Option<u64>,
+    pub build_tasks: Option<u64>,
+    pub build_millicores: Option<usize>,
     pub disk_total: u64,
     pub disk_free: u64,
     pub host_free: u64,
@@ -28,6 +30,8 @@ impl Metrics {
             Some("Memory pressure")
         } else if self.build_memory.is_some_and(|bytes| bytes < 640 * MIB) {
             Some("Low memory in the agent workspace")
+        } else if self.build_tasks.is_some_and(|remaining| remaining < 12) {
+            Some("Low process headroom in the agent workspace")
         } else if self.io_pressure > 15. {
             Some("Storage busy")
         } else {
@@ -39,22 +43,19 @@ impl Metrics {
         let host = self.mem_free.saturating_sub(512 * MIB);
         let memory_jobs = host.min(self.build_memory.unwrap_or(host)) / (768 * MIB);
         let cpu_jobs = self.cores.saturating_sub(1);
-        cpu_jobs.min(memory_jobs as usize).clamp(1, 16)
+        let threads = self.build_tasks.map_or(16, |n| (n / 12) as usize);
+        let quota = self.build_millicores.map_or(16, |m| m / 1000);
+        let slots = cpu_jobs.min(memory_jobs as usize).min(threads).min(quota);
+        if self.memory_pressure > 2. || self.io_pressure > 5. {
+            slots.div_ceil(2).clamp(1, 8)
+        } else {
+            slots.clamp(1, 16)
+        }
     }
 }
 
 fn read(path: &str) -> String {
     fs::read_to_string(path).unwrap_or_default()
-}
-fn pressure(path: &str) -> f64 {
-    read(path)
-        .lines()
-        .find(|line| line.starts_with("full "))
-        .and_then(|l| {
-            l.split_whitespace()
-                .find_map(|s| s.strip_prefix("avg10=")?.parse().ok())
-        })
-        .unwrap_or(0.)
 }
 fn disk(path: &Path) -> (u64, u64) {
     let Ok(stat) = rustix::fs::statvfs(path) else {
@@ -71,6 +72,14 @@ pub struct Sampler {
 
 impl Sampler {
     pub fn measure(&mut self, workspace: &Path) -> Metrics {
+        self.collect(workspace, Limits::worker())
+    }
+
+    pub(crate) fn measure_worker(&mut self, workspace: &Path) -> Metrics {
+        self.collect(workspace, Limits::current())
+    }
+
+    fn collect(&mut self, workspace: &Path, worker: Limits) -> Metrics {
         let mem = read("/proc/meminfo");
         let bytes = |key| {
             mem.lines()
@@ -92,7 +101,9 @@ impl Sampler {
                 .max(1),
             mem_total: bytes("MemTotal:"),
             mem_free: bytes("MemAvailable:"),
-            build_memory: super::capacity::available(),
+            build_memory: worker.memory,
+            build_tasks: worker.tasks,
+            build_millicores: worker.millicores,
             disk_total,
             disk_free,
             host_free: disk(Path::new("/")).1,
@@ -106,8 +117,9 @@ impl Sampler {
                 .next()
                 .and_then(|v| v.parse().ok())
                 .unwrap_or(0),
-            memory_pressure: pressure("/proc/pressure/memory"),
-            io_pressure: pressure("/proc/pressure/io"),
+            memory_pressure: pressure(Path::new("/proc/pressure/memory"))
+                .max(worker.memory_pressure),
+            io_pressure: pressure(Path::new("/proc/pressure/io")).max(worker.io_pressure),
             ..Default::default()
         };
         // Aggregate only non-loopback interfaces visible to this workspace.

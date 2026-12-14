@@ -1,0 +1,69 @@
+use serde_json::{Value, json};
+use std::{
+    io::Write,
+    path::Path,
+    process::{Command, Output, Stdio},
+};
+
+fn run(cwd: &Path, args: &[&str], plan: Value) -> Output {
+    let mut child = Command::new(env!("CARGO_BIN_EXE_aos"))
+        .current_dir(cwd)
+        .arg("run")
+        .args(args)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(plan.to_string().as_bytes())
+        .unwrap();
+    child.wait_with_output().unwrap()
+}
+
+#[test]
+fn preview_never_runs_commands_and_execution_respects_restrictions() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    let plan = json!({"parallelism":8,"steps":[
+        {"id":"a","argv":["touch","actual"],"exclusive":"build-output"},
+        {"id":"b","argv":["sh","-c","printf %s \"$GOMAXPROCS\""],"threads":1,"exclusive":"build-output"},
+        {"id":"c","argv":["test","-f","actual"],"after":["a","b"]}
+    ]});
+    let preview = run(dir, &["--plan"], plan.clone());
+    assert!(preview.status.success());
+    let result: Value = serde_json::from_slice(&preview.stdout).unwrap();
+    assert_eq!(result["waves"], json!([["a"], ["b"], ["c"]]));
+    assert!(!dir.join("actual").exists());
+    for args in [vec!["--plan", "--apply"], vec!["--dry-run"]] {
+        assert!(!run(dir, &args, plan.clone()).status.success());
+        assert!(!dir.join("actual").exists());
+    }
+    let output = run(dir, &[], plan);
+    assert!(output.status.success());
+    let actual: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(actual["steps"][1]["stdout"], "1");
+    assert_eq!(actual["peak_parallelism"], 1);
+    assert!(dir.join("actual").is_file());
+}
+
+#[test]
+fn invalid_reservation_on_a_later_step_does_not_run_first_step() {
+    let dir = tempfile::tempdir().unwrap();
+    for invalid in [
+        json!({"threads":0}),
+        json!({"memory_mib":0}),
+        json!({"exclusive":"group/name"}),
+    ] {
+        let mut step = json!({"id":"b","argv":["true"]});
+        step.as_object_mut()
+            .unwrap()
+            .extend(invalid.as_object().unwrap().clone());
+        let plan = json!({"steps":[{"id":"a","argv":["touch","effect"]},step]});
+        assert!(!run(dir.path(), &[], plan).status.success());
+        assert!(!dir.path().join("effect").exists());
+    }
+}

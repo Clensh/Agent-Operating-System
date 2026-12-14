@@ -106,6 +106,14 @@ impl Store {
         Ok(job)
     }
 
+    pub(super) fn waiting(&self) -> Result<bool> {
+        Ok(self.0.query_row(
+            "SELECT EXISTS(SELECT 1 FROM jobs WHERE state='queued')",
+            [],
+            |r| r.get(0),
+        )?)
+    }
+
     pub fn claim(&mut self, heavy: bool) -> Result<Option<Job>> {
         let sql = format!("UPDATE jobs SET state='running', started=unixepoch()
             WHERE rowid=(SELECT rowid FROM jobs WHERE state='queued' AND (? OR task IN (?,?))
