@@ -1,7 +1,7 @@
 //! Only explicit verification tasks become processes. Keep user-supplied
 //! project names out of argument lists and cap compiler parallelism.
 use super::Task;
-use anyhow::{Result, bail, ensure};
+use anyhow::{Context, Result, bail, ensure};
 use std::path::Path;
 use tokio::process::Command;
 
@@ -11,7 +11,18 @@ pub(super) fn plan(task: Task, root: &Path, slots: usize) -> Result<Vec<Command>
         cmd.args(args);
         cmd
     };
-    let slots = slots.min(crate::system::build_cap()).to_string();
+    let slots = slots.min(crate::system::build_cap()).max(1).to_string();
+    let check = |args: &[&str]| {
+        let spec = task.check().context("unknown runner")?;
+        ensure!(
+            spec.detected(root),
+            "No matching project files for {}",
+            spec.label
+        );
+        let mut cmd = Command::new(spec.command);
+        cmd.args(args).env("CI", "true");
+        Ok::<_, anyhow::Error>(cmd)
+    };
     Ok(match task {
         Task::CheckDiff => vec![
             git(&["diff", "--check", "--no-ext-diff", "--no-textconv", "--"]),
@@ -41,16 +52,20 @@ pub(super) fn plan(task: Task, root: &Path, slots: usize) -> Result<Vec<Command>
                 .env("CARGO_TERM_COLOR", "never");
             vec![cmd]
         }
-        Task::TestPython => {
+        Task::TestPython | Task::TestPytest => {
             let local = root.join(".venv/bin/python");
             let mut cmd = if local.is_file() {
                 Command::new(local)
             } else {
                 Command::new("python3")
             };
-            cmd.args(["-B", "-m", "unittest", "discover"]);
-            if root.join("tests").is_dir() {
-                cmd.args(["-s", "tests"]);
+            if task == Task::TestPytest {
+                cmd.args(["-B", "-m", "pytest", "-q", "-p", "no:cacheprovider"]);
+            } else {
+                cmd.args(["-B", "-m", "unittest", "discover"]);
+                if root.join("tests").is_dir() {
+                    cmd.args(["-s", "tests"]);
+                }
             }
             vec![cmd]
         }
@@ -64,6 +79,73 @@ pub(super) fn plan(task: Task, root: &Path, slots: usize) -> Result<Vec<Command>
                 .env("CI", "true")
                 .env("npm_config_update_notifier", "false")
                 .env("npm_config_jobs", &slots);
+            vec![cmd]
+        }
+        Task::TestNode => vec![check(&["--test", &format!("--test-concurrency={slots}")])?],
+        Task::TestGo => {
+            let mut cmd = check(&["test", "-p", &slots, "./..."])?;
+            cmd.env("GOTOOLCHAIN", "local")
+                .env("GOPROXY", "off")
+                .env("GOMAXPROCS", &slots);
+            vec![cmd]
+        }
+        Task::TestCmake => {
+            let mut test = Command::new("ctest");
+            test.args([
+                "--test-dir",
+                "build",
+                "--no-tests=error",
+                "--output-on-failure",
+                "-j",
+                &slots,
+            ]);
+            vec![
+                check(&["-S", ".", "-B", "build"])?,
+                check(&["--build", "build", "--parallel", &slots])?,
+                test,
+            ]
+        }
+        Task::TestDotnet => {
+            let mut cmd = check(&[
+                "test",
+                "--no-restore",
+                "--nologo",
+                &format!("-maxcpucount:{slots}"),
+            ])?;
+            cmd.env("DOTNET_CLI_TELEMETRY_OPTOUT", "1")
+                .env("DOTNET_PROCESSOR_COUNT", &slots);
+            vec![cmd]
+        }
+        Task::TestMaven => {
+            let mut cmd = check(&["--offline", "--batch-mode", "-DfailIfNoTests=true", "test"])?;
+            cmd.env("MAVEN_OPTS", format!("-XX:ActiveProcessorCount={slots}"));
+            vec![cmd]
+        }
+        Task::TestRuby => vec![check(&["test"])?],
+        Task::TestPhp => {
+            if root.join("vendor/bin/phpunit").is_file() {
+                vec![check(&["vendor/bin/phpunit", "--do-not-cache-result"])?]
+            } else {
+                ensure!(
+                    task.check().is_some_and(|c| c.detected(root)),
+                    "PHPUnit needs a configuration or vendor/bin/phpunit"
+                );
+                let mut cmd = Command::new("phpunit");
+                cmd.arg("--do-not-cache-result");
+                vec![cmd]
+            }
+        }
+        Task::TestSwift => vec![check(&[
+            "test",
+            "--disable-automatic-resolution",
+            "--jobs",
+            &slots,
+        ])?],
+        Task::TestZig => vec![check(&["build", "test", &format!("-j{slots}")])?],
+        Task::TestElixir => {
+            let mut cmd = check(&["test", "--max-cases", &slots])?;
+            cmd.env("MIX_ENV", "test")
+                .env("ERL_FLAGS", format!("+S {slots}"));
             vec![cmd]
         }
         Task::Unsupported => bail!("This check requires a different Agent OS release."),

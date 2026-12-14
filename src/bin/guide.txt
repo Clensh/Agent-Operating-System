@@ -1,0 +1,26 @@
+Agent OS · terminal examples
+
+Read several things in one request. Results are ordered. Check each error.
+aos batch <<'JSON'
+{"calls":[{"tool":"project_map"},{"tool":"git_state"},{"tool":"find_files","arguments":{"query":"main"}}]}
+JSON
+
+Run finite commands on trusted code. Steps without dependencies can overlap.
+Use explicit argument arrays. Environment variables and shell syntax are literal.
+aos run <<'JSON'
+{"steps":[{"id":"status","argv":["git","status","--short"]},{"id":"diff","argv":["git","diff","--check"]},{"id":"tests","argv":["cargo","test","--locked"],"after":["diff"],"timeout_ms":120000}]}
+JSON
+
+Use aos context PATH to find the original SHA-256. Preview first. Use --apply for a write.
+aos edit <<'JSON'
+{"path":"src/main.rs","expected_sha256":"REPLACE_WITH_FILE_DIGEST","changes":[{"old":"old_name()","new":"new_name()"}]}
+JSON
+
+aos capabilities                     List available commands and supported test runners
+aos check RUNNER --expect SHA256     Require matching Git inputs before and after the test
+aos wait UUID 120                    Follow a queued check for two minutes
+aos evidence                         Compare the last results with current files
+aos desktop --help                   Control the shared on-demand desktop
+aos browser --help                   Test an isolated Firefox session
+aos update status                    Inspect signed release and component status
+aos --help                           Show all commands

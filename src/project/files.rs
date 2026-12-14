@@ -23,6 +23,7 @@ pub fn visible_path(path: &str) -> bool {
                 part
             };
             !p.is_empty()
+                && !p.starts_with(".aos-edit-")
                 && !p.chars().any(char::is_control)
                 && !matches!(
                     p,

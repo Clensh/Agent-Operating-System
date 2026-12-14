@@ -7,7 +7,7 @@ use anyhow::{Result, ensure};
 use serde_json::{Value, json};
 use std::io::{BufRead, Read, Write};
 
-const MAX_REQUEST: u64 = 128 * 1024;
+pub const MAX_REQUEST: u64 = 128 * 1024;
 const CURRENT: &str = "2026-07-28";
 const LEGACY: [&str; 4] = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
 
@@ -38,7 +38,8 @@ fn dispatch(tools: &mut Toolset, message: Value) -> Option<Value> {
             } else {
                 LEGACY[0]
             };
-            json!({"protocolVersion":version,"capabilities":caps,"serverInfo":server})
+            json!({"protocolVersion":version,"capabilities":caps,"serverInfo":server,
+                "instructions":"Call workspace_capabilities for available commands and checks. Use batch for independent reads, trace_symbols for related names. For terminal actions and guarded edits see aos guide."})
         }
         "server/discover" => json!({"supportedVersions":[CURRENT],"capabilities":caps}),
         "ping" => json!({}),

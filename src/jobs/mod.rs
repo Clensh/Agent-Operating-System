@@ -16,37 +16,9 @@ use std::os::unix::net::UnixDatagram;
 pub use store::Store;
 pub use verification::Report;
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Task {
-    CheckDiff,
-    VerifyGit,
-    TestRust,
-    TestPython,
-    TestNpm,
-    Map,
-    // Preserve access to history from a newer release. Never accept or run it.
-    #[serde(skip_deserializing)]
-    Unsupported,
-}
-
-impl Task {
-    pub fn name(self) -> &'static str {
-        match self {
-            Self::CheckDiff => "check_diff",
-            Self::VerifyGit => "verify_git",
-            Self::TestRust => "test_rust",
-            Self::TestPython => "test_python",
-            Self::TestNpm => "test_npm",
-            Self::Map => "map",
-            Self::Unsupported => "unsupported",
-        }
-    }
-
-    pub fn is_test(self) -> bool {
-        matches!(self, Self::TestRust | Self::TestPython | Self::TestNpm)
-    }
-}
+mod checks;
+pub(crate) use checks::CHECKS;
+pub use checks::Task;
 
 #[derive(Debug, Serialize)]
 pub struct Job {

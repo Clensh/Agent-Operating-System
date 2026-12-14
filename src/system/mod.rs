@@ -1,7 +1,10 @@
+mod capabilities;
 mod capacity;
+pub use capabilities::capabilities;
 mod metrics;
 pub(crate) use capacity::build_cap;
 pub mod t3;
+pub mod terminal;
 pub use metrics::{Metrics, Sampler};
 use std::path::PathBuf;
 
@@ -34,6 +37,17 @@ impl Paths {
 
     pub fn database(&self) -> PathBuf {
         self.data.join("jobs.db")
+    }
+    pub fn desktop_state(&self) -> &'static str {
+        if self.run.join("rfb.sock").exists() && self.run.join("desktop.ready").exists() {
+            "running"
+        } else if self.run.join("desktop.requested").exists() {
+            "starting"
+        } else if self.run.join("desktop.failed").exists() {
+            "failed"
+        } else {
+            "off"
+        }
     }
     pub fn draining(&self) -> bool {
         self.config.join("drain").try_exists().unwrap_or(true)

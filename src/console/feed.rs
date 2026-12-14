@@ -39,15 +39,7 @@ fn sample(paths: &Paths, m: crate::system::Metrics) -> Value {
     };
     let versions = load("providers.json").unwrap_or(Value::Null);
     let runtime = &paths.run;
-    let desktop = if runtime.join("rfb.sock").exists() && runtime.join("desktop.ready").exists() {
-        "running"
-    } else if runtime.join("desktop.requested").exists() {
-        "starting"
-    } else if runtime.join("desktop.failed").exists() {
-        "failed"
-    } else {
-        "off"
-    };
+    let desktop = paths.desktop_state();
     json!({
         "version":VERSION,"at":now(),"metrics":m,"restriction":m.restriction(),
         "desktop":desktop,"worker":runtime.join("wakeup.sock").exists(),

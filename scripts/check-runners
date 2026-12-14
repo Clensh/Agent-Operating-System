@@ -1,0 +1,84 @@
+#!/usr/bin/env python3
+"""Exercise real compilers and a real worker using disposable projects and queue."""
+
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+from qa.programs import FIXTURES
+
+
+def check(home, binary, names):
+    runtime = home / "runtime"
+    runtime.mkdir()
+    env = {
+        "PATH": os.environ["PATH"],
+        "LANG": "C.UTF-8",
+        "HOME": str(home),
+        "CARGO_BUILD_JOBS": "1",
+        "AOS_DATA": str(runtime),
+        "AOS_RUNTIME": str(runtime),
+        "AOS_CONFIG": str(runtime),
+        "DOTNET_GENERATE_ASPNET_CERTIFICATE": "false",
+        "DOTNET_NOLOGO": "1",
+        "GIT_CONFIG_GLOBAL": "/dev/null",
+        "GIT_CONFIG_NOSYSTEM": "1",
+        "DOTNET_CLI_TELEMETRY_OPTOUT": "1",
+        "DOTNET_CLI_USE_MSBUILD_SERVER": "0",
+        "UseSharedCompilation": "false",
+        "GOMAXPROCS": "1",
+    }
+    worker = subprocess.Popen([binary.with_name("aos-worker")], env=env, cwd=home)
+    try:
+        until = time.monotonic() + 8
+        while not (runtime / "wakeup.sock").is_socket():
+            if time.monotonic() > until or worker.poll() is not None:
+                raise RuntimeError("worker unavailable")
+            time.sleep(0.025)
+        for name in names:
+            project = home / "Projects" / name
+            project.mkdir(parents=True)
+            for path, body in FIXTURES[name].items():
+                file = project / path
+                file.parent.mkdir(parents=True, exist_ok=True)
+                file.write_text(body)
+            (project / ".gitignore").write_text("bin/\nobj/\ntarget/\nbuild/\n__pycache__/\n")
+
+            def command(*args, cwd=project):
+                return subprocess.check_output(args, cwd=cwd, env=env, timeout=160)
+
+            def aos(*args):
+                return json.loads(command(binary, *args))
+
+            if name == "rust":
+                command("cargo", "generate-lockfile", "--offline")
+            if name == "dotnet":
+                command("dotnet", "restore")
+            command("git", "init", "-q")
+            command("git", "add", ".")
+            digest = aos("fingerprint")["sha256"]
+            job = aos("check", name, "--expect", digest)
+            try:
+                result = aos("wait", job["id"], "145")
+            except subprocess.CalledProcessError:
+                print(aos("job", job["id"])["output"], file=sys.stderr)
+                raise
+            assert result["verified_sha256"] == digest
+            assert aos("evidence")["tests"][0]["matches_current"]
+            if name == "dotnet":
+                assert "C# probe passed" in result["output"], "no .NET test executed"
+            print(name, "passed", result["elapsed_ms"], "ms", flush=True)
+    finally:
+        worker.terminate()
+        worker.wait(timeout=5)
+
+
+if __name__ == "__main__":
+    if os.getuid() == 0:
+        sys.exit("Run as the workstation user.")
+    with tempfile.TemporaryDirectory(prefix=".aos-runners-", dir=Path.home()) as tmp:
+        check(Path(tmp), Path(sys.argv[1]).resolve(), sys.argv[2:] or FIXTURES.keys())

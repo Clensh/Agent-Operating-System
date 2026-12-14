@@ -1,4 +1,5 @@
 adwaita-icon-theme
+arc-theme
 btrfs-progs
 bubblewrap
 ca-certificates
@@ -6,6 +7,7 @@ curl
 dbus-x11
 fd-find
 fonts-dejavu-core
+fonts-inter
 fonts-liberation
 g++
 gcc
@@ -36,6 +38,7 @@ x11-utils
 x11-xserver-utils
 xauth
 xdg-utils
+xfce4-appfinder
 xfce4-panel
 xfce4-session
 xfce4-settings

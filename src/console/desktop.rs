@@ -10,7 +10,7 @@ use axum::{
 };
 use serde::Deserialize;
 use serde_json::json;
-use std::{fs, path::PathBuf};
+use std::path::PathBuf;
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::UnixStream,
@@ -41,10 +41,7 @@ pub(super) async fn control(State(app): State<App>, Json(req): Json<Control>) ->
             if app.paths.draining() {
                 return Err(Error(Code::CONFLICT, "Maintenance pending."));
             }
-            if !request.exists() {
-                let _ = fs::remove_file(run.join("desktop.failed"));
-                fs::File::create_new(request).map_err(|_| Error::busy())?;
-            }
+            app.paths.request_desktop(true).map_err(|_| Error::busy())?;
         }
         Action::Stop => {
             if !req.confirmed {
@@ -53,9 +50,9 @@ pub(super) async fn control(State(app): State<App>, Json(req): Json<Control>) ->
                     "Confirm closing all desktop applications.",
                 ));
             }
-            if request.exists() {
-                fs::remove_file(request).map_err(|_| Error::busy())?
-            }
+            app.paths
+                .request_desktop(false)
+                .map_err(|_| Error::busy())?;
         }
         Action::Attach => {
             if !request.exists() || !run.join("desktop.ready").exists() {

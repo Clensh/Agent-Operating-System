@@ -15,7 +15,16 @@ pub fn definitions() -> Vec<Value> {
         "refresh":refresh,"directory":scoped["directory"],"cursor":scoped["cursor"],
         "limit":{"type":"integer","minimum":1,"maximum":TRACE_FILES,"default":12}
     });
+    let batch = json!({
+        "refresh":refresh,
+        "calls":{"type":"array","minItems":1,"maxItems":super::batch::MAX_CALLS,
+          "items":{"type":"object","required":["tool"],"additionalProperties":false,
+            "properties":{"tool":{"type":"string","maxLength":64},"arguments":{"type":"object"}}}}
+    });
     [
+        ("workspace_capabilities","Discover available OS commands, programming languages, resource limits, desktop state and project checks. Works outside a repository. No programs are launched.",json!({}),json!([])),
+        ("batch","Combine 1–16 independent Agent OS reads in one call. Supply calls with tool and optional arguments. Shares inventory, coalesces duplicates and returns one result or error per input in order. Files can change between reads. No nested batches, writes or shell commands.",batch,json!(["calls"])),
+        ("file_outline","List declarations, scopes and line numbers for a file. Check the parser and follow next as offset with expected_sha256. Lexical fallback is incomplete.",json!({"path":{"type":"string"},"refresh":refresh,"limit":limit,"offset":{"type":"integer","minimum":0},"expected_sha256":{"type":"string","pattern":"^[a-f0-9]{64}$"}}),json!(["path"])),
         ("project_map","Count files by folder and extension, locate manifests and entrypoints in this Git workspace.",json!({"refresh":refresh}),json!([])),
         ("directory_tree","Page through immediate children and descendant counts. Pass next back as cursor with the same path.",json!({"path":{"type":"string"},"cursor":{"type":"string"},"limit":limit,"refresh":refresh}),json!([])),
         ("find_files","Rank filenames and paths by case-insensitive substring. Generated and private paths are filtered.",common.clone(),json!(["query"])),

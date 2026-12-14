@@ -120,3 +120,30 @@ fn path_replacement_invalidates_a_cursor_even_when_its_next_offset_is_unchanged(
     fs::rename(root.join("a"), root.join("b")).unwrap();
     assert!(tools.call("search_code", &args).is_err());
 }
+
+#[test]
+fn outline_pages_are_bound_to_the_source_hash() {
+    use serde_json::json;
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    support::git(dir, &["init", "-q"]);
+    let file = dir.join("reader.rs");
+    std::fs::write(&file, "pub fn first() {}\npub fn next() {}\n").unwrap();
+    let mut tools = agent_os::tools::Toolset::new(dir.into());
+    let first = tools
+        .call("file_outline", &json!({"path":"reader.rs","limit":1}))
+        .unwrap();
+    assert_eq!(first["symbols"][0]["name"], "first");
+    let request =
+        json!({"path":"reader.rs","offset":first["next"],"expected_sha256":first["sha256"]});
+    let next = tools.call("file_outline", &request).unwrap();
+    assert_eq!(next["symbols"][0]["name"], "next");
+    assert!(next["next"].is_null());
+    std::fs::write(&file, "pub fn changed() {}\n").unwrap();
+    assert!(tools.call("file_outline", &request).is_err());
+    assert!(
+        tools
+            .call("file_outline", &json!({"path":"reader.rs","offset":1}))
+            .is_err()
+    );
+}

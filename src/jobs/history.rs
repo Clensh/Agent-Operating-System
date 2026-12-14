@@ -64,8 +64,8 @@ impl Store {
             WHERE project=? AND task=? ORDER BY rowid DESC LIMIT 1",
             SUMMARY
         ))?;
-        for task in [Task::TestRust, Task::TestPython, Task::TestNpm] {
-            if let Some(job) = stmt.query_map((project, task.name()), read)?.next() {
+        for check in super::CHECKS {
+            if let Some(job) = stmt.query_map((project, check.name), read)?.next() {
                 jobs.push(job?);
             }
         }

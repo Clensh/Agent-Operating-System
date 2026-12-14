@@ -2,6 +2,7 @@
 mod checkout;
 mod context;
 mod delta;
+mod edit;
 mod excerpt;
 mod files;
 mod fingerprint;
@@ -9,6 +10,7 @@ mod git;
 mod history;
 mod index;
 mod names;
+mod outline;
 mod process;
 mod scan;
 mod search;

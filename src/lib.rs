@@ -3,8 +3,10 @@
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 pub mod project;
 
+mod command;
 pub mod console;
 pub mod jobs;
 pub mod protocol;
+pub mod run;
 pub mod system;
 pub mod tools;

@@ -1,0 +1,82 @@
+//! Describe the current account without invoking project or vendor binaries.
+//! Keep environment variables, credential locations and arbitrary PATH entries private.
+use super::{Paths, build_cap};
+use crate::{
+    VERSION,
+    jobs::{CHECKS, Task},
+};
+use serde_json::{Value, json};
+use std::{
+    env,
+    os::unix::fs::PermissionsExt,
+    path::{Path, PathBuf},
+};
+
+const GROUPS: &[(&str, &str)] = &[
+    ("source", "git git-lfs gh rg fd fzf bat ctags diff patch"),
+    (
+        "data",
+        "jq yq sqlite3 xmllint xmlstarlet pdftotext tesseract file",
+    ),
+    (
+        "build",
+        "make cmake ninja pkg-config cc gcc g++ clang clang++ clang-format gdb",
+    ),
+    (
+        "languages",
+        "rustc cargo rustfmt cargo-clippy python3 uv pip pytest go gofmt node npm npx pnpm yarn bun deno tsc java javac mvn gradle kotlinc dotnet ruby bundle rake php composer phpunit lua perl swift zig elixir mix",
+    ),
+    (
+        "shell",
+        "bash zsh shellcheck tmux curl wget rsync tar zip unzip zstd ssh scp",
+    ),
+    (
+        "workspace",
+        "aos t3 codex claude firefox-esr xdotool wmctrl maim",
+    ),
+];
+
+fn executable(path: &Path) -> bool {
+    path.metadata()
+        .is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+}
+
+pub fn capabilities(root: &Path) -> Value {
+    let path: Vec<PathBuf> = env::split_paths(&env::var_os("PATH").unwrap_or_default())
+        .filter(|p| p.is_absolute())
+        .take(64)
+        .collect();
+    let installed = |name: &str| path.iter().any(|dir| executable(&dir.join(name)));
+    let mut commands = json!({});
+    for (group, names) in GROUPS {
+        commands[group] = json!(
+            names
+                .split_whitespace()
+                .filter(|n| installed(n))
+                .collect::<Vec<_>>()
+        );
+    }
+    let checks: Vec<_> = CHECKS
+        .iter()
+        .map(|check| {
+            let local = |name| executable(&root.join(".venv/bin").join(name));
+            let present = match check.task {
+                Task::TestPython => local("python") || installed("python3"),
+                Task::TestPytest if local("python") => local("pytest"),
+                Task::TestCmake => installed("cmake") && installed("ctest"),
+                _ => installed(check.command),
+            };
+            json!({"task":check.name, "runner":check.name.trim_start_matches("test_"),
+            "label":check.label,"requires":check.command,"installed":present,
+            "detected":check.detected(root)})
+        })
+        .collect();
+    let paths = Paths::from_env();
+    json!({
+        "version": VERSION, "commands": commands, "checks":checks, "build_slots":build_cap(),
+        "read_tools":crate::tools::definitions().iter().map(|d|&d["name"]).collect::<Vec<_>>(),
+        "desktop":paths.desktop_state(), "queue":paths.run.join("wakeup.sock").exists(),
+        "maintenance": paths.draining(),
+        "usage":"aos guide for examples. Use batch for independent reads. Use the approved terminal for aos run, edit, check, desktop and browser. Detected checks are file hints. Dependencies and test coverage still need verification."
+    })
+}

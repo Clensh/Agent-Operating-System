@@ -1,0 +1,121 @@
+//! Shared execution boundary for finite terminal steps and durable checks.
+use anyhow::{Context, Result};
+use rustix::process::{Pid, Signal, kill_process_group};
+use serde::Serialize;
+use std::{
+    future::Future,
+    path::Path,
+    process::Stdio,
+    time::{Duration, Instant},
+};
+use tokio::{
+    io::{AsyncRead, AsyncReadExt},
+    process::Command,
+    time,
+};
+
+#[derive(Serialize)]
+pub(crate) struct Output {
+    pub ok: bool,
+    code: Option<i32>,
+    pub reason: String,
+    pub stdout: String,
+    pub stderr: String,
+    clipped: bool,
+    elapsed_ms: u128,
+}
+
+// Keep the first diagnostic and the end of a failure, even for long builds.
+// Always drain the pipes so the command can make progress after the limit.
+async fn collect(mut pipe: impl AsyncRead + Unpin) -> std::io::Result<(String, bool)> {
+    const HALF: usize = 4096;
+    let mut buf = [0; HALF];
+    let mut data = Vec::with_capacity(HALF * 2);
+    let mut clipped = false;
+    loop {
+        let n = pipe.read(&mut buf).await?;
+        if n == 0 {
+            break;
+        }
+        if data.len() + n > HALF * 2 {
+            let removed = data.len() + n - HALF * 2;
+            data.drain(HALF..HALF + removed);
+            clipped = true;
+        }
+        data.extend_from_slice(&buf[..n]);
+    }
+    let text = if clipped {
+        format!(
+            "{}\n[output truncated]\n{}",
+            String::from_utf8_lossy(&data[..HALF]),
+            String::from_utf8_lossy(&data[HALF..])
+        )
+    } else {
+        String::from_utf8_lossy(&data).into_owned()
+    };
+    Ok((text, clipped))
+}
+
+// Also fire if the enclosing CLI future is cancelled by an interrupt.
+struct Group(Pid);
+impl Drop for Group {
+    fn drop(&mut self) {
+        let _ = kill_process_group(self.0, Signal::KILL);
+    }
+}
+
+pub(crate) async fn step(
+    mut command: Command,
+    root: &Path,
+    limit: Duration,
+    cancel: impl Future<Output = ()>,
+) -> Result<Output> {
+    let start = Instant::now();
+    let mut child = command
+        .current_dir(root)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true)
+        .process_group(0)
+        .spawn()
+        .context("could not start task")?;
+    let group =
+        Group(Pid::from_raw(child.id().context("missing pid")? as i32).context("invalid pid")?);
+    let mut stdout = tokio::spawn(collect(child.stdout.take().unwrap()));
+    let mut stderr = tokio::spawn(collect(child.stderr.take().unwrap()));
+    let (ok, code, reason) = tokio::select! {
+        result=child.wait() => {
+            let status=result?;
+            (status.success(),status.code(),status.to_string())
+        },
+        _=time::sleep(limit) => (false,None,"Time limit exceeded".into()),
+        _=cancel => (false,None,"Cancelled".into()),
+    };
+    drop(group);
+    let _ = child.wait().await;
+    let logs = time::timeout(Duration::from_millis(500), async {
+        tokio::join!(&mut stdout, &mut stderr)
+    })
+    .await;
+    let ((stdout, a), (stderr, b)) = match logs {
+        Ok((a, b)) => (a??, b??),
+        Err(_) => {
+            stdout.abort();
+            stderr.abort();
+            (
+                ("Log pipes remained open".into(), true),
+                (String::new(), true),
+            )
+        }
+    };
+    Ok(Output {
+        ok,
+        code,
+        reason,
+        stdout,
+        stderr,
+        clipped: a || b,
+        elapsed_ms: start.elapsed().as_millis(),
+    })
+}

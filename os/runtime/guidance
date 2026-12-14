@@ -1,0 +1,12 @@
+#!/bin/bash
+# New sessions receive current, signed tips. Never replace a user's own files.
+set -eu
+umask 077
+here=$(dirname "$0")
+for target in .codex/AGENTS.md .claude/CLAUDE.md; do
+    dest=$HOME/$target
+    if [[ ! -e "$dest" && ! -L "$dest" ]]; then
+        mkdir -p "$(dirname "$dest")"
+        ln -sT "$here/instructions.md" "$dest"
+    fi
+done

@@ -3,13 +3,38 @@ use anyhow::{Result, ensure};
 use serde::Serialize;
 use std::{collections::BTreeMap, fs::File, path::Path, time::Instant};
 
-const ENTRIES: &[&str] = &[
+pub(super) const MANIFESTS: &[&str] = &[
     "Cargo.toml",
     "package.json",
     "pyproject.toml",
     "go.mod",
     "Makefile",
     "Dockerfile",
+    "go.work",
+    "pom.xml",
+    "build.gradle",
+    "build.gradle.kts",
+    "settings.gradle.kts",
+    "CMakeLists.txt",
+    "meson.build",
+    "composer.json",
+    "Gemfile",
+    "Rakefile",
+    "Package.swift",
+    "build.zig",
+    "mix.exs",
+    "deno.json",
+    "tsconfig.json",
+    "requirements.txt",
+    "setup.py",
+    "global.json",
+    "Directory.Build.props",
+    "pubspec.yaml",
+    "Cargo.lock",
+    "pnpm-workspace.yaml",
+    "dune-project",
+];
+const ENTRIES: &[&str] = &[
     "README.md",
     "main.rs",
     "main.py",
@@ -88,7 +113,10 @@ impl Index {
                 .filter(|e| e.len() <= 16)
                 .unwrap_or("other");
             *exts.entry(ext).or_default() += 1;
-            if ENTRIES.contains(&name) {
+            if ENTRIES.contains(&name)
+                || MANIFESTS.contains(&name)
+                || matches!(ext, "csproj" | "sln" | "slnx" | "fsproj" | "vbproj")
+            {
                 entries.push(path.clone());
             }
         }

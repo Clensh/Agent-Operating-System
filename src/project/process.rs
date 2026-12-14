@@ -54,9 +54,18 @@ pub(super) fn capture(
     max: usize,
     limit: Duration,
 ) -> Result<(ExitStatus, Vec<u8>)> {
+    capture_input(command, Stdio::null(), max, limit)
+}
+
+pub(super) fn capture_input(
+    command: &mut Command,
+    input: Stdio,
+    max: usize,
+    limit: Duration,
+) -> Result<(ExitStatus, Vec<u8>)> {
     let mut child = command
         .process_group(0)
-        .stdin(Stdio::null())
+        .stdin(input)
         .stderr(Stdio::null())
         .stdout(Stdio::piped())
         .spawn()

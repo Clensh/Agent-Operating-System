@@ -5,7 +5,7 @@ use crate::system::Paths;
 use anyhow::{Context, Result, bail, ensure};
 use std::{thread, time::Duration};
 
-pub const HELP: &str = "  aos check <map|diff|git|rust|python|npm> [--id UUID] [--expect SHA256]
+pub const HELP: &str = "  aos check <map|diff|git|RUNNER> [--id UUID] [--expect SHA256]
   aos jobs
   aos job UUID
   aos wait UUID [SECONDS]
@@ -13,13 +13,14 @@ pub const HELP: &str = "  aos check <map|diff|git|rust|python|npm> [--id UUID] [
 
 fn request(project: String, args: &[String]) -> Result<Submit> {
     let task = match args.first().map(String::as_str) {
-        Some("rust") => Task::TestRust,
-        Some("python") => Task::TestPython,
-        Some("npm") => Task::TestNpm,
         Some("git") => Task::VerifyGit,
         Some("diff") => Task::CheckDiff,
         Some("map") => Task::Map,
-        _ => bail!("choose rust, python, npm, git, diff or map"),
+        other => super::CHECKS
+            .iter()
+            .find(|r| r.name.strip_prefix("test_") == other)
+            .map(|r| r.task)
+            .context("unknown runner, see aos capabilities")?,
     };
     let (mut id, mut expected_sha256) = (None, None);
     for pair in args[1..].chunks(2) {

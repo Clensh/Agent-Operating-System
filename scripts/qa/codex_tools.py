@@ -39,9 +39,25 @@ def fixture(home, env):
 
 
 def exercise(root, call):
+    env = call("workspace_capabilities")
+    assert "git" in env["commands"]["source"] and "batch" in env["read_tools"]
+    pack = call(
+        "batch",
+        calls=[
+            {"tool": "project_map"},
+            {"tool": "read_excerpt", "arguments": {"path": "../ignore"}},
+            {"tool": "find_files", "arguments": {"query": "lib.rs"}},
+            {"tool": "project_map"},
+        ],
+    )
+    m, err, files, repeated = pack["results"]
+    assert pack["unique_calls"] == 3 and m == repeated and m["result"]["files"] == 1
+    assert "error" in err and files["result"]["results"] == ["src/lib.rs"]
     assert call("project_map")["files"] == 1
     assert call("directory_tree")["entries"][0]["path"] == "src"
     path = "src/lib.rs"
+    outline = call("file_outline", path=path)
+    assert outline["symbols"][0]["name"] == "from_private_test_fixture"
     assert call("find_files", query="lib.rs")["results"] == [path]
     query = {"query": "from_private_test_fixture", "directory": "src", "limit": 1}
     symbol = call("find_symbols", **query)

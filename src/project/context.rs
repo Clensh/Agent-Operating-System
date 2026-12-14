@@ -135,17 +135,13 @@ impl Index {
         for parent in Path::new(path).ancestors().skip(1).take(32) {
             for name in [
                 "AGENTS.md",
+                "AGENTS.override.md",
                 "CLAUDE.md",
                 "CONTRIBUTING.md",
-                "Cargo.toml",
-                "package.json",
-                "pyproject.toml",
-                "go.mod",
-                "Makefile",
-                "pom.xml",
-                "build.gradle",
-                "CMakeLists.txt",
-            ] {
+            ]
+            .into_iter()
+            .chain(super::index::MANIFESTS.iter().copied())
+            {
                 let item = parent.join(name).to_string_lossy().to_string();
                 if self.contains(&item) {
                     if name.ends_with(".md") {

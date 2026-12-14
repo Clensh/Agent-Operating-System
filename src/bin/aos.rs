@@ -1,7 +1,23 @@
 use agent_os::{VERSION, protocol, tools::Toolset};
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result, bail, ensure};
 use serde_json::json;
-use std::{env, io};
+use std::{
+    env,
+    io::{self, Read},
+};
+
+fn input() -> Result<serde_json::Value> {
+    let mut bytes = Vec::new();
+    io::stdin()
+        .lock()
+        .take(protocol::MAX_REQUEST + 1)
+        .read_to_end(&mut bytes)?;
+    ensure!(
+        bytes.len() as u64 <= protocol::MAX_REQUEST,
+        "request too large"
+    );
+    serde_json::from_slice(&bytes).context("expected a JSON object on stdin, see aos guide")
+}
 
 fn main() -> Result<()> {
     let mut args = env::args().skip(1);
@@ -12,6 +28,27 @@ fn main() -> Result<()> {
         Toolset::once(env::current_dir()?)
     };
     let (name, params) = match command.as_str() {
+        "capabilities" => ("workspace_capabilities", json!({})),
+        "batch" => ("batch", input()?),
+        "run" => return agent_os::run::terminal(input()?),
+        "desktop" | "browser" => {
+            return agent_os::system::terminal::host(&command, &args.collect::<Vec<_>>());
+        }
+        "edit" => {
+            let apply = match args.next().as_deref() {
+                None => false,
+                Some("--apply") if args.next().is_none() => true,
+                _ => bail!("expected aos edit [--apply]"),
+            };
+            let request = input()?;
+            let index = agent_os::project::Index::load(&env::current_dir()?)?;
+            println!("{}", index.edit(request, apply)?);
+            return Ok(());
+        }
+        "guide" => {
+            print!("{}", include_str!("guide.txt"));
+            return Ok(());
+        }
         "map" => ("project_map", json!({})),
         "tree" => (
             "directory_tree",
@@ -43,6 +80,11 @@ fn main() -> Result<()> {
             )
         }
         "context" => ("file_context", json!({"path":args.next()})),
+        "outline" => (
+            "file_outline",
+            json!({"path":args.next(),
+            "offset":args.next().map(|n|n.parse::<u64>()).transpose()?, "expected_sha256":args.next()}),
+        ),
         "history" => ("git_history", json!({"path":args.next()})),
         "evidence" => ("verification_status", json!({})),
         "fingerprint" => ("git_fingerprint", json!({})),
@@ -99,7 +141,10 @@ fn main() -> Result<()> {
         }
         "-h" | "--help" | "help" => {
             println!(
-                "Agent OS {VERSION} · run from a Git working directory\n  aos map\n  aos tree [DIRECTORY] [CURSOR]\n  aos find TEXT\n  aos grep TEXT [DIRECTORY] [CURSOR]\n  aos read PATH [FIRST_LINE [SHA256]]\n  aos symbols NAME [DIRECTORY] [CURSOR]\n  aos refs NAME [DIRECTORY] [CURSOR]\n  aos trace NAME[,NAME...] [DIRECTORY] [CURSOR]\n  aos context PATH\n  aos history [PATH]\n  aos git\n  aos fingerprint\n  aos evidence\n  aos review\n  aos worktree NAME\n  aos pr\n  aos mcp\n{}",
+                "Agent OS {VERSION} · terminal tools\n  aos guide\n  aos capabilities\n  aos batch < request.json\n  aos run < plan.json\n  aos edit [--apply] < edit.json\n  aos desktop --help\n  aos browser --help"
+            );
+            println!(
+                "Agent OS {VERSION} · run from a Git working directory\n  aos map\n  aos tree [DIRECTORY] [CURSOR]\n  aos find TEXT\n  aos grep TEXT [DIRECTORY] [CURSOR]\n  aos read PATH [FIRST_LINE [SHA256]]\n  aos symbols NAME [DIRECTORY] [CURSOR]\n  aos refs NAME [DIRECTORY] [CURSOR]\n  aos trace NAME[,NAME...] [DIRECTORY] [CURSOR]\n  aos context PATH\n  aos outline PATH [OFFSET SHA256]\n  aos history [PATH]\n  aos git\n  aos fingerprint\n  aos evidence\n  aos review\n  aos worktree NAME\n  aos pr\n  aos mcp\n{}",
                 agent_os::jobs::cli::HELP
             );
             return Ok(());
