@@ -99,6 +99,15 @@ async fn live_logs_are_private_job_scoped_and_unavailable_after_cleanup() {
     assert_eq!(fetch(&path, key).await, (StatusCode::OK, tail.clone()));
     let stale = format!("/api/jobs/{}/log", uuid::Uuid::new_v4());
     assert_eq!(fetch(&stale, key).await.1, Value::Null);
+    // Valid JSON with trailing whitespace tests the byte limit independently
+    // of syntax. A reader must never serve just a valid prefix.
+    let mut bytes = tail.to_string().into_bytes();
+    bytes.resize(64 * 1024, b' ');
+    std::fs::write(&file, &bytes).unwrap();
+    assert_eq!(fetch(&path, key).await.1, tail);
+    bytes.push(b' ');
+    std::fs::write(&file, bytes).unwrap();
+    assert_eq!(fetch(&path, key).await.1, Value::Null);
     std::fs::remove_file(&file).unwrap();
     assert_eq!(fetch(&path, key).await.1, Value::Null);
     let target = root.join("unrelated");

@@ -298,6 +298,10 @@ fn successful_graph_learns_costs_but_never_skips_work_or_owns_the_checkout() {
         .unwrap()
         .unwrap()
         .path();
+    let mut padded = fs::read(&path).unwrap();
+    padded.resize(256 + 3 * 16 + 1, b' ');
+    fs::write(&path, padded).unwrap();
+    assert_eq!(invoke(&["plan"])["priority"], cold["priority"]);
     fs::write(&path, "{").unwrap();
     assert_eq!(invoke(&["plan"])["priority"], cold["priority"]);
     let fresh = invoke(&["run", "--fresh"]);

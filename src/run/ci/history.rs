@@ -1,14 +1,13 @@
 //! Only advisory costs live here. Neither a command nor an outcome is reusable.
 //! Hashing into 256 replaceable slots bounds storage without a daemon or index.
-use super::{cache, manifest::Pipeline};
-use crate::{project::files, system::Paths};
+use super::{cache, manifest::Pipeline, records};
+use crate::system::Paths;
 use anyhow::{Result, ensure};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::{
     cell::RefCell,
-    io::Read,
     path::{Path, PathBuf},
 };
 
@@ -69,12 +68,9 @@ impl History {
     }
 
     pub fn read(&self, key: &str, len: usize) -> Result<Record> {
-        let file = files::open_relative(&files::directory(&self.dir)?, &key[..2], false)?;
-        let meta = file.metadata()?;
         // A duration, an optional sorted group index and JSON separators.
         let limit = 256 + len as u64 * 16;
-        ensure!(meta.is_file() && meta.len() <= limit, "invalid timing file");
-        let record: Record = serde_json::from_reader(file.take(limit + 1))?;
+        let record: Record = records::read(&self.dir, &key[..2], limit)?;
         ensure!(
             record.key == key
                 && record.costs_ms.len() == len
@@ -146,9 +142,7 @@ impl History {
         }
         let dir = cache::storage(&self.dir, root)?;
         for record in self.staged.take() {
-            let mut pending = tempfile::NamedTempFile::new_in(&dir)?;
-            serde_json::to_writer(&mut pending, &record)?;
-            pending.persist(dir.join(&record.key[..2]))?;
+            records::save(&dir, &record.key[..2], &record)?;
         }
         Ok(())
     }

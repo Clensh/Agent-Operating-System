@@ -10,6 +10,7 @@ mod manifest;
 mod prepare;
 mod priority;
 pub(crate) mod progress;
+mod records;
 mod scratch;
 mod select;
 mod suite;

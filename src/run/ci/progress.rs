@@ -3,22 +3,20 @@
 use super::{
     log::{self, Log},
     manifest::Pipeline,
+    records,
 };
-use crate::{
-    project::files,
-    system::{Paths, WorkerMeter, now},
-};
-use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use crate::system::{Paths, WorkerMeter, now};
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{
     cell::{Cell, RefCell},
     fs,
-    io::{Read, Write},
     path::Path,
     time::Duration,
 };
 
 const FILE: &str = "pipeline.json";
+const MAX_BYTES: u64 = 64 * 1024;
 
 #[derive(Serialize, Deserialize)]
 pub(crate) struct Snapshot {
@@ -192,16 +190,6 @@ impl<'a> Progress<'a> {
         }
     }
 
-    fn save(&self, name: &str, value: &impl Serialize) -> bool {
-        let Ok(bytes) = serde_json::to_vec(value) else {
-            return false;
-        };
-        let Ok(mut file) = tempfile::NamedTempFile::new_in(self.dir) else {
-            return false;
-        };
-        file.write_all(&bytes).is_ok() && file.persist(self.dir.join(name)).is_ok()
-    }
-
     pub async fn publish(&self) {
         let mut ticks = 0;
         let mut delay = Duration::from_millis(40);
@@ -215,12 +203,15 @@ impl<'a> Progress<'a> {
                     meter.sample();
                 }
             }
-            let rev = self.log.flush(self.id, |tail| self.save(log::FILE, tail));
+            let rev = self.log.flush(self.id, |tail| {
+                records::save(self.dir, log::FILE, tail).is_ok()
+            });
             if let Some(snapshot) = self.latest.borrow_mut().as_mut()
                 && (self.changed.get() || snapshot.log_revision != rev)
             {
                 snapshot.log_revision = rev;
-                self.changed.set(!self.save(FILE, snapshot));
+                self.changed
+                    .set(records::save(self.dir, FILE, snapshot).is_err());
             }
         }
     }
@@ -243,22 +234,12 @@ impl Drop for Progress<'_> {
     }
 }
 
-fn load<T: DeserializeOwned>(paths: &Paths, name: &str) -> Option<T> {
-    let dir = files::directory(&paths.run).ok()?;
-    let file = files::open_relative(&dir, name, false).ok()?;
-    let meta = file.metadata().ok()?;
-    if !meta.is_file() || meta.len() > 64 * 1024 {
-        return None;
-    }
-    serde_json::from_reader(file.take(64 * 1024 + 1)).ok()
-}
-
 pub(crate) fn read(paths: &Paths) -> Option<Snapshot> {
-    load(paths, FILE)
+    records::read(&paths.run, FILE, MAX_BYTES).ok()
 }
 
 pub(crate) fn tail(paths: &Paths, id: &str) -> Option<Value> {
-    let tail: log::Tail = load(paths, log::FILE)?;
+    let tail: log::Tail = records::read(&paths.run, log::FILE, MAX_BYTES).ok()?;
     if tail.id != id {
         return None;
     }
