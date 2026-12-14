@@ -54,6 +54,11 @@ impl Toolset {
         if name == "batch" {
             return self.batch(args);
         }
+        if !self.persistent && matches!(name, "read_excerpt" | "file_outline") {
+            let path = args["path"].as_str().context("path is required")?;
+            let file = Index::for_file(&self.root, path)?;
+            return query(&self.root, name, args, || Ok(&file));
+        }
         let root = self.root.clone();
         let refresh = args["refresh"].as_bool().unwrap_or(false);
         query(&root, name, args, || self.snapshot(refresh))

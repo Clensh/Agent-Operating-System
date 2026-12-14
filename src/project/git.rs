@@ -12,6 +12,12 @@ pub(crate) fn inspection(root: &Path) -> Command {
         "GIT_WORK_TREE",
         "GIT_INDEX_FILE",
         "GIT_COMMON_DIR",
+        // Callers supply file names, including literal pathspec metacharacters.
+        // A shell's global glob or case settings must not change this lookup.
+        "GIT_GLOB_PATHSPECS",
+        "GIT_ICASE_PATHSPECS",
+        "GIT_LITERAL_PATHSPECS",
+        "GIT_NOGLOB_PATHSPECS",
     ] {
         cmd.env_remove(var);
     }
@@ -40,21 +46,27 @@ pub(super) fn git(root: &Path, args: &[&str], max: usize) -> Result<Vec<u8>> {
     ensure!(status.success(), "Git could not inspect this working tree");
     Ok(data)
 }
-impl VersionControl for Git {
-    fn inventory(&self, root: &Path, out: &mut Inventory) -> Result<()> {
-        let bytes = git(
-            root,
-            &[
-                "ls-files",
-                "-t",
-                "-z",
-                "--cached",
-                "--others",
-                "--exclude-standard",
-                "--",
-            ],
-            33 * 1024 * 1024,
-        )?;
+impl Git {
+    pub(super) fn list(root: &Path, path: Option<&str>, out: &mut Inventory) -> Result<()> {
+        let mut args = vec![
+            "--literal-pathspecs",
+            "ls-files",
+            "-t",
+            "-z",
+            "--cached",
+            "--others",
+            "--exclude-standard",
+            "--",
+        ];
+        let limit = if let Some(path) = path {
+            args.push(path);
+            // Enough for all conflict stages of a long path. A directory
+            // given in place of a file must never require an unbounded list.
+            64 * 1024
+        } else {
+            33 * 1024 * 1024
+        };
+        let bytes = git(root, &args, limit)?;
         for entry in bytes.split(|&v| v == 0).filter(|r| !r.is_empty()) {
             ensure!(
                 entry.len() >= 3 && entry[1] == b' ',
@@ -69,6 +81,13 @@ impl VersionControl for Git {
         }
         Ok(())
     }
+}
+
+impl VersionControl for Git {
+    fn inventory(&self, root: &Path, out: &mut Inventory) -> Result<()> {
+        Self::list(root, None, out)
+    }
+
     fn changes(&self, root: &Path) -> Result<Changes> {
         let data = git(
             root,

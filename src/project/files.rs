@@ -8,6 +8,7 @@ pub(super) fn digest(text: &str) -> String {
 }
 
 pub const MAX_FILE_BYTES: usize = 512 * 1024;
+pub(super) const EDIT_PREFIX: &str = ".aos-edit-";
 
 /// Keep common private files out of tool results even if they were committed.
 /// This is defense in depth. A project may still contain secrets in ordinary text.
@@ -23,7 +24,7 @@ pub fn visible_path(path: &str) -> bool {
                 part
             };
             !p.is_empty()
-                && !p.starts_with(".aos-edit-")
+                && !p.starts_with(EDIT_PREFIX)
                 && !p.chars().any(char::is_control)
                 && !matches!(
                     p,

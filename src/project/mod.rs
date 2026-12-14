@@ -20,6 +20,7 @@ mod vcs;
 pub(crate) mod watch;
 
 pub use checkout::{pull_request, worktree};
+pub use edit::edit_file;
 pub use excerpt::Excerpt;
 pub use files::{read_text, visible_path};
 pub use fingerprint::Fingerprint;

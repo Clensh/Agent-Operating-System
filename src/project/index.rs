@@ -93,11 +93,28 @@ impl Index {
     pub fn load(root: &Path) -> Result<Self> {
         Self::from_backend(root, &Git)
     }
+
+    // Keep a scoped inventory local to a single-file operation. It must
+    // never populate the project cache or drive a search for related paths.
+    pub(crate) fn for_file(root: &Path, path: &str) -> Result<Self> {
+        ensure!(files::visible_path(path), "path excluded");
+        let index = Self::collect(root, |out| Git::list(root, Some(path), out))?;
+        ensure!(
+            index.paths == [path],
+            "file is not in the project inventory"
+        );
+        Ok(index)
+    }
+
     pub fn from_backend(root: &Path, vcs: &dyn VersionControl) -> Result<Self> {
+        Self::collect(root, |out| vcs.inventory(root, out))
+    }
+
+    fn collect(root: &Path, list: impl FnOnce(&mut Inventory) -> Result<()>) -> Result<Self> {
         let start = Instant::now();
         let dir = files::directory(root)?;
         let mut inventory = Inventory::default();
-        vcs.inventory(root, &mut inventory)?;
+        list(&mut inventory)?;
         ensure!(
             same_directory(&dir, root),
             "checkout replaced while mapping"

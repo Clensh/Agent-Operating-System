@@ -55,9 +55,8 @@ fn main() -> Result<()> {
                 Some("--apply") if args.next().is_none() => true,
                 _ => bail!("expected aos edit [--apply]"),
             };
-            let request = input()?;
-            let index = agent_os::project::Index::load(&env::current_dir()?)?;
-            println!("{}", index.edit(request, apply)?);
+            let result = agent_os::project::edit_file(&env::current_dir()?, input()?, apply)?;
+            println!("{result}");
             return Ok(());
         }
         "guide" => {

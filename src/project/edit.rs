@@ -144,6 +144,11 @@ fn plain_file(file: &File) -> Result<bool> {
     Ok(false)
 }
 
+pub fn edit_file(root: &std::path::Path, input: Value, apply: bool) -> Result<Value> {
+    let path = input["path"].as_str().context("path is required")?;
+    Index::for_file(root, path)?.edit(input, apply)
+}
+
 impl Index {
     pub fn edit(&self, input: Value, apply: bool) -> Result<Value> {
         let edit: Edit = serde_json::from_value(input)?;
@@ -172,7 +177,7 @@ impl Index {
         let (text, lines) = replace(&source, &edit.changes)?;
         if apply {
             ensure!(plain_file(&original)?, "file has extended attributes");
-            let temp = format!(".aos-edit-{}", uuid::Uuid::new_v4());
+            let temp = format!("{}{}", files::EDIT_PREFIX, uuid::Uuid::new_v4());
             let file = File::from(fs::openat(
                 &dir,
                 &temp,

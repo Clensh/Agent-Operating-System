@@ -8,6 +8,61 @@ use std::fs;
 use support::git;
 
 #[test]
+fn scoped_reads_and_edits_obey_the_full_inventory() {
+    use agent_os::project::edit_file;
+    use std::os::unix::fs::symlink;
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    git(root, &["init", "-q"]);
+    fs::create_dir(root.join("src")).unwrap();
+    fs::write(root.join("src/tracked.log"), "data").unwrap();
+    git(root, &["add", "src/tracked.log"]);
+    fs::write(root.join(".gitignore"), "*.log\nprivate/\n").unwrap();
+    fs::create_dir(root.join("private")).unwrap();
+    let visible = ["src/tracked.log", "src/file[1].rs", ":(glob)*", "-n"];
+    let hidden = ["new.log", "private/hidden", ".env", "src/.env.local"];
+    for path in visible.into_iter().chain(hidden) {
+        fs::write(root.join(path), "data").unwrap();
+    }
+    symlink("src/tracked.log", root.join("alias")).unwrap();
+    let index = Index::load(root).unwrap();
+    let hash = index.page("src/tracked.log", 1, 1, None).unwrap().sha256;
+    let read = std::process::Command::new(env!("CARGO_BIN_EXE_aos"))
+        .current_dir(root)
+        .env("GIT_GLOB_PATHSPECS", "1")
+        .args(["read", ":(glob)*"])
+        .output()
+        .unwrap();
+    assert!(read.status.success());
+    assert_eq!(
+        serde_json::from_slice::<serde_json::Value>(&read.stdout).unwrap()["sha256"],
+        hash
+    );
+    let mut tools = Toolset::once(root.to_owned());
+    for path in visible
+        .into_iter()
+        .chain(hidden)
+        .chain(["alias", "src", "src/*", "../foo"])
+    {
+        let allowed = index.page(path, 1, 1, None).is_ok();
+        assert_eq!(allowed, visible.contains(&path), "{path}");
+        let read = tools.call("read_excerpt", &json!({"path":path}));
+        assert_eq!(read.is_ok(), allowed, "{path}: {read:?}");
+        let edit = edit_file(
+            root,
+            json!({"path":path,"expected_sha256":hash,
+            "changes":[{"old":"data","new":"updated"}]}),
+            false,
+        );
+        assert_eq!(edit.is_ok(), allowed, "{path}: {edit:?}");
+    }
+    assert_eq!(
+        tools.call("project_map", &json!({})).unwrap()["files"],
+        index.summary().files
+    );
+}
+
+#[test]
 fn replacing_a_checkout_cannot_serve_the_prior_directory_from_cache() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().join("live");
@@ -47,6 +102,17 @@ fn sparse_worktrees_map_only_selected_paths() {
     assert!(index.contains("api/test.rs"));
     assert!(!index.contains("extra/test.rs"));
     assert_eq!(index.summary().excluded, 1);
+    let mut tools = Toolset::once(p.to_owned());
+    assert!(
+        tools
+            .call("read_excerpt", &json!({"path":"extra/test.rs"}))
+            .is_err()
+    );
+    assert!(
+        tools
+            .call("read_excerpt", &json!({"path":"api/test.rs"}))
+            .is_ok()
+    );
 }
 
 #[test]
