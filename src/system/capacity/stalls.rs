@@ -26,7 +26,7 @@ impl Counters {
             || old.unknown
             || self.scopes == 0
             || self.scopes != old.scopes
-            || elapsed < Duration::from_millis(25)
+            || elapsed < IoWindow::MIN_SAMPLE
         {
             return None;
         }
@@ -54,6 +54,8 @@ impl Counters {
 pub(crate) struct IoWindow(Option<(Instant, Counters)>);
 
 impl IoWindow {
+    pub(crate) const MIN_SAMPLE: Duration = Duration::from_millis(25);
+
     pub(in crate::system) fn max_lanes(&mut self, counters: Counters) -> Option<usize> {
         let now = Instant::now();
         self.0

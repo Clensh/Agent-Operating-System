@@ -8,6 +8,8 @@ use crate::{
 use anyhow::{Result, ensure};
 use std::time::{Duration, Instant};
 
+// The first CPU sample should also be long enough to recheck stale I/O pressure.
+const FIRST: Duration = IoWindow::MIN_SAMPLE;
 const QUICK: Duration = Duration::from_millis(40);
 const STEADY: Duration = Duration::from_millis(250);
 
@@ -50,7 +52,7 @@ impl Lanes {
         // A slow sample during discovery must not freeze the suite at one.
         let base = threads.min(cap);
         let may_lend = elastic && suite.adaptive.unwrap_or(true) && budget.cpu_millicores >= 1000;
-        let ceiling = if may_lend { cap.min(base * 3) } else { base };
+        let ceiling = if may_lend { cap.min(base * 4) } else { base };
         let sample = (ceiling > base)
             .then(crate::system::CpuSample::start)
             .flatten();
@@ -62,7 +64,7 @@ impl Lanes {
             allowed: base,
             pair_cap: 0,
             previous: Instant::now(),
-            interval: if sample.is_some() { QUICK } else { STEADY },
+            interval: if sample.is_some() { FIRST } else { STEADY },
             sample,
             stalls,
             solo: false,
@@ -82,16 +84,31 @@ impl Lanes {
         self.allowed.max((self.base + pairs).min(self.pair_cap))
     }
 
-    pub fn refresh(&mut self, active: usize, running_before_wake: usize, solo: bool) -> Result<()> {
+    fn restart_sample(&mut self) {
+        self.sample = crate::system::CpuSample::start();
+        self.previous = Instant::now();
+        self.interval = FIRST;
+    }
+
+    pub fn refresh(
+        &mut self,
+        active: usize,
+        running_before_wake: usize,
+        solo: bool,
+        mixed_remaining: Option<usize>,
+    ) -> Result<()> {
         if solo && !self.solo && self.sample.is_some() {
             self.solo = true;
             if running_before_wake > 0 {
-                // Start a clean sample on the last peer's exit. Including
-                // its CPU time could hide the spare core for another 250 ms.
-                self.sample = crate::system::CpuSample::start();
-                self.previous = Instant::now();
+                // Including the departed command's CPU time could hide
+                // the spare capacity for another 250 ms.
+                self.restart_sample();
             }
-            self.interval = QUICK;
+        }
+        // Recheck before refilling borrowed slots. Several waits can end
+        // together and hand a wide pool to the next CPU-bound phase.
+        if active < running_before_wake && self.allowed > self.base {
+            self.interval = FIRST;
         }
         if self.previous.elapsed() >= self.interval || (active == 0 && self.allowed == 0) {
             let (budget, recovered) = Budget::tests(&mut self.stalls);
@@ -121,18 +138,17 @@ impl Lanes {
             } else {
                 self.base
             };
-            self.requested = target(
-                floor,
-                self.ceiling,
-                self.requested,
-                load.percent,
-                running_before_wake >= self.allowed && self.allowed >= self.requested,
-                pressure,
-            );
+            let sample = Sample {
+                cpu: load.percent.filter(|_| !pressure),
+                full: running_before_wake >= self.allowed && self.allowed >= previous,
+                contended: load.contended,
+                mixed_tail: mixed_remaining == Some(previous + 1),
+            };
+            self.requested = sample.target(floor, self.ceiling, previous);
             self.interval = if self.requested > previous {
                 self.increases += 1;
                 QUICK
-            } else if self.requested == self.base && !pressure {
+            } else if self.requested == self.base && !pressure && !load.contended {
                 STEADY
             } else {
                 Duration::from_millis(100)
@@ -145,6 +161,17 @@ impl Lanes {
                 self.recoveries += 1;
             }
             self.io_constrained = budget.io_pressure_10s > 5.;
+        }
+        // A new group can wait on I/O even if its predecessor saturated
+        // the only CPU. Do this after any due capacity check. Short groups
+        // share one sample window instead of restarting it on each exit.
+        if active == 0
+            && running_before_wake == 1
+            && self.allowed == 1
+            && self.interval > QUICK
+            && self.sample.is_some()
+        {
+            self.restart_sample();
         }
         Ok(())
     }
@@ -182,23 +209,35 @@ impl Lanes {
     }
 }
 
-fn target(
-    base: usize,
-    max: usize,
-    now: usize,
-    load: Option<u32>,
+#[derive(Default, Clone, Copy)]
+struct Sample {
+    cpu: Option<u32>,
     full: bool,
-    pressure: bool,
-) -> usize {
-    if pressure {
-        return base;
-    }
-    match load {
-        // At saturation, retire extra lanes as commands finish. Never kill
-        // or reschedule a command whose side effects have started.
-        None | Some(95..) => base,
-        Some(0..=78) if full => (now + (now / 2).max(1)).min(max),
-        Some(_) => now,
+    contended: bool,
+    mixed_tail: bool,
+}
+
+impl Sample {
+    fn target(self, base: usize, max: usize, now: usize) -> usize {
+        // Retire extra slots by leaving them empty. Running tests always finish.
+        let Some(cpu @ 0..=94) = self.cpu else {
+            return base;
+        };
+        let spare = self.full && cpu <= 78;
+        if self.contended {
+            // Runnable stalls can look like spare CPU. Preserve at most one
+            // overlapping wait per slot. In a measured mixture of CPU work
+            // and waits, allow one final group to overlap the last batch.
+            let extra = usize::from(spare && self.mixed_tail);
+            return (now + extra).min(2 * base + extra).min(max);
+        }
+        if !spare {
+            return now;
+        }
+        if cpu <= 20 {
+            return (now * 2).min(max);
+        }
+        (now + (now / 2).max(1)).min(max).min((3 * base).max(now))
     }
 }
 
@@ -207,13 +246,39 @@ mod tests {
     use super::*;
     #[test]
     fn only_a_full_pool_with_measured_slack_lends_slots() {
-        assert_eq!(target(2, 6, 2, Some(25), true, false), 3);
-        assert_eq!(target(2, 6, 5, Some(25), true, false), 6);
-        assert_eq!(target(2, 6, 2, Some(40), false, false), 2);
-        assert_eq!(target(2, 6, 4, Some(85), true, false), 4);
-        for load in [Some(95), Some(230), None] {
-            assert_eq!(target(2, 6, 4, load, true, false), 2);
+        let full = |percent| Sample {
+            cpu: Some(percent),
+            full: true,
+            ..Sample::default()
+        };
+        let busy = Sample {
+            contended: true,
+            ..full(50)
+        };
+        let mixed = Sample {
+            mixed_tail: true,
+            ..busy
+        };
+        assert_eq!(full(20).target(1, 4, 2), 4);
+        assert_eq!(full(21).target(1, 4, 2), 3);
+        assert_eq!(full(40).target(1, 4, 3), 3);
+        assert_eq!(full(25).target(2, 6, 2), 3);
+        assert_eq!(full(25).target(2, 6, 5), 6);
+        assert_eq!(full(85).target(2, 6, 4), 4);
+        assert_eq!(busy.target(1, 4, 1), 1);
+        assert_eq!(busy.target(1, 4, 4), 2);
+        assert_eq!(mixed.target(1, 4, 2), 3);
+        assert_eq!(mixed.target(1, 2, 2), 2);
+        assert_eq!(mixed.target(4, 16, 8), 9);
+        for sample in [full(10), mixed] {
+            let partial = Sample {
+                full: false,
+                ..sample
+            };
+            assert_eq!(partial.target(2, 6, 2), 2);
+            for cpu in [Some(95), Some(230), None] {
+                assert_eq!(Sample { cpu, ..sample }.target(2, 6, 4), 2);
+            }
         }
-        assert_eq!(target(2, 6, 5, Some(8), true, true), 2);
     }
 }

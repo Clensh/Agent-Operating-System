@@ -237,7 +237,9 @@ impl Execution<'_, '_> {
             if waiting {
                 // A completion can coincide with a sampling deadline. The
                 // just-finished process occupied its slot during that sample.
-                lanes.refresh(active.len(), running, slots.solo())?;
+                let mixed = !results.waits.is_empty() && results.passed > results.waits.len();
+                let tail = mixed.then_some(active.len() + ready.len());
+                lanes.refresh(active.len(), running, slots.solo(), tail)?;
                 let limit = ready.limit(active.len(), lanes);
                 while active.len() < limit && ready.len() > 0 {
                     if !slots.reserve(active.len()) {

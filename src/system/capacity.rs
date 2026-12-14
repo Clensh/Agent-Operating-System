@@ -36,9 +36,9 @@ fn headroom(path: &Path) -> Option<u64> {
     Some(ceiling.saturating_sub(used.saturating_sub(cached)))
 }
 
-fn full_stall(path: &Path) -> Option<(f64, Option<u64>)> {
+pub(super) fn stall(path: &Path, kind: &str) -> Option<(f64, Option<u64>)> {
     let data = fs::read_to_string(path).ok()?;
-    let fields = data.lines().find(|line| line.starts_with("full "))?;
+    let fields = data.lines().find_map(|line| line.strip_prefix(kind))?;
     let value = |key| {
         fields
             .split_ascii_whitespace()
@@ -49,7 +49,7 @@ fn full_stall(path: &Path) -> Option<(f64, Option<u64>)> {
 }
 
 fn pressure(path: &Path) -> f64 {
-    full_stall(path).map_or(0., |(avg, _)| avg)
+    stall(path, "full ").map_or(0., |(avg, _)| avg)
 }
 
 fn quota(s: &str) -> Option<usize> {
@@ -81,7 +81,7 @@ impl Limits {
     }
 
     fn observe_io(&mut self, level: usize, path: &Path) {
-        if let Some((avg, total)) = full_stall(path) {
+        if let Some((avg, total)) = stall(path, "full ") {
             self.io_pressure = self.io_pressure.max(avg);
             self.io_stalls.add(level, total);
         }

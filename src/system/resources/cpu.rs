@@ -11,12 +11,14 @@ struct Reading {
     used: u64,
     throttled: u64,
     blocked_us: Option<u64>,
+    runnable_stall_us: Option<u64>,
 }
 
 #[derive(Default)]
 pub(crate) struct Load {
     pub percent: Option<u32>,
     pub can_pair: bool,
+    pub contended: bool,
 }
 
 impl Reading {
@@ -31,6 +33,11 @@ impl Reading {
             used: get("usage_usec ")?,
             throttled: get("nr_throttled ").unwrap_or(0),
             blocked_us: get("throttled_usec "),
+            runnable_stall_us: crate::system::capacity::stall(
+                &path.with_file_name("cpu.pressure"),
+                "some ",
+            )
+            .and_then(|(_, total)| total),
         })
     }
 
@@ -47,9 +54,18 @@ impl Reading {
             .zip(old.blocked_us)
             .and_then(|(next, prev)| next.checked_sub(prev))
             .is_some_and(|us| u128::from(us) * 20 <= micros);
+        // A runnable group that lost its CPU to a neighbour is not idle.
+        // Detect that within this sample, without waiting for a 10 s average.
+        // Older kernels without PSI retain quota-based scheduling.
+        let contended = match (self.runnable_stall_us, old.runnable_stall_us) {
+            (None, None) => false,
+            (Some(now), Some(then)) => u128::from(now.checked_sub(then)?) * 5 > micros,
+            _ => return None,
+        };
         Some(Load {
             percent: (events == 0).then_some(percent),
             can_pair: events == 0 || brief,
+            contended,
         })
     }
 }
@@ -101,11 +117,13 @@ mod tests {
             used: 25_000,
             throttled: 0,
             blocked_us: Some(50),
+            runnable_stall_us: None,
         };
         let end = Reading {
             used: 55_000,
             throttled: 0,
             blocked_us: Some(50),
+            runnable_stall_us: None,
         };
         assert_eq!(end.measure(start, 40_000, 1500).unwrap().percent, Some(50));
         assert_eq!(end.measure(start, 40_000, 500).unwrap().percent, Some(150));
@@ -125,6 +143,30 @@ mod tests {
             let load = current.measure(start, 40_000, 1000).unwrap();
             assert_eq!(load.percent, None);
             assert_eq!(load.can_pair, can_pair);
+        }
+        // Same usage, different reason for the idle time. Allow a short
+        // scheduling delay, but do not lend slots to a CPU-starved group.
+        let old = Reading {
+            runnable_stall_us: Some(500),
+            ..start
+        };
+        for total in [Some(0), None] {
+            let reset = Reading {
+                runnable_stall_us: total,
+                ..end
+            };
+            assert!(reset.measure(old, 40_000, 1500).is_none());
+        }
+        assert!(old.measure(start, 40_000, 1500).is_none());
+        for (total, contended) in [(Some(8500), false), (Some(8501), true)] {
+            let next = Reading {
+                runnable_stall_us: total,
+                ..end
+            };
+            let load = next.measure(old, 40_000, 1500).unwrap();
+            assert_eq!(load.percent, Some(50));
+            assert_eq!(load.contended, contended);
+            assert!(load.can_pair);
         }
     }
 }
