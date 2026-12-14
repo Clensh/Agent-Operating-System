@@ -16,4 +16,5 @@ ExecStart=/usr/local/sbin/agent-update maintain
 TimeoutStartSec=8min
 Nice=8
 IOSchedulingClass=idle
+MemoryHigh=384M
 PrivateTmp=yes

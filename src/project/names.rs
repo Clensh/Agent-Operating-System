@@ -7,7 +7,6 @@ use std::{collections::BinaryHeap, time::Instant};
 /// allocation per path or a permanent inverted index for every trigram.
 pub(super) struct Names {
     text: String,
-    pub(super) signature: String,
     offsets: Vec<(u32, u32)>,
 }
 
@@ -23,15 +22,8 @@ impl Names {
             text.push('\n');
         }
         offsets.push((text.len() as u32, text.len() as u32));
-        // The original, sorted paths are delimited unambiguously here.
-        // Include case-only renames and never hash excluded filenames.
-        let signature = super::files::digest(&text);
         text.make_ascii_lowercase();
-        Self {
-            text,
-            offsets,
-            signature,
-        }
+        Self { text, offsets }
     }
 
     pub fn search(&self, paths: &[String], query: &str, limit: usize) -> Result<Hits<String>> {

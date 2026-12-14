@@ -51,7 +51,11 @@ impl Index {
     ) -> Result<Hits<T>> {
         let start = Instant::now();
         let (prefix, paths) = self.subtree(directory)?;
-        let key = format!("{}\0{method}\0{prefix}\0{query}", self.names.signature);
+        // The signature covers all sorted names, preserving case. Computing
+        // it only when a cursor is needed avoids hashing an entire small scan.
+        let key = std::cell::LazyCell::new(|| {
+            format!("{}\0{method}\0{prefix}\0{query}", self.signature())
+        });
         let begin = Position::parse(cursor, paths.len())?;
         let mut buf = Vec::new();
         let mut results = vec![];

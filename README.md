@@ -62,7 +62,7 @@ The native install includes the complete [development package list](os/native/de
 
 ## Development
 
-Use Rust 1.91 or later, Git, OpenSSH and Python 3.12 or later. Run `./scripts/test` for the fast offline tests. Run `cargo fmt --check` and `cargo clippy --locked --all-targets -- -D warnings` before publishing. The [validation notes](docs/measurements.md) separate local processing from provider latency.
+Use Rust 1.91 or later, Git, OpenSSH and Python 3.12 or later. Run `./scripts/test` for the fast offline tests. Run `cargo fmt --check` and `cargo clippy --locked --all-targets -- -D warnings` before publishing. The [validation notes](docs/measurements.md) separate local processing from provider latency. See [performance against ordinary Linux tools](docs/performance.md) for timings that include startup and compare with Git, a cached file list, ripgrep and the C compiler.
 
 | Area | Source |
 | --- | --- |

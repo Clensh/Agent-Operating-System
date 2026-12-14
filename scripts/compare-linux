@@ -1,0 +1,222 @@
+#!/usr/bin/env python3
+"""Compare regular Linux commands and Agent OS on matching local tasks.
+
+Each rotation uses the same checkout and filesystem cache. Include process
+startup for direct commands and the fresh CLI. Only the MCP client stays open.
+No kernel comparison or external model request is involved.
+"""
+
+import argparse
+import json
+import math
+import os
+import shutil
+import statistics
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from qa.bench import SYMBOLS, fixture, request
+from qa.navigation import navigation
+
+
+def compare(cases, trials):
+    names = list(cases)
+    values = {name: [] for name in names}
+    baseline = None
+    for i in range(-1, trials):
+        # Warm the page cache for every command. Rotate first position equally.
+        start = i % len(names)
+        for name in names[start:] + names[:start]:
+            before = time.perf_counter_ns()
+            result = cases[name]()
+            elapsed = (time.perf_counter_ns() - before) / 1e6
+            if baseline is None:
+                baseline = result
+            if result != baseline:
+                raise ValueError(f"{name} produced a different answer: {result!r} vs {baseline!r}")
+            if i >= 0:
+                values[name].append(elapsed)
+    return {
+        name: {
+            "median_ms": round(statistics.median(series), 4),
+            "p95_ms": round(sorted(series)[math.ceil(0.95 * trials) - 1], 4),
+        }
+        for name, series in values.items()
+    }
+
+
+def measure(root, binary, n, trials, sessions):
+    def command(*argv, data=b""):
+        return subprocess.run(
+            argv, cwd=root, capture_output=True, check=True, input=data, timeout=60
+        ).stdout
+
+    def cli(*args):
+        return json.loads(command(binary, *args))
+
+    fixture(root, n, True)
+    command(
+        "git",
+        "-c",
+        "user.name=Benchmark",
+        "-c",
+        "user.email=probe@example.invalid",
+        "-c",
+        "commit.gpgsign=false",
+        "commit",
+        "-qm",
+        "Local fixture",
+    )
+    command("git", "update-index", "--refresh")
+    name = f"module_{n - 1:06d}.rs"
+    path = f"packages/lib{(n - 1) // 1000:03d}/src/{name}"
+    expected = {symbol: (path, number) for number, symbol in enumerate(SYMBOLS, 2)}
+    results = {}
+    with subprocess.Popen(
+        [binary, "mcp"], cwd=root, stdin=subprocess.PIPE, stdout=subprocess.PIPE
+    ) as server:
+
+        def warm(tool, **args):
+            return request(server, tool, args)[1]
+
+        def traced(fetch):
+            found = {}
+            cursor = None
+            scanned = 0
+            while True:
+                result = fetch(cursor)
+                if result["skipped"] or not result["scanned"]:
+                    raise ValueError("incomplete search")
+                scanned += result["scanned"]
+                for row in result["results"]:
+                    for symbol, hit in row["symbols"].items():
+                        (line,) = hit["lines"]
+                        found[symbol] = (row["path"], line)
+                if not result["truncated"]:
+                    break
+                cursor = result["next"]
+            if scanned != n or found != expected:
+                raise ValueError("incorrect trace")
+            return found
+
+        def grep():
+            patterns = [arg for sym in SYMBOLS for arg in ("-e", sym)]
+            output = command(
+                "rg",
+                "--no-config",
+                "--color=never",
+                "--no-heading",
+                "-n",
+                "-w",
+                "-F",
+                *patterns,
+                "packages",
+            )
+            found = {}
+            for line in output.decode().splitlines():
+                file, num, text = line.split(":", 2)
+                found[text.split("(")[0].split()[-1]] = (file, int(num))
+            return found
+
+        def changes(info):
+            return sum(info[k] for k in ("staged", "modified", "untracked", "conflicts"))
+
+        if warm("project_map")["files"] != n:
+            raise ValueError("wrong fixture size")
+        results["count"] = compare(
+            {
+                "git": lambda: command("git", "ls-files", "-z").count(b"\x00"),
+                "cli": lambda: cli("map")["files"],
+                "mcp": lambda: warm("project_map")["files"],
+            },
+            trials,
+        )
+        results["filename"] = compare(
+            {
+                "git": lambda: command("git", "ls-files", "--", "*/" + name).decode().splitlines(),
+                "cli": lambda: cli("find", name)["results"],
+                "mcp": lambda: warm("find_files", query=name)["results"],
+            },
+            trials,
+        )
+        results["status"] = compare(
+            {
+                "git": lambda: len(command("git", "status", "--porcelain").splitlines()),
+                "cli": lambda: changes(cli("git")),
+                "mcp": lambda: changes(warm("git_state")),
+            },
+            trials,
+        )
+        results["four_symbols"] = compare(
+            {
+                "rg": grep,
+                "cli": lambda: traced(
+                    lambda c: cli("trace", ",".join(SYMBOLS), ".", *([c] if c else []))
+                ),
+                "mcp": lambda: traced(
+                    lambda c: warm("trace_symbols", symbols=SYMBOLS, **({"cursor": c} if c else {}))
+                ),
+            },
+            trials,
+        )
+        server.stdin.close()
+        if server.wait(timeout=4):
+            raise RuntimeError("MCP process failed")
+
+    if sessions:
+        results["navigation_ms"] = navigation(root, binary, n, trials, command)
+
+    src = root / "bench.c"
+    src.write_text(
+        "".join(f"unsigned f{i}(unsigned n){{return n*{i + 1}u+7u;}}\n" for i in range(32))
+    )
+    args = ["cc", "-O2", "-c", "bench.c", "-o", os.devnull]
+    plan = json.dumps({"steps": [{"id": "cc", "argv": args}]}).encode()
+    results["compile"] = compare(
+        {
+            "cc": lambda: command(*args) == b"",
+            "cli": lambda: json.loads(command(binary, "run", data=plan))["ok"],
+        },
+        trials,
+    )
+    return results
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--paths", type=int, default=10_000)
+    parser.add_argument("--trials", type=int, default=30)
+    parser.add_argument("--binary", default="aos")
+    parser.add_argument(
+        "--sessions", action="store_true", help="also time 20 lookups from a fresh start"
+    )
+    args = parser.parse_args()
+    if not 100 <= args.paths <= 100_000 or not 3 <= args.trials <= 100:
+        parser.error("use 100–100,000 paths and 3–100 trials")
+    binary = shutil.which(args.binary)
+    if not binary:
+        parser.error("cannot find aos")
+    executable = str(Path(binary).resolve())
+    os.environ.update(
+        GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull, GIT_OPTIONAL_LOCKS="0", LC_ALL="C"
+    )
+    with tempfile.TemporaryDirectory(prefix="agent-bench-") as work:
+        reports = measure(Path(work), executable, args.paths, args.trials, args.sessions)
+    versions = {
+        name: subprocess.check_output([cmd, "--version"], text=True).splitlines()[0]
+        for name, cmd in [("aos", executable), ("git", "git"), ("rg", "rg"), ("cc", "cc")]
+    }
+    print(
+        json.dumps(
+            {"versions": versions, "files": args.paths, "trials": args.trials, "tasks": reports},
+            indent=2,
+        )
+    )
+
+
+if __name__ == "__main__":
+    main()

@@ -57,7 +57,7 @@ impl Search {
 
 impl Index {
     pub fn find(&self, q: &str, limit: usize) -> Result<Hits<String>> {
-        self.names.search(&self.paths, q, limit)
+        self.names().search(&self.paths, q, limit)
     }
 
     pub fn grep(&self, q: &str, limit: usize) -> Result<Hits<Line>> {

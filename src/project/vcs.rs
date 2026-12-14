@@ -46,7 +46,7 @@ impl Inventory {
             "inventory exceeds memory budget"
         );
         if let Ok(path) = std::str::from_utf8(raw)
-            && files::visible_path(path)
+            && self.visible(path)
         {
             ensure!(
                 self.paths.len() < 250_000,
@@ -57,5 +57,63 @@ impl Inventory {
             self.exclude();
         }
         Ok(())
+    }
+
+    fn visible(&self, path: &str) -> bool {
+        // Git emits runs of siblings. Only reuse the lexical decision for
+        // an identical parent of a path already admitted into this inventory.
+        // The filesystem lookup still verifies the entire path on every open.
+        if let Some((parent, name)) = path.rsplit_once('/')
+            && self
+                .paths
+                .last()
+                .and_then(|prev| prev.rsplit_once('/'))
+                .is_some_and(|(previous, _)| previous == parent)
+        {
+            return files::visible_path(name);
+        }
+        files::visible_path(path)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn adjacent_paths_keep_the_full_visibility_policy() {
+        let mut inventory = Inventory::default();
+        for folder in [
+            "src",
+            "src/components",
+            "src/.git",
+            "src/..",
+            "src/",
+            "/src",
+            "src/.ssh",
+            "src2",
+        ] {
+            for name in [
+                "valid.rs",
+                "next.rs",
+                "key.pem",
+                ".env",
+                "..",
+                "",
+                "a\\b",
+                "foo\nbar",
+                "nested/.aws/data",
+                "Other.rs",
+            ] {
+                let path = format!("{folder}/{name}");
+                let n = inventory.paths.len();
+                inventory.add(path.as_bytes()).unwrap();
+                assert_eq!(
+                    inventory.paths.len() != n,
+                    files::visible_path(&path),
+                    "{path:?}"
+                );
+            }
+        }
     }
 }

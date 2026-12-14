@@ -2,7 +2,13 @@
 
 Measured on 14 December 2026 on a small VPS shared with existing applications. These are engineering measurements for a particular build. They do not predict model latency, hosted token throughput or performance on another machine.
 
-## Agent tools in 0.4
+## Agent tools in 0.4.1
+
+The [Linux tool comparison](performance.md) includes process startup, sequential filename lookups and repeated queries on two real directory trees. A separate alternating comparison against 0.4.0 used the same 10,000 files for 30 trials. Median time to start a fresh command and get a project map fell from 18.51 to 15.13 ms. Filename search fell from 19.87 to 16.15 ms and an excerpt from 25.08 to 21.40 ms. A four-symbol trace changed little, from 71.68 to 70.83 ms.
+
+The fast suite passed 49 Rust and 34 Python tests on the Mac and VPS. A temporary Codex app server invoked all 18 MCP tools without a hosted model turn. All eight inspection fixtures returned a definition and two occurrences. On a cold Swift project these were current-file highlights, labeled partial. The seven other fixtures returned workspace references.
+
+## Agent tools in 0.4.0
 
 The 0.4 candidate and installed 0.3 binary ran in turn on the same two-vCPU VPS. Each process built a fresh inventory, followed by 40 warm calls per query over MCP. The fixture used 100,000 Git index entries. It measures path queries without opening 100,000 source files. Values are milliseconds.
 
@@ -17,7 +23,7 @@ Broad searches can reuse a matching prefix across adjacent names. A separate 16-
 
 With 10,000 files on disk, the 0.4 first map took 15.342 ms and warm maps took 0.089 ms at p50. Four independent symbol scans took 210.104 ms. One grouped trace took 46.362 ms on the same build. These calls include JSON and local transport, excluding a hosted agent turn.
 
-The fast suite runs 47 Rust and 32 Python tests on the Mac and VPS. Separate commissioning checks exercised all 18 MCP tools through a temporary Codex app server, all 15 language runners on offline fixture projects, and language server inspection in eight languages. SourceKit returned hover and a definition but no references on a cold Swift fixture. Inspect partial results before editing. The full compiler tests are deliberately separate from the fast loop. A cold Zig build in a disposable home took about 142 seconds.
+The 0.4.0 suite ran 47 Rust and 32 Python tests on the Mac and VPS. Separate commissioning checks exercised all 18 MCP tools through a temporary Codex app server, all 15 language runners on offline fixture projects, and language server inspection in eight languages. SourceKit returned hover and a definition but no references on a cold Swift fixture. Inspect partial results before editing. The full compiler tests are deliberately separate from the fast loop. A cold Zig build in a disposable home took about 142 seconds.
 
 ```sh
 python3 scripts/check-codex /usr/local/bin/aos
@@ -25,6 +31,10 @@ python3 scripts/check-runners /usr/local/bin/aos
 python3 scripts/check-inspect /usr/local/bin/aos
 python3 scripts/check-browser /usr/local/bin/aos
 ```
+
+### Upgrade checks
+
+A trial upgrade from 0.3.0 exposed a profile with mixed Btrfs copy-on-write settings. The old manager could not clone all files and kept the previous services available. Sequence 122 was never published. The 0.4.0 release at sequence 123 kept the provider manifest stable. Its checkpoint helper verified save, restore and discard with mixed files and enough free space for a full copy. The native installation reported 106 development packages. The daily package path staged and applied a real tmux update from `3.4-1ubuntu0.2` to `3.4-1ubuntu0.3` at idle.
 
 ## Project tools in 0.1
 

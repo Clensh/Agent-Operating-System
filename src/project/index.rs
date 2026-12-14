@@ -1,7 +1,13 @@
 use super::{Git, Inventory, VersionControl, files};
 use anyhow::{Result, ensure};
 use serde::Serialize;
-use std::{collections::BTreeMap, fs::File, path::Path, time::Instant};
+use std::{
+    collections::BTreeMap,
+    fs::File,
+    path::Path,
+    sync::OnceLock,
+    time::{Duration, Instant},
+};
 
 pub(super) const MANIFESTS: &[&str] = &[
     "Cargo.toml",
@@ -57,8 +63,11 @@ pub struct ProjectMap {
 pub struct Index {
     pub(crate) root: File,
     pub(crate) paths: Vec<String>,
-    pub(super) names: super::names::Names,
-    pub(crate) map: ProjectMap,
+    names: OnceLock<super::names::Names>,
+    map: OnceLock<ProjectMap>,
+    signature: OnceLock<String>,
+    excluded: usize,
+    inventory_time: Duration,
     pub built: Instant,
 }
 
@@ -100,10 +109,47 @@ impl Index {
         } = inventory;
         paths.sort_unstable();
         paths.dedup();
+        Ok(Self {
+            root: dir,
+            paths,
+            names: OnceLock::new(),
+            map: OnceLock::new(),
+            signature: OnceLock::new(),
+            excluded,
+            inventory_time: start.elapsed(),
+            built: Instant::now(),
+        })
+    }
+
+    // A one-shot excerpt needs neither a map nor a full search buffer.
+    // Concurrent MCP reads still build each derived view at most once.
+    pub(super) fn names(&self) -> &super::names::Names {
+        self.names
+            .get_or_init(|| super::names::Names::new(&self.paths))
+    }
+
+    pub(super) fn signature(&self) -> &str {
+        self.signature.get_or_init(|| {
+            use sha2::{Digest, Sha256};
+            let mut sha = Sha256::new();
+            for path in &self.paths {
+                sha.update(path.as_bytes());
+                sha.update(b"\n");
+            }
+            format!("{:x}", sha.finalize())
+        })
+    }
+
+    pub fn summary(&self) -> &ProjectMap {
+        self.map.get_or_init(|| self.build_map())
+    }
+
+    fn build_map(&self) -> ProjectMap {
+        let start = Instant::now();
         let mut dirs = BTreeMap::new();
         let mut exts = BTreeMap::new();
         let mut entries = Vec::new();
-        for path in &paths {
+        for path in &self.paths {
             let folder = path.split_once('/').map_or(".", |p| p.0);
             *dirs.entry(folder).or_default() += 1;
             let name = path.rsplit('/').next().unwrap();
@@ -123,25 +169,14 @@ impl Index {
         entries.sort_by_key(|s| (s.matches('/').count(), s.len()));
         let truncated = entries.len() > 32 || dirs.len() > 48 || exts.len() > 16;
         entries.truncate(32);
-        let names = super::names::Names::new(&paths);
-        let map = ProjectMap {
-            files: paths.len(),
+        ProjectMap {
+            files: self.paths.len(),
             directories: top(dirs, 48),
             extensions: top(exts, 16),
             entrypoints: entries,
-            excluded,
+            excluded: self.excluded,
             truncated,
-            build_ms: start.elapsed().as_secs_f64() * 1000.,
-        };
-        Ok(Self {
-            root: dir,
-            paths,
-            names,
-            map,
-            built: Instant::now(),
-        })
-    }
-    pub fn summary(&self) -> &ProjectMap {
-        &self.map
+            build_ms: (self.inventory_time + start.elapsed()).as_secs_f64() * 1000.,
+        }
     }
 }
