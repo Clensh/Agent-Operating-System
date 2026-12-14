@@ -1,0 +1,109 @@
+#!/usr/bin/env python3
+"""Compare reviewed x86-64 tool pins with published upstream metadata.
+
+Optionally emit a proposal for a release review. Never install, execute or
+sign a newly discovered binary from this command.
+"""
+
+import argparse
+import base64
+import concurrent.futures
+import json
+import re
+import urllib.request
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+NPM = "https://registry.npmjs.org/"
+T3 = "pingdotgg/t3code"
+
+
+def read(url: str) -> dict:
+    req = urllib.request.Request(url, headers={"User-Agent": "Agent-OS-release-check"})
+    with urllib.request.urlopen(req, timeout=12) as stream:
+        if not stream.url.startswith("https://"):
+            raise ValueError("untrusted redirect")
+        body = stream.read(2_000_001)
+    if len(body) > 2_000_000:
+        raise ValueError("release metadata too large")
+    return json.loads(body)
+
+
+def stable(version: str) -> str:
+    if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", version):
+        raise ValueError(f"expected stable version, received {version!r}")
+    return version
+
+
+def t3() -> dict:
+    data = read(f"https://api.github.com/repos/{T3}/releases/latest")
+    version = stable(data["tag_name"].removeprefix("v"))
+    name = f"t3-{version}-linux-x64.tar.gz"
+    asset = next(item for item in data["assets"] if item["name"] == name)
+    digest = asset.get("digest") or ""
+    if data["draft"] or data["prerelease"] or not re.fullmatch("sha256:[a-f0-9]{64}", digest):
+        raise ValueError("expected stable T3 release and SHA-256 digest")
+    return {
+        "version": version,
+        "url": f"https://github.com/{T3}/releases/download/v{version}/{name}",
+        "sha256": digest.split(":")[1],
+    }
+
+
+def npm(package: str) -> dict:
+    url = NPM + package.replace("/", "%2F") + "/"
+    data = read(url + "latest")
+    version = stable(data["version"])
+    revision = version
+    if package == "@openai/codex":
+        revision = version + "-linux-x64"
+        if (
+            data["optionalDependencies"]["@openai/codex-linux-x64"]
+            != "npm:@openai/codex@" + revision
+        ):
+            raise ValueError("unexpected Codex platform package")
+        data = read(url + revision)
+    dist = data["dist"]
+    expected = NPM + package + "/-/" + package.split("/")[-1] + "-" + revision + ".tgz"
+    if data["name"] != package or dist["tarball"] != expected or data["version"] != revision:
+        raise ValueError("unexpected platform tarball")
+    method, digest = dist["integrity"].split("-", 1)
+    if method != "sha512" or len(base64.b64decode(digest, validate=True)) != 64:
+        raise ValueError("missing npm SHA-512 digest")
+    return {"version": version, "url": expected, "sha512": digest}
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--candidate", type=Path, help="write proposed pins to a new file")
+    args = parser.parse_args()
+    pinned = json.loads((ROOT / "os/providers.json").read_bytes())
+    with concurrent.futures.ThreadPoolExecutor(3) as pool:
+        tasks = {
+            "t3": pool.submit(t3),
+            "codex": pool.submit(npm, "@openai/codex"),
+            "claude": pool.submit(npm, "@anthropic-ai/claude-code-linux-x64"),
+        }
+        proposed = {
+            name: dict(task.result(), entry=pinned[name]["entry"]) for name, task in tasks.items()
+        }
+    for name, pin in pinned.items():
+        current = proposed[name]
+        old = tuple(map(int, pin["version"].split(".")))
+        new = tuple(map(int, current["version"].split(".")))
+        if new < old or (new == old and pin != current):
+            raise ValueError(
+                f"{name} upstream metadata contradicts an existing pin. Investigate before signing."
+            )
+        print(
+            name,
+            pin["version"],
+            "matches upstream" if new == old else "candidate " + current["version"],
+        )
+    if args.candidate:
+        with args.candidate.open("x") as fp:
+            fp.write(json.dumps(proposed, indent=2) + "\n")
+
+
+if __name__ == "__main__":
+    main()

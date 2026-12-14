@@ -1,54 +1,62 @@
 # Agent OS
 
-**Architecture and delivery plan · proposed v1**
+A private workstation for running T3 Code, hosted Codex and Claude Code, Git and verification jobs on a VPS or an x86-64 PC. Start a desktop only when a task needs one. Disconnect your laptop and come back to the same work.
 
-Run hosted Codex and Claude agents on a VPS or a dedicated PC. Connect from a desktop, browser or phone, start a build, disconnect and return to the same work. Use a graphical desktop only when a task needs one.
+**0.1 runs directly on Ubuntu 24.04 LTS.** It uses the host kernel, systemd and hardware drivers, sets `agent-os.target` as the default boot target and adds an independently signed release channel. The native installation preserves existing host services. The Debian image in `os/host` is a separate staging option. There is no bare-metal ISO or custom kernel in this release.
 
-This repository contains the design. There is no bootable image, installer or measured performance result yet.
+## Open your workstation
 
-## What to build
+On a configured Mac, launch **Agent OS** from Applications. The menu bar server icon opens another console tab, reconnects or closes the private tunnel. The console and T3 use local loopback addresses through SSH. No public dashboard, T3 or VNC port is required.
 
-Build a minimal [Debian 13](https://www.debian.org/releases/trixie/) image with a stock Linux kernel, a small Rust supervisor and the upstream [T3 Code service](https://t3.codes/docs/background-service). Ship a headless cloud image and a local installer from the same package manifest. Make the graphical session optional on both. Give Agent OS its own signed release channel through GitHub Releases in `Clensh/Agent-Operating-System`.
+1. Choose **Open T3 Code** to work on a project. Use **Start desktop** for Xfce, a terminal, Firefox and a file manager. Closing a tab preserves the desktop. **End session** closes its applications and releases memory.
+2. Open **System** and check sign-in. In a terminal on the workstation, sign into the providers you use with `codex login --device-auth`, `claude auth login` or `gh auth login --web`. Credentials stay in that account.
+3. Clone repositories directly under `~/Projects`. In **Projects**, choose a working tree, inspect its map, find files or symbols, read an excerpt and queue a check. **Jobs** shows the result even after disconnecting.
 
-The performance goal is **more completed agent work per machine while the desktop stays responsive**. A hosted model generates tokens on the provider's hardware. Our opportunities are workspace creation, dependency reuse, builds, tests, browser startup and contention between jobs. Compare against stock Debian running the same T3 version on identical hardware. Handwritten assembly needs a measured hot path and a repeatable advantage over optimized Rust.
+See the [installation and recovery guide](docs/operations.md) for a new host, the terminal client, storage limits and administrative controls.
 
-| What the user does | What the system does |
+## How agents use it
+
+The same Rust implementation serves the `aos` command, project tools in the console and a local MCP server registered with Codex and Claude. Run in a Git working tree.
+
+```sh
+aos map
+aos tree src
+aos find router
+aos symbols dispatch
+aos grep 'fn dispatch'
+aos context src/protocol.rs
+aos read src/protocol.rs 10
+aos git
+aos review
+aos history src/protocol.rs
+aos worktree investigate
+aos pr
+```
+
+`aos tree` lists a directory without loading its descendants. `aos review` reports staged and unstaged line counts separately, with explicit binary markers. An agent can pass a content hash from `file_context` to `read_excerpt` as `expected_sha256` to reject outdated context.
+
+`aos worktree` creates a sibling checkout from a specific commit. `aos pr` compares GitHub's PR head with local HEAD before and after the request. Both are explicit CLI operations. The MCP tools are read-only and local. All repositories remain standard Git working trees.
+
+The Rust worker records accepted jobs in SQLite, prevents duplicate submissions by request ID and marks interrupted jobs for review. Checks run as the workspace user. Only run builds for code you trust. This release has a single workspace trust boundary. It is unsuitable for hosting mutually untrusted tenants.
+
+## Updates
+
+The root-owned manager checks [stable releases on GitHub](https://github.com/Clensh/Agent-Operating-System/releases) hourly. It verifies the operator signature, channel, sequence, expiry and bundle digest. Compatible console changes apply live. Runtime changes, including T3 and harness pins, wait for a quiet machine. A required reboot happens automatically after an additional idle check. The previous working release is retained. [Release procedure](docs/releasing.md)
+
+## Development
+
+Use Rust 1.91 or later, Git, OpenSSH and Python 3.12 or later. Run `./scripts/test` for the fast offline tests. Run `cargo fmt --check` and `cargo clippy --locked --all-targets -- -D warnings` before publishing. The [validation notes](docs/measurements.md) separate local processing from provider latency.
+
+| Area | Source |
 | --- | --- |
-| Starts a second agent in a large repository | Gives it a separate working tree, reuses verified dependencies and avoids a second full clone. |
-| Assigns a GitHub issue | Maps affected code, prepares a focused change and follows authorized review and CI work for the exact revision. |
-| Loses a connection during publication | Checks the destination before retrying and preserves newer work by another contributor. |
-| Runs several builds while reviewing changes | Lets builds borrow unused capacity, then reduces their parallelism when the terminal or filesystem stalls. |
-| Closes a laptop or switches networks | Keeps jobs on the host. Reconnects to the existing session and shows missed activity. |
-| Opens a graphical app on the VPS | Starts a private desktop session on demand. A disconnected session with unsaved work stays protected. |
-| Receives a new OS release | Verifies it in the background, applies compatible changes live and automatically reboots for the remaining changes once work is safe. |
+| Project inventory, search, context and Git | [src/project](src/project) |
+| Agent protocol and tool definitions | [src/protocol.rs](src/protocol.rs), [src/tools.rs](src/tools.rs) |
+| Console, job queue and host sampling | [src/console](src/console), [src/jobs](src/jobs), [src/system](src/system) |
+| Web client and Mac launcher | [web](web), [client/mac](client/mac) |
+| Native host, services and release manager | [os/native](os/native), [os/runtime](os/runtime), [os/update](os/update) |
 
-## Recommended machines
+## Architecture and roadmap
 
-These are starting configurations for testing. Size for the project's largest build, browser use and simultaneous jobs. Hosted models require no dedicated inference GPU.
+The original design describes longer-term goals. The operations guide above describes the current implementation.
 
-| Use | Processor | RAM | Storage | Initial build concurrency |
-| --- | --- | --- | --- | --- |
-| Small remote workspace | 4 vCPU | 8 GiB | 100 GiB SSD | 1 heavy build |
-| Daily VPS with parallel agents | 8 dedicated vCPU | 32 GiB | 500 GiB NVMe-backed | 2 heavy builds |
-| Dedicated development PC | 12–16 fast cores | 64 GiB | 2 TB TLC NVMe | 4 heavy builds |
-
-**Start with the 8-vCPU VPS.** Prefer predictable CPU time, good small-file latency and a region close to the desktop. Test sustained I/O after burst credits run out. The build counts are starting limits, independent of how many agents are waiting for provider responses.
-
-## Design guide
-
-| Area | Key decision |
-| --- | --- |
-| [Runtime and storage](docs/runtime.md) | Give idle capacity to builds while protecting interactive work and durable data. |
-| [Desktop and remote experience](docs/interface.md) | Keep T3 as the work surface. Show live sessions and recovery status even while T3 updates. |
-| [Agent tools and harnesses](docs/agents.md) | Share project maps, test evidence and precise context across compatible agents. |
-| [Git, GitHub and future version control](docs/version-control.md) | Use ordinary Git repositories today. Preserve a reversible migration path for an agent-oriented backend. |
-| [Extension contracts](docs/extensions.md) | Introduce new tools, storage, providers and interfaces without giving extensions host privileges. |
-| [Crash recovery](docs/recovery.md) | Journal accepted work, reconcile uncertain outcomes and avoid repeating external actions. |
-| [System updates and security](docs/updates.md) | Verify independent releases, protect active sessions and recover from a failed boot. |
-| [Implementation and validation](docs/validation.md) | Build in phases. Measure speed, correctness, compatibility and recovery on real machines. |
-
-## What runs without supervision
-
-Choose a policy per project. By default, agents can inspect code, prepare local changes, run approved checks and recover interrupted reads. The owner can separately enable publishing a task branch, maintaining a draft PR and merging after required checks and independent review. An unresolved conflict, missing permission or uncertain external write pauses the affected operation. Other work continues.
-
-The first milestone is a working remote session that survives a disconnect and runs a parallel build without starving interactive work. The last milestone is an upgrade between two independently built versions with automatic recovery from an intentionally unhealthy image.
+[Runtime and storage](docs/runtime.md) · [Interface](docs/interface.md) · [Agent tools](docs/agents.md) · [Version control](docs/version-control.md) · [Extensions](docs/extensions.md) · [Crash recovery](docs/recovery.md) · [Update design](docs/updates.md) · [Validation plan](docs/validation.md)

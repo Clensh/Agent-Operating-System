@@ -1,0 +1,55 @@
+# Publish an Agent OS release
+
+Agent OS follows the latest stable [GitHub release](https://github.com/Clensh/Agent-Operating-System/releases). A Git push alone does not publish an update. Workstation accounts have no release key or administrative deployment credential.
+
+## Check T3 Code, Codex and Claude Code
+
+Run `python3 scripts/check-providers` on the build machine to compare the pinned versions with the stable GitHub and npm releases. For a proposed change, run the following from the repository root.
+
+```sh
+mkdir -p .build
+python3 scripts/check-providers --candidate .build/proposed-pins.json
+diff -u os/providers.json .build/proposed-pins.json
+```
+
+The command refuses to overwrite an existing proposal. It rejects downgrades and changed metadata for a pinned version. Verify the publisher, platform, archive layout and executable paths independently. Update `os/providers.json` only after review. Test the actual binaries and T3 profile migration against a disposable copy before signing. An upstream announcement alone never authorizes code execution on the host.
+
+## Build and promote
+
+1. Review the change, increment the package version and commit the updated lockfile. Use a fresh checkout of the exact reviewed commit. The assembler takes the runtime and web files from the Git tree and refuses uncommitted build inputs. Pick a sequence greater than every previously signed build on this channel, including private test builds.
+2. Keep the Ed25519 signing identity outside the checkout and off the workstation. The installed public trust file is pinned before the first release. Key rotation is a separate operator action.
+3. Build and verify on Linux x86-64 with the Rust musl target and musl development tools, or use Zig for the C dependency when cross-compiling. Use Python 3.12 or newer for packaging.
+
+```sh
+rustup target add x86_64-unknown-linux-musl
+cargo fmt --check
+cargo clippy --locked --all-targets -- -D warnings
+./scripts/test
+./scripts/assemble
+python3 scripts/pack-release --sequence "$SEQUENCE" --output .build/stable
+```
+
+The signing script defaults to `~/.config/agent-os/release`. Add `--reboot` for changes that require a new boot. The timestamp and expiry are signed. The archive uses normalized owners, modes, ordering and modification times. Never reuse an output directory or sequence for different bytes.
+
+4. Verify these exact assets on a separate machine with the pinned public key. Test installation, active work deferral, cancellation, recovery, T3 pairing, harness discovery, project searches, a real check, and the desktop lifecycle. Use synthetic work for failure injection. Test a host restart for a reboot-required build.
+5. After checks pass, publish `agent-os.json`, `agent-os.json.sig` and `agent-os-linux-x86_64.tar.gz` together on the GitHub release for tag `vX.Y.Z` at the reviewed commit. Do not attach private files. Test `sudo systemctl start agent-update.service` against the resulting feed.
+
+## What changes automatically
+
+The manager checks the stable feed hourly with jitter. OpenSSH verifies a detached signature in namespace `agent-os-v1`. The signed metadata binds repository, target, channel, sequence, version, commit, size, hash, validity window and reboot policy. The manager refuses older sequences and conflicting content at a known sequence. A new manifest lasts 90 days. Publish a fresh higher sequence before expiry. Expired metadata prevents new installation and activation. It does not stop a running machine.
+
+A verified bundle contains the Rust binaries, UI, native policy, runtime, update manager, public signer and provider pins. The release manager verifies the bundle before extraction and fingerprints the unpacked files before switching. T3 Code, Codex and Claude are downloaded separately from the specified upstream URLs. Each provider archive has its own pinned digest. A provider upgrade requires a tested, signed Agent OS release. Workspace processes do not need root or permission to replace their binaries.
+
+| Change | Behavior |
+| --- | --- |
+| Console, UI or CLI only | Switch atomically, restart the console and check health. Existing jobs and T3 stay on their running processes. |
+| Worker binary | Wait for idle, stop the worker, switch, run checks and resume. |
+| Runtime or provider set | Wait for idle. Stop the worker and T3. Checkpoint the T3 profile before a pin change. Apply policies, start services, check tool versions, socket responses and readable activity state. |
+| Host reboot required | Record the boot ID. Check for idle again. A new boot consumes the request, preventing a reboot loop. |
+| Distribution packages | Ubuntu's package manager remains responsible for packages and the kernel. Agent OS defers automatic restart until activity checks pass. |
+
+The manager samples pending work about every 20 seconds. At least 120 seconds of quiet start a 60-second drain. A new job, active T3 connection, desktop, other workspace process, maintenance hold, unreadable state or a long gap in observations resets the window. A reboot also checks host logins and package maintenance. This policy covers the managed workspace. Administrators of unrelated applications should use the hold file during other sensitive work.
+
+A release that fails activation is quarantined. Correct the fault and sign a higher sequence. Keep the previous slot and independent bootstrap manager for recovery. Signed application rollback cannot undo a broken distribution kernel, restore deleted projects or protect against an already compromised root account.
+
+For background see the [systemd timer reference](https://www.freedesktop.org/software/systemd/man/latest/systemd.timer.html) and [Ubuntu automatic updates guide](https://documentation.ubuntu.com/server/how-to/software/automatic-updates/).

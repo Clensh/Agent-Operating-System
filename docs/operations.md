@@ -1,0 +1,90 @@
+# Run Agent OS
+
+The native installer targets Ubuntu Server 24.04 LTS on x86-64 with systemd, unified cgroups, stock OpenSSH and an SSH host key you have verified. It installs workstation services on the host. A PC can use the same headless setup, including local SSH access. The graphical session is remote Xfce. It does not replace a physical monitor's login manager.
+
+## Choose a machine
+
+Hosted models need network connectivity and provider authorization. They need no local inference GPU. These are starting points for sizing. Test the project's largest clean build alongside the applications you plan to keep running.
+
+| Workload | CPU | RAM | Suggested disk |
+| --- | --- | --- | --- |
+| Small workspace, one build at a time | 2–4 vCPU | 4–8 GiB | 40–100 GiB SSD |
+| Daily development with several hosted agents | 8 dedicated vCPU | 32 GiB | 500 GiB NVMe |
+| Large projects on a dedicated PC | 12–16 cores | 64 GiB | 2 TiB NVMe |
+
+The initial installation needs at least 3 GiB RAM and 16 GiB free **after** base packages, plus room for provider downloads, SDKs and upgrades. Reserve at least 25 GiB free before starting. Use an extra filesystem or expand the workspace for large projects. Capacity settings protect host memory, leave a CPU available where possible and cap compiler parallelism. The check queue runs one task at a time. T3 can run independent interactive work.
+
+## Prepare a new installation
+
+Keep a separate administrative SSH route and console recovery option. Back up the host and verify a restore first. Use a reviewed checkout matching a release tag, including the public signing key. Confirm the key fingerprint over a channel you already trust. A key supplied by the same untrusted download provides no independent identity check.
+
+On the client, verify the host key independently and add it to your known hosts using OpenSSH. Then run the following from the checkout, substituting your host.
+
+```sh
+./scripts/connection-profile workstation.example.org
+scp "$HOME/.config/agent-os/connection.pub" admin@workstation.example.org:
+./scripts/install-mac
+```
+
+The Mac installer needs Xcode Command Line Tools. The connection profile uses an SSH identity solely for the workstation. Transfer its public key only. Keep the private key in the local user account. Protect the client with disk encryption and screen locking.
+
+On the server, put the three [release assets](https://github.com/Clensh/Agent-Operating-System/releases) together in a fresh directory. From a trusted checkout, as the administrator, run the following. Substitute the absolute paths to that directory and the client public key.
+
+```sh
+sudo ./os/native/install /srv/agent-os-release /home/admin/connection.pub
+sudo ./scripts/check-host
+sudo systemctl get-default
+sudo systemctl status agent-os.target agent-boot.service agent-worker.service
+```
+
+Use a fresh install once. The installer refuses an occupied workspace or conflicting identities. It reserves UID/GID 48171 for `agent` and 48170 for `aos-connect`. It installs Xfce, development tools and an ESR browser, provisions the compressed workspace, installs the signed runtime, checks the private sockets and sets the default target. It keeps distribution package compatibility, the bootloader, SSH administration and existing network interfaces. No reformat is needed.
+
+The connection account has a forced command for short-lived sign-in grants. To replace a lost client key, keep an independent administrative session open and run `sudo ./os/native/authorize /absolute/path/to/new.pub` on the host. This replaces the connection key for new sessions. Close existing tunnels separately. Its forwarding configuration is tied to the two local Unix sockets. The grant is exchanged for a tab session. The session expires after 24 hours. Open another tab from the launcher to sign in again.
+
+## Use another SSH client
+
+On Linux or macOS with OpenSSH, run `scripts/connection-profile` as above and authorize its public key during installation. Keep the following tunnel running.
+
+```sh
+ssh -F "$HOME/.config/agent-os/config" -N -T -o ExitOnForwardFailure=yes \
+  -L 127.0.0.1:4710:/run/agent-os-link/console.sock \
+  -L 127.0.0.1:4773:/run/agent-os-link/t3.sock agent-os
+```
+
+Open [the local console](http://127.0.0.1:4710/). In another terminal, copy a one-time code directly from SSH, then paste it into the sign-in field within 60 seconds. Use a private client and keep these codes out of clipboard history.
+
+```sh
+# On Wayland with wl-clipboard
+ssh -T -F "$HOME/.config/agent-os/config" agent-os | wl-copy --paste-once
+# On macOS
+ssh -T -F "$HOME/.config/agent-os/config" agent-os | pbcopy
+```
+
+The Mac launcher handles login and reconnect for you. Never publish these ports through a reverse proxy. The Mac app creates its own tunnel, so stop a manual forward before opening the app.
+
+## What survives a disconnect
+
+T3, the check queue and an open graphical session run on the server. Closing the browser or disconnecting SSH leaves them running. Save changes before selecting **End session**. A reboot or power failure cannot preserve unsaved GUI memory. The worker reports interrupted work without blindly replaying it. Use Git and tested off-machine backups for durable recovery.
+
+Private project files, tools and credentials belong to one user. Repository code running as that user can access that user's data. Project filters reduce accidental disclosure through searches. They do not sanitize arbitrary source text or provide containment for malicious projects. Use a separate machine for untrusted code.
+
+## Maintenance and recovery
+
+```sh
+sudo systemctl list-timers 'agent-*'
+sudo cat /etc/agent-os/update.json
+sudo journalctl -u agent-update.service -u agent-maintenance.service -u agent-boot.service -b
+sudo systemctl start agent-update.service
+```
+
+The host check skips client probes when an update is pending. An open desktop, connected T3 client, active turn, terminal, queued job or unknown activity blocks disruptive changes. Reboots additionally wait for logins and package maintenance. To postpone maintenance, create `/etc/agent-os/hold` as root. Remove it to resume. A bootstrap change, upgrade or maintenance override is an administrative action. The console has no root command endpoint.
+
+For a service failure, inspect `systemctl --failed` and the journal first. The boot service reconciles interrupted switches. After correcting the underlying issue, use `sudo agent-update recover` with no active work, then `sudo systemctl restart agent-boot.service` and `sudo systemctl start agent-os.target`. A health-check failure normally restores the previous release automatically. If a candidate migrated T3 data, the failed profile is preserved in `~agent/.t3.failed-SEQUENCE`. Never delete or overwrite a profile before checking the backups.
+
+For an emergency boot without Agent OS, use the provider console to select `systemd.unit=multi-user.target` for one boot. To keep this fallback, disable the two Agent OS timers and restore the original target saved in `/var/lib/agent-os-host/bootstrap/original/default-target`. Keep `/home/agent`, the volume image and its backups intact. A fallback target does not uninstall packages. An unbootable kernel or broken host filesystem requires host-level rescue.
+
+## Storage
+
+`/home/agent` is a Btrfs subvolume in a bounded 12 GiB sparse image under `/var/lib/agent-os-host`. This keeps local project data compressed and limits growth. Monitor **both** free-space values on System. SQLite job records live at `/var/lib/agent-os`. The worker retains the last 200 results with bounded output and keeps request IDs to prevent duplicate work. Releases live under `/opt/agent-os/releases`. The updater retains the active release, rollback release and in-use slots.
+
+To grow the initial workspace, back it up first. Check the physical filesystem, loop device and mount with `df -h / /home/agent`, `findmnt /home/agent` and `sudo btrfs filesystem usage /home/agent`. Never shrink or replace the live image. A snapshot on this disk cannot protect against loss of the VPS.
