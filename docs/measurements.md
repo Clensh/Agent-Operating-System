@@ -1,8 +1,8 @@
-# Validation notes for 0.1
+# Agent OS validation notes
 
 Measured on 14 December 2026 on a small VPS shared with existing applications. These are engineering measurements for a particular build. They do not predict model latency, hosted token throughput or performance on another machine.
 
-## Project tools
+## Project tools in 0.1
 
 The candidates used the native x86-64 Rust release binaries, a 2-vCPU VPS with about 3.7 GiB of RAM, a 38 GiB host disk and a compressed 12 GiB Btrfs workspace. The test invoked the installed Git executable and one long-lived `aos mcp` process per fixture, accounting for the stdio and JSON round trip. Each warm measurement used 40 requests. The p95 is the nearest-rank 38th sorted sample. Time is in milliseconds.
 
@@ -26,6 +26,27 @@ python3 scripts/check-codex /usr/local/bin/aos
 ```
 
 An independent run against the Codex app server discovered eleven tools, mapped a one-file temporary repository, found a specific declaration and continued a scoped reference search to the next line. The test runs with an isolated home, ephemeral read-only thread and no hosted turn. Both the handshake and tool-list tests cover the [MCP 2026-07-28 discovery schema](https://modelcontextprotocol.io/specification/2026-07-28/schema) and older initialization requests. Claude Code was registered separately. Its project trust prompt remains the operator's decision.
+
+## Source search in 0.2
+
+The same VPS ran two comparisons with opposite run order. Each pair used a new Git fixture with 100,000 small on-disk files. Every file contained one short Rust declaration. Only the last file defined four additional identifiers. The old binary was release 0.1.1. The 0.2 candidate introduced a bounded multi-symbol query, a reusable read buffer, a single [Linux path resolution call](https://man7.org/linux/man-pages/man2/openat2.2.html) on supported kernels, and selective invalidation of the path inventory on edits.
+
+| Measurement in milliseconds | 0.1.1 first | 0.2 second | 0.2 first | 0.1.1 second |
+| --- | ---: | ---: | ---: | ---: |
+| First map | 262.803 | 223.709 | 248.098 | 121.244 |
+| Warm map p95 | 0.190 | 0.238 | 0.171 | 0.122 |
+| Exact filename p95 | 0.896 | 0.748 | 0.853 | 0.801 |
+| Map after in-place edit p50 | 237.855 | 0.119 | 0.104 | 224.753 |
+| Scoped last reference p95 | 22.388 | 7.820 | 10.106 | 11.268 |
+| One full reference scan | 1,578.962 | 499.737 | 600.536 | 1,029.307 |
+| Four separate full scans | 4,979.909 | 1,760.826 | 1,946.641 | 5,638.514 |
+| Four names together in one pass | unavailable | 421.690 | 428.808 | unavailable |
+
+Each full scan followed every continuation and checked all 100,000 files with zero skips. The first map includes Git inventory creation. The two versions had similar warm map latency and variable cold times. The edit test measured seven in-place writes, checking the following excerpt against the new bytes each time. Editors that save by renaming a file trigger a fresh inventory. The samples share a VM and its page cache. They measure path operations on many small files. The cost of parsing large files or delivering many matches can differ substantially.
+
+To compare builds, pass `--baseline /absolute/path/to/older/aos` to the materialized benchmark. Both binaries must support scoped reference queries and checked excerpts. The new binary must also support `trace_symbols`. The process does not drop caches or need privileges.
+
+A local Codex app server discovered 13 tools. It queried two symbols together, used the resulting SHA-256 to read a file, and detected a same-length edit with `git_fingerprint`. The native verification worker correctly failed a successful Cargo command when its test changed an input. An unchanged rerun passed with the expected hash. Adding an untracked private file produced a successful test with an explicit incomplete comparison and no digest.
 
 ## Queue and desktop
 
