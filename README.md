@@ -1,8 +1,8 @@
 # Agent OS
 
-A private workstation for running T3 Code, hosted Codex and Claude Code, Git and verification jobs on a VPS or an x86-64 PC. Start a desktop only when a task needs one. Disconnect your laptop and come back to the same work.
+A private workstation for agents and continuous integration on a VPS or x86-64 PC. Run T3 Code with hosted Codex and Claude Code, use the machine for CI alone, or share its resources between both. The desktop starts on demand. Disconnect your laptop and come back to the same work.
 
-**0.5 runs directly on Ubuntu 24.04 LTS.** It uses the host kernel, systemd and hardware drivers, sets `agent-os.target` as the default boot target and adds an independently signed release channel. The native installation preserves existing host services. The Debian image in `os/host` is a separate staging option. There is no bare-metal ISO or custom kernel in this release.
+**0.6 runs directly on Ubuntu 24.04 LTS.** It uses the host kernel, systemd and hardware drivers, sets `agent-os.target` as the default boot target and adds an independently signed release channel. The native installation preserves existing host services. The Debian image in `os/host` is a separate staging option. There is no bare-metal ISO or custom kernel in this release.
 
 ## Open your workstation
 
@@ -20,11 +20,19 @@ On a configured Mac, run `agent-os github login`. The [Mac installer](scripts/in
 
 The Mac uses a fresh SSH grant. GitHub CLI handles the token on the VPS and [may store it in a file on headless systems](https://cli.github.com/manual/gh_auth_login). Only use this with a trusted workspace. The background worker masks the interactive account’s GitHub config. Run `gh auth logout --hostname github.com` on the workstation to remove local credentials. Revoke the grant separately in GitHub settings if needed.
 
+## Run CI
+
+On a configured Mac, `agent-os ci` checks that the same-named VPS checkout matches the clean local commit, queues the pipeline and follows its result. Use `agent-os ci PROJECT` to check the current files in a trusted VPS project. To add a project first, run `agent-os github clone OWNER/REPO`. This creates a new shallow checkout on the workstation. Sign in once for private repositories.
+
+In a trusted project on the workstation, run `aos ci init` once if it has no manifest. Review the generated file, then use `aos ci plan`, `aos ci run --summary` or `aos check ci`. The console previews the work in **Projects** and shows live steps in **Jobs**. The [CI guide](docs/ci.md) covers GitHub Actions, selective checks, preparing a proposed edit and measuring the time saved.
+
+Both roles start by default. An administrator can switch an idle host with `sudo agent-mode ci`, `sudo agent-mode agents` or `sudo agent-mode both`. Read the current setting with `aos mode`. See [operating modes](docs/operations.md#choose-an-operating-mode) for the services each mode keeps running.
+
 ## How agents use it
 
-The same Rust implementation serves the `aos` command, project tools in the console and a local MCP server registered with Codex and Claude. Run in a Git working tree. Start with the [agent workflow](docs/agent-workflow.md). The [shared check queue](docs/checks.md) has 15 language runners. The console shows which match the selected checkout.
+The same Rust implementation serves the `aos` command, project tools in the console and a local MCP server registered with Codex and Claude. Run in a Git working tree. Start with the [agent workflow](docs/agent-workflow.md). The [shared check queue](docs/checks.md) has 19 built-in runners and accepts other tools through a project's CI manifest. The console shows which match the selected checkout.
 
-Version 0.5 adds resource-aware command plans and expands the read-only catalog from 18 to 31 tools. An agent can follow imports from a changed file to likely tests, locate a failing assertion, preview a multi-file repair, then verify the exact Git inputs. Use the terminal to apply edits and the terminal or authenticated console to run checks. See [the measured costs and limits](docs/performance.md).
+The read-only catalog includes 32 tools, including the new `ci_plan` preview. An agent can follow imports from a changed file to likely tests, locate a failing assertion, preview a multi-file repair, then verify the exact Git inputs. Use the terminal to apply edits and the terminal or authenticated console to run checks. See [the measured costs and limits](docs/performance.md).
 
 ```sh
 aos guide
@@ -86,6 +94,7 @@ Use Rust 1.91 or later, Git, OpenSSH and Python 3.12 or later. Run `./scripts/te
 | --- | --- |
 | Project inventory, search, context and Git | [src/project](src/project) |
 | Agent protocol and tool definitions | [src/protocol.rs](src/protocol.rs), [src/tools.rs](src/tools.rs), [catalog](src/tools/catalog.rs), [tool schemas](src/tools/schema.rs) |
+| CI planning, execution and build reuse | [src/run/ci](src/run/ci), [scheduler](src/run/schedule.rs), [GitHub action](action.yml) |
 | Console, job queue and host sampling | [src/console](src/console), [src/jobs](src/jobs), [src/system](src/system) |
 | Web client and Mac launcher | [web](web), [client/mac](client/mac) |
 | Native host, services and release manager | [os/native](os/native), [os/runtime](os/runtime), [os/update](os/update) |

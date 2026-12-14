@@ -1,0 +1,112 @@
+# Run CI on Agent OS
+
+Use the same `.aos/ci.json` in a terminal, on the private workstation and in GitHub Actions. A terminal run prints its result on completion. A queued job survives a disconnect and records the Git inputs it verified. **Run only trusted projects on the workstation.** A manifest can execute arbitrary programs with workspace access.
+
+## First run
+
+From a trusted Git checkout on the workstation, create a starter pipeline once. Omit the first command if the project already has a manifest.
+
+```sh
+aos ci init
+aos ci plan
+aos ci run --summary
+```
+
+`init` detects common root markers and refuses to replace an existing file. Review the result and commit it. For explicit choices use `aos ci init rust pytest` or any names from the [runner catalog](checks.md). Run `aos capabilities` to see which tools are installed. Any other available compiler or test program can be an `argv` step.
+
+In a Git checkout directly under `~/Projects`, run `aos check ci` to queue a complete, fingerprinted run. Follow it with `aos wait UUID 120` or open **Jobs**. The console shows live step states, durations, skipped dependents and artifact reuse. Final output prioritizes failures. **Projects → CI pipeline** previews the schedule before submission. The `ci_plan` MCP tool gives Codex and Claude the same read-only preview.
+
+### From the Mac
+
+Use the private [SSH profile](operations.md). The following commands are independent.
+
+| Command | Result |
+| --- | --- |
+| `agent-os github login` | Authorize GitHub CLI and Git HTTPS on the VPS with a device code. |
+| `agent-os github clone OWNER/REPO` | Import the tip of the default branch into a new `~/Projects/REPO` on the VPS. An optional final argument names the directory. |
+| `agent-os ci` | Check the same-named VPS checkout only if both working trees are clean and at the same commit. |
+| `agent-os ci PROJECT` | Run against the **current VPS files**, including verifiable local edits there. |
+| `agent-os ci PROJECT --commit FULL_ID` | Require that exact clean VPS revision. |
+| `agent-os ci PROJECT --detach` | Return the job ID immediately. Follow it in **Jobs**. |
+
+Clone is shallow, skips tags and submodules, and refuses an occupied name. It publishes only a successful checkout and stops if the workspace approaches its space reserve. Fetch additional history, LFS files or submodules explicitly as needed. The CI command never uploads local files, pulls a branch or resets a working tree. A mismatch stops the submission. Disconnecting leaves accepted jobs in the queue. A zero exit on a followed job requires a passing result and a matching verified fingerprint. With `--detach`, success only confirms acceptance.
+
+## Define the work
+
+This example uses built-in runners and a separate tool. Each argument is one array item. Shell operators have no special meaning unless an explicit shell interprets them.
+
+```json
+{
+  "version": 1,
+  "steps": [
+    {"id": "format", "argv": ["cargo", "fmt", "--check"], "estimate_ms": 200},
+    {"id": "engine", "runner": "rust", "inputs": ["src", "tests", "Cargo.toml", "Cargo.lock"]},
+    {"id": "web", "runner": "node", "cwd": "web", "inputs": ["web"]},
+    {"id": "report", "argv": ["./scripts/report"], "after": ["engine", "web"]}
+  ]
+}
+```
+
+- Give each step a unique ID and exactly one of `runner` or `argv`. `after` names earlier IDs. A failure skips its dependent branch while independent steps continue. Use a shared `exclusive` label for commands that write to the same build tree. It serializes those steps within this run. Different projects can run together in the durable queue, which admits a complete pipeline on its own.
+- The manifest limit is 256 KiB with up to 128 steps and 64 concurrent commands. Top-level `parallelism` can lower that limit. The graph and individual steps accept `timeout_ms` up to 1,200,000. The queue also enforces a 20-minute overall deadline. Keep input paths relative to the project root and `cwd` inside it.
+- Use `threads: "auto"` for a scalable command. Most native build runners do this by default. Interpreter checks start with one thread. The scheduler sets `AOS_THREADS` and common tool variables while respecting smaller configured limits. For a fixed request use a positive integer `threads`. For a mostly waiting single-threaded task use `cpu_millicores` from 1 to 1000. `memory_mib` is an estimate. These declarations guide scheduling. The kernel enforces the service limits.
+- Inspect `budget`, `waves`, `thread_plan` and `priority` in `aos ci plan`. Waves assume equal duration. The real scheduler launches work as soon as dependencies and capacity permit. It checks memory, process headroom and CPU quotas, and reduces concurrency under storage or memory pressure. With no fixed CPU claims, another task can use a fractional core above one full core.
+
+### How timing estimates help
+
+Long downstream chains go first. `estimate_ms` takes precedence over observed times. Without either, the scheduler starts with 100 ms. After a successful full run, it can reuse smoothed timings on the same checkout and manifest. Up to 256 small records contain a key and costs in declaration order. A collision, invalid record or full cache only loses a hint. Timings never skip a test or certify a result.
+
+An automatic compiler cannot usually add threads after startup. For a short group of independent checks at the end of the priority order, the scheduler compares their total known cost to the potential gain from one extra compiler thread. At `n` threads and estimated cost `T`, the ideal gain is `T / (n × (n + 1))`. It must exceed twice the cost of the group. Each additional thread also reserves 384 MiB and a task slot. Missing estimates, explicit CPU claims, dependency edges and locks keep a check out of that group. Tools and workloads vary, so measure before setting estimates.
+
+## Select work after an edit
+
+```sh
+aos ci plan --base origin/main
+aos ci run --base origin/main --summary
+```
+
+By default CI runs every step. With `--base`, `inputs` lists literal project files or directory prefixes. Steps without declarations always run. The selector adds downstream consumers and all prerequisites. It considers the staged and working tree differences against the resolved commit, plus non-ignored untracked files. Missing history, incomplete inspection, no changes, an unknown path or changed CI configuration expands the run to the full graph. Inspect `scope.omitted` and `scope.full`. Keep release checks on the full graph. Missing dependencies in a project's declarations can make a subset incomplete.
+
+`aos ci run --expect SHA256` checks the digest from `aos fingerprint` before and after the run. Queued CI always pins a digest, requires a Git-visible manifest and runs the full graph. Review the [fingerprint limits](checks.md#pin-a-test-to-an-edit). Ignored dependencies, generated files, environment variables, external services and concurrent edits that are undone during a run remain outside the guarantee.
+
+## Prepare a proposed edit
+
+For a deterministic build with explicit inputs, an agent can compile a proposed change while the user reviews it. The source checkout stays untouched. This is most useful when review and compilation can overlap.
+
+```json
+{
+  "version": 1,
+  "steps": [
+    {
+      "id": "compile",
+      "argv": ["cc", "-O2", "main.c", "-o", "artifact"],
+      "prepare": {"sources": ["main.c", "input.h"], "toolchain": "gcc-13-sdk-v1"}
+    },
+    {"id": "verify", "argv": ["@artifact:compile"], "after": ["compile"]}
+  ]
+}
+```
+
+```sh
+aos ci prime --patch < /tmp/reviewed-edit.json
+aos patch --apply < /tmp/reviewed-edit.json
+aos ci run --summary
+```
+
+Use the same SHA-checked [multi-file edit](agent-workflow.md) for preparation and publication. Keep the patch outside the checkout and store private edits in a directory accessible only to you. Only apply the edit after review. `aos ci prime` without a patch prepares current inputs. It runs build commands at reduced CPU priority and never runs downstream tests. `aos ci run --fresh` ignores artifacts and learned timing records.
+
+A prepared step is an independent command with a fixed thread count. It runs in a temporary directory with copied sources, a clean environment and temporary home. It must produce one regular file named `artifact` of 1 byte to 64 MiB. A direct dependent can reference it as a complete argument. Limit the graph to 256 Git-visible prepared files of up to 512 KiB each and 32 MiB total.
+
+The key covers paths, source bytes, executable bits, compiler bytes, arguments, selected environment, project identity, Agent OS version, platform, package database metadata and the toolchain label. **Change the label when an external header, SDK, plugin or dependency changes.** Avoid this feature for time-dependent, secret-dependent, network-dependent or otherwise non-reproducible commands. The temporary directory is a build convenience. It provides no isolation against malicious code.
+
+The private cache lives in `$XDG_CACHE_HOME/agent-os/ci-v1` or `~/.cache/agent-os/ci-v1`, outside the project. Concurrent builds can share one publication. A hit is restored to a distinct inode, reflinked where supported, and checked by digest. A corrupt entry causes a rebuild. The retention target is at most 256 artifacts and 512 MiB, shrinking with free space. Every selected test executes again. A cache writable by the same workspace account cannot provide an independent security attestation.
+
+## GitHub Actions
+
+The [composite action](../action.yml) runs on the runner selected by the workflow. A minimal step after checkout is `uses: Clensh/Agent-Operating-System@v0.6.0`. Pin the reviewed release commit for a fixed production workflow. Install the project's toolchains and dependencies first. The action accepts an explicit `binary` path or uses `aos` on PATH. With neither, an x86-64 Linux runner with Python 3.12+, curl and OpenSSH can download the corresponding signed bundle into temporary storage. The action checks the signature, version, expiry, archive digest and a full SHA action ref when supplied. If signed metadata has expired, update the pin or supply a verified binary.
+
+The optional `base` input needs the relevant Git history. Leave it empty for a complete run. The [repository workflow](../.github/workflows/check.yml) builds this checkout's engine on a GitHub-hosted runner and exercises [its own pipeline](../.aos/ci.json) with read-only repository permissions. Keep untrusted contributions on disposable runners. See [GitHub's self-hosted runner guidance](https://docs.github.com/en/actions/reference/security/secure-use#hardening-for-self-hosted-runners). No public webhook or persistent GitHub Actions runner is required on the workstation.
+
+## Measure your own machine
+
+Run `./scripts/benchmark-ci /path/to/aos --slots 2 --trials 20 --mib 160`. Choose a slot count your machine can sustain. Choose a temporary filesystem with the same characteristics as the checkout. The command uses disposable projects, rotates the first case, checks results, includes process startup and excludes one warm-up per case. It measures equal CPU work, uneven shards, cold compilation versus verified preparation, and a Make build with an independent check. Run `./scripts/check-coexistence /path/to/bin/aos` as a workstation user to check filename lookup latency under CPU load with a temporary worker. Add `--installed` on an idle test machine to submit one real job and retain its result in the queue. The [measurements](performance.md) report both preparation cost and remaining wait.

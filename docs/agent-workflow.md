@@ -13,7 +13,9 @@ aos resources
 aos update status
 ```
 
-Codex and Claude Code use the same local `aos mcp` server. Its 31 tools are read-only. The installed command inventory and current project markers are available through `workspace_capabilities`. Check `host_resources` before parallel builds. Terminal actions run as the workstation user, subject to the harness’s normal permissions. A new session gets shared operating instructions if its global instructions file is absent. Existing instructions remain untouched.
+Codex and Claude Code use the same local `aos mcp` server. Its 32 tools are read-only. The installed command inventory and current project markers are available through `workspace_capabilities`. Check `host_resources` before parallel builds. Terminal actions run as the workstation user, subject to the harness’s normal permissions. A new session gets shared operating instructions if its global instructions file is absent. Existing instructions remain untouched.
+
+In a project with `.aos/ci.json`, inspect the manifest and call `ci_plan` first. The preview reports the target, available budget, wave order, thread allocations and change coverage. Use `aos check ci` in a trusted checkout for a full fingerprinted result. The [CI guide](ci.md) covers overlap with patch review, temporary build outputs and the limitations of change selection.
 
 Use `aos tools TOOL` for one complete input schema and `aos call TOOL` to invoke it with JSON on stdin. The CLI and MCP share one catalog. Supply an empty object for a tool without arguments.
 

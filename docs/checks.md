@@ -1,9 +1,10 @@
 # Verify work from the console or a terminal
 
-In **Projects**, choose a trusted checkout, pick a check and press **Run**. Use **Jobs** to follow it later. The same queue is available from the terminal at the root of a Git repository directly under `~/Projects`. One worker runs one task at a time. T3 can keep working independently. Run `aos capabilities` in a checkout for the installed tools and detected project files. All 15 language runners ship with the native system. Projects still supply their own dependencies and tests.
+In **Projects**, choose a trusted checkout, pick a check and press **Run**. Use **Jobs** to follow it later. The same queue is available from the terminal at the root of a Git repository directly under `~/Projects`. The worker can run independent projects concurrently. It serializes jobs for one checkout. A CI job reserves the worker and schedules its steps internally. T3 can keep working independently. Run `aos capabilities` in a checkout for the installed tools and detected project files. All 19 native runners ship with the system. The [CI manifest](ci.md) can also invoke other installed tools. Projects still supply their own dependencies and tests.
 
 | Terminal command | What runs |
 | --- | --- |
+| `aos check ci` | Verify a full pipeline against the current Git fingerprint. |
 | `aos check map` | Build a project map with the installed command-line tools. |
 | `aos check diff` | Run Git's whitespace and conflict-marker check on both unstaged and staged changes. |
 | `aos check git` | Check Git object connectivity with `git fsck --connectivity-only`. |
@@ -22,6 +23,10 @@ In **Projects**, choose a trusted checkout, pick a check and press **Run**. Use 
 | `aos check swift` | Run package tests with automatic dependency resolution disabled. |
 | `aos check zig` | Run the build file’s `test` step with bounded parallelism. |
 | `aos check elixir` | Run Mix tests in the test environment with Hex offline and bounded schedulers. |
+| `aos check make` | Run a literal `test` target in the root Makefile with a bounded job count. |
+| `aos check perl` | Run TAP tests under `t/` with `prove`. |
+| `aos check lua` | Execute `tests/run.lua` with Lua. |
+| `aos check bash` | Execute `tests/run.sh` with Bash without loading startup files. |
 
 A Python project can be a single test file. The console detects root-level `test*.py` for unittest and `test_*.py` or `*_test.py` for pytest. It checks for Python files and packages in the first 512 entries of `tests/` and for common root Python manifests. Filename discovery for Python and .NET shares one scan of up to 512 root entries. If discovery misses a file in a larger directory, run the underlying test command in that trusted checkout.
 
@@ -33,7 +38,7 @@ Run `aos test-plan` or call `verification_plan`. This read-only operation matche
 
 When the Git observation is complete, unblocked checks include an argument list pinned to that observation. Inspect the project and run the relevant commands from the terminal. Check `aos capabilities` for current tool availability and resource holds.
 
-Node must report a positive TAP pass count. Go output consisting only of packages with no test files and standard Rust output reporting only empty suites fail when the complete log is available. Mixed suites can still pass. Custom harnesses and clipped output can hide missing tests. Inspect the expected test count even after success.
+Node must report a positive TAP pass count. Explicit empty unittest and Perl TAP results also fail. Go output consisting only of packages with no test files and standard Rust output reporting only empty suites fail when the complete log is available. Mixed suites can still pass. Custom harnesses and clipped output can hide missing tests. Inspect the expected test count even after success.
 
 ## Pin a test to an edit
 

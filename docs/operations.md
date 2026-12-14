@@ -12,13 +12,28 @@ Hosted models need network connectivity and provider authorization. They need no
 | Daily development with several hosted agents | 8 dedicated vCPU | 32 GiB | 500 GiB NVMe |
 | Large projects on a dedicated PC | 12–16 cores | 64 GiB | 2 TiB NVMe |
 
-The initial installation needs at least 3 GiB RAM and 16 GiB free **after** base packages, plus room for provider downloads, SDKs and upgrades. Plan for at least 30 GiB free before starting. The current tool archives and their expanded files need about 7.2 GiB of staging space on a fresh machine, plus a 3 GiB system reserve. Reused versions are verified in place. Use an extra filesystem or expand the workspace for large projects. Capacity settings protect host memory, leave a CPU available where possible and cap compiler parallelism. The check queue runs one task at a time. T3 can run independent interactive work.
+The initial installation needs at least 3 GiB RAM and 16 GiB free **after** base packages, plus room for provider downloads, SDKs and upgrades. Plan for at least 30 GiB free before starting. The current tool archives and their expanded files need about 7.2 GiB of staging space on a fresh machine, plus a 3 GiB system reserve. Reused versions are verified in place. Use an extra filesystem or expand the workspace for large projects. Capacity settings reserve host memory and cap compiler parallelism. Service weights favor T3 and the console when they need CPU. Independent projects can run concurrently in the queue. CI can use the available cores when interactive work is idle.
 
 Run `aos resources` from the process that will launch the work. The `local` section describes foreground commands. The `build_*` fields describe the separate verification worker. They can differ on the same host. Agent OS reads the applicable [cgroup v2 limits](https://docs.kernel.org/admin-guide/cgroup-v2.html) through the parent hierarchy. Memory estimates use the tighter of `memory.high` and `memory.max`, subtract current usage and allow for clean cache. They reserve shared, dirty, mapped and writeback pages. CPU quota, available tasks and 10-second memory and I/O pressure can also reduce concurrency.
 
-The worker holds builds and Git verification below 640 MiB of estimated service headroom. Python unittest, pytest, Ruby and PHP use a 320 MiB service threshold. Both groups wait when the host has under 640 MiB available RAM, the worker has fewer than 12 spare task slots, the workspace has under 768 MiB free, the host filesystem has under 2 GiB free or pressure is high. Map and diff checks can still run. Inspect `restriction`, `script_restriction` or the check's `resource_hold` in `aos capabilities`.
+The worker holds builds and Git verification below 640 MiB of estimated service headroom. Python unittest, pytest, Ruby, PHP, Perl, Lua and Bash checks use a 320 MiB service threshold. Both groups wait when the host has under 640 MiB available RAM, the worker has fewer than 12 spare task slots, the workspace has under 768 MiB free, the host filesystem has under 2 GiB free or pressure is high. Map and diff checks can still run. Inspect `restriction`, `script_restriction` or the check's `resource_hold` in `aos capabilities`.
 
 For foreground work, `aos plan` forecasts which steps can overlap. It accounts for CPU affinity and fractional quotas, reserves memory, and budgets shared task slots. See the [planning examples](agent-workflow.md#run-independent-commands-and-verify-the-result). The planner cannot enforce a child's memory estimate. Small service budgets on a running host do not lower the full installation requirements.
+
+## Choose an operating mode
+
+The default is `both`. Pass `agents`, `ci` or `both` as the optional third argument to `os/native/install`. The SDK, private console, project browsing and signed updates stay available in every mode. Mode selection controls service startup and admission. It leaves installed packages, worktrees, accounts, configuration and retained results in place.
+
+| Administrator command | Active workloads |
+| --- | --- |
+| `sudo agent-mode agents` | T3 Code, its private gateway and on-demand desktop. The durable worker stops. CI execution and new queue submissions are disabled. |
+| `sudo agent-mode ci` | Verification worker and CI. T3, the gateway and desktop activation stop. Use the Mac CLI to clone trusted repositories or follow jobs. |
+| `sudo agent-mode both` | Both roles with shared memory, task limits and CPU priorities. |
+| `sudo agent-mode status` | Read the persisted selection. The unprivileged equivalent is `aos mode`. |
+
+Use an administrative SSH session for a switch. Finish jobs and turns, close T3 clients and terminals, then end any idle desktop after saving work. The T3 gateway can remain active briefly after a disconnect. The operator command refuses a busy host or pending maintenance. It closes entry points, changes one atomic selector and verifies the expected services. A failed transition restores the previous mode. The manager recovers an interrupted transition at boot or on the next maintenance pass. Reboots and signed upgrades preserve the selected mode.
+
+The background worker masks the interactive GitHub, SSH, GnuPG, T3, Codex and Claude directories. Some optional credential files are masked when present at service startup. Use separate CI credentials for private dependencies. All roles still use the same workspace identity. Only run trusted jobs here. See [systemd filesystem restrictions](https://man7.org/linux/man-pages/man5/systemd.exec.5.html) and the [CI trust model](ci.md).
 
 ## Prepare a new installation
 
@@ -41,7 +56,8 @@ python3 -IB os/update/verify /srv/agent-os-release
 sudo ./os/native/install /srv/agent-os-release /home/admin/connection.pub
 sudo ./scripts/check-host
 sudo systemctl get-default
-sudo systemctl status agent-os.target agent-boot.service agent-worker.service
+sudo systemctl status agent-os.target agent-boot.service
+sudo agent-mode status
 ```
 
 Verify that the reported commit is the one you reviewed. The verification command checks a temporary copy and executes no downloaded programs. The installer repeats verification and imports the verified contents from private storage.

@@ -1,0 +1,171 @@
+#!/usr/bin/env python3
+"""Measure warm agent lookups while a full CI pipeline is verifying other work."""
+
+import argparse
+import contextlib
+import hashlib
+import json
+import math
+import os
+import statistics
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+from qa.bench import executable, fixture, request
+from qa.worker import isolated_worker
+
+NAMES = 10_000
+REQUESTS = 120
+WORK = """import hashlib,pathlib,sys,time
+block = bytes([int(sys.argv[1])]) * 1048576
+pathlib.Path('active',sys.argv[1]).touch()
+deadline = time.monotonic() + 4
+while time.monotonic()<deadline:
+    if hashlib.sha256(block).hexdigest()!=sys.argv[2]:
+        raise RuntimeError("digest mismatch")
+pathlib.Path('active','done'+sys.argv[1]).touch()
+"""
+
+
+def measure(server):
+    times = []
+    for j in range(REQUESTS):
+        i = (j * 337) % NAMES
+        query = f"module_{i:06d}.rs"
+        duration, reply = request(server, "find_files", {"query": query})
+        if reply["results"] != [f"packages/lib{i // 1000:03d}/src/{query}"]:
+            raise RuntimeError("lost filename lookup")
+        times.append(duration)
+        time.sleep(0.01)
+    return times
+
+
+def stress(binary, env, server, project, lanes):
+    def command(*args):
+        return json.loads(
+            subprocess.check_output([binary, *args], cwd=project, env=env, timeout=40)
+        )
+
+    active = project / "active"
+    active.mkdir()
+    (project / ".gitignore").write_text("active/\n")
+    (project / ".aos").mkdir()
+    steps = []
+    for i in range(lanes):
+        digest = hashlib.sha256(bytes([i]) * 1048576).hexdigest()
+        steps.append(
+            {
+                "id": f"hash-{i}",
+                "argv": [sys.executable, "-IB", "-c", WORK, str(i), digest],
+            }
+        )
+    (project / ".aos/ci.json").write_text(json.dumps({"version": 1, "steps": steps}))
+    for args in (["init", "--quiet"], ["add", "."]):
+        subprocess.run(["git", *args], cwd=project, env=env, check=True, timeout=10)
+    job = command("check", "ci")
+    try:
+        until = time.monotonic() + 15
+        while not all((active / str(i)).is_file() for i in range(lanes)):
+            if time.monotonic() >= until or next(active.glob("done*"), None):
+                raise RuntimeError("could not run all requested lanes at once")
+            time.sleep(0.02)
+        during = measure(server)
+        if next(active.glob("done*"), None):
+            raise RuntimeError("incomplete overlap with the load")
+        result = command("wait", job["id"], "20")
+        if result.get("verified_sha256") != job["expected_sha256"]:
+            raise RuntimeError("the worker did not verify these inputs")
+        return during, result["elapsed_ms"]
+    except BaseException:
+        subprocess.run(
+            [binary, "cancel", job["id"]],
+            cwd=project,
+            env=env,
+            check=False,
+            capture_output=True,
+            timeout=10,
+        )
+        raise
+
+
+def check(binary, installed, lanes):
+    with contextlib.ExitStack() as context:
+        home = Path(
+            context.enter_context(tempfile.TemporaryDirectory(prefix="agent-latency-"))
+        )
+        if installed:
+            env = dict(os.environ)
+            projects = Path.home() / "Projects"
+        else:
+            projects = home / "Projects"
+            projects.mkdir()
+            env = context.enter_context(isolated_worker(home, binary))
+        project = Path(
+            context.enter_context(
+                tempfile.TemporaryDirectory(prefix="QA-CI-", dir=projects)
+            )
+        )
+        root = home / "source"
+        root.mkdir()
+        fixture(root, NAMES, True)
+        server = context.enter_context(
+            subprocess.Popen(
+                [binary, "mcp"],
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+                cwd=root,
+                env=env,
+            )
+        )
+        cold, info = request(server, "project_map", {})
+        if info["files"] != NAMES:
+            raise RuntimeError("bad initial map")
+        before = measure(server)
+        during, job_ms = stress(binary, env, server, project, lanes)
+        after = measure(server)
+        server.stdin.close()
+        if server.wait(timeout=5):
+            raise RuntimeError("agent process failed")
+
+    def stats(values):
+        return {
+            "median_ms": round(statistics.median(values), 4),
+            "p95_ms": round(sorted(values)[math.ceil(len(values) * 0.95) - 1], 4),
+        }
+
+    print(
+        json.dumps(
+            {
+                "files": NAMES,
+                "requests_per_window": REQUESTS,
+                "concurrent_steps": lanes,
+                "installed_worker": installed,
+                "job_ms": job_ms,
+                "cold_map_ms": round(cold, 4),
+                "before": stats(before),
+                "during": stats(during),
+                "after": stats(after),
+            }
+        )
+    )
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("binary", type=executable)
+    parser.add_argument(
+        "--installed",
+        action="store_true",
+        help="enqueue a real disposable project on this machine",
+    )
+    parser.add_argument("--lanes", type=int, choices=range(1, 9), default=2)
+    args = parser.parse_args()
+    if os.getuid() == 0:
+        parser.error("run as the unprivileged workspace user")
+    os.environ.update(
+        GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull, GIT_OPTIONAL_LOCKS="0"
+    )
+    check(Path(args.binary), args.installed, args.lanes)
