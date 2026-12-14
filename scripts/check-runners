@@ -61,7 +61,8 @@ def check(home, binary, names):
                 )
             if name == "dotnet":
                 assert "C# probe passed" in result["output"], "no .NET test executed"
-            aos("ci", "init", name)
+            generated = aos("ci", "init", "--scratch-mib", "32", name)
+            assert generated["steps"][0]["scratch_mib"] == 32
             command("git", "add", ".aos/ci.json")
             preview = aos("ci", "plan")
             assert preview["waves"] == [[name]]

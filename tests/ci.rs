@@ -176,6 +176,34 @@ fn init_detects_a_native_suite_and_never_overwrites_a_project_config() {
 }
 
 #[test]
+fn private_scratch_is_explicit_and_reserved_for_each_selected_runner() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    for bad in ["0", "2049", "python"] {
+        invoke(root, &["init", "--scratch-mib", bad, "node"], false);
+    }
+    invoke(
+        root,
+        &["init", "--scratch-mib", "1", "--scratch-mib", "8", "rust"],
+        false,
+    );
+    assert!(!root.join(".aos").exists());
+    let value = invoke(
+        root,
+        &["init", "python", "--scratch-mib", "64", "node"],
+        true,
+    );
+    assert_eq!(
+        value["steps"],
+        json!([
+            {"id":"python","runner":"python","memory_mib":192,"scratch_mib":64},
+            {"id":"node","runner":"node","memory_mib":192,"scratch_mib":64}
+        ])
+    );
+    invoke(root, &["plan"], true);
+}
+
+#[test]
 fn init_cannot_follow_a_redirected_configuration_directory() {
     let dir = tempfile::tempdir().unwrap();
     let outside = tempfile::tempdir().unwrap();

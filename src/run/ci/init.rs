@@ -1,14 +1,33 @@
 //! Detect installed project conventions without running any project code.
+use super::manifest::MAX_SCRATCH_MIB;
 use crate::{
     jobs::{CHECKS, ProjectChecks, Task},
     project::files,
+    run::admission::DEFAULT_MIB,
 };
 use anyhow::{Context, Result, ensure};
 use rustix::fs::{Mode, OFlags, mkdirat, openat};
 use serde_json::{Value, json};
 use std::{fs, io::Write, path::Path};
 
-pub(super) fn init(root: &Path, names: &[String]) -> Result<Value> {
+pub(super) fn init(root: &Path, args: &[String]) -> Result<Value> {
+    let mut names = Vec::new();
+    let mut scratch = None;
+    let mut options = args.iter();
+    while let Some(name) = options.next() {
+        if name == "--scratch-mib" {
+            ensure!(scratch.is_none(), "duplicate --scratch-mib");
+            scratch = Some(
+                options
+                    .next()
+                    .and_then(|s| s.parse::<u64>().ok())
+                    .filter(|mib| (1..=MAX_SCRATCH_MIB).contains(mib))
+                    .context("expected --scratch-mib 1–2048")?,
+            );
+        } else {
+            names.push(name);
+        }
+    }
     let project = ProjectChecks::new(root);
     let mut tasks = Vec::new();
     if names.is_empty() {
@@ -69,7 +88,14 @@ pub(super) fn init(root: &Path, names: &[String]) -> Result<Value> {
         .into_iter()
         .map(|t| {
             let name = t.name().trim_start_matches("test_");
-            json!({"id":name,"runner":name})
+            let mut step = json!({"id":name,"runner":name});
+            if let Some(mib) = scratch {
+                // Add scratch to the ordinary step reservation so temporary
+                // files cannot silently spend the test process's budget.
+                step["memory_mib"] = json!(DEFAULT_MIB + mib);
+                step["scratch_mib"] = json!(mib);
+            }
+            step
         })
         .collect();
     let value = json!({"version":1,"steps":steps});

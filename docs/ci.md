@@ -14,6 +14,8 @@ aos ci run --summary
 
 `init` detects common root markers and refuses to replace an existing file. Review the result and commit it. For explicit choices use `aos ci init rust pytest` or any names from the [runner catalog](checks.md). Run `aos capabilities` to see which tools are installed. Any other available compiler or test program can be an `argv` step.
 
+When **all temporary data is disposable**, `aos ci init --scratch-mib 64` adds a private 64 MiB request per detected runner. You can also specify names, for example `aos ci init --scratch-mib 32 python node`. The value accepts 1–2,048 MiB. The generated total adds that amount to a 128 MiB working estimate per runner. Review both values for your compilers and tests. Leave this option out for storage or crash-recovery checks. See [disposable test data](#disposable-test-data) for fallback behavior.
+
 In a Git checkout directly under `~/Projects`, run `aos check ci` to queue a complete, fingerprinted run. Follow it with `aos wait UUID 120` or open **Jobs**. The console shows live step and group progress, timings, artifact reuse, sampled resource use and a private tail of recent command output. Completed reports include the slowest group. Logs can contain sensitive data. Keep secrets out of command output. Final output prioritizes failures. **Projects → CI pipeline** previews the schedule before submission. The `ci_plan` MCP tool gives Codex and Claude the same read-only preview.
 
 ### From the Mac

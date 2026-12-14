@@ -11,7 +11,11 @@ use super::{
     execute::{self, Runner},
     scratch::Scratch,
 };
-use crate::{command, jobs::commands, run::under};
+use crate::{
+    command,
+    jobs::commands,
+    run::{admission::DEFAULT_MIB, under},
+};
 use anyhow::{Context, Result, ensure};
 use fixture::Seed;
 use futures_util::{StreamExt, stream::FuturesUnordered};
@@ -155,7 +159,7 @@ impl Execution<'_, '_> {
             suite,
             self.threads,
             recipe.elastic,
-            spec.memory_mib.unwrap_or(128),
+            spec.memory_mib.unwrap_or(DEFAULT_MIB),
             recipe.scratch_mib.unwrap_or(0),
             seed.as_ref()
                 .and_then(Seed::max_copies)

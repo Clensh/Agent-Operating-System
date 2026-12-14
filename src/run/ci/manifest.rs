@@ -1,4 +1,4 @@
-use super::super::{Plan, Step};
+use super::super::{Plan, Step, admission::DEFAULT_MIB};
 use super::suite::Suite;
 use crate::{
     jobs::{CHECKS, Task},
@@ -11,6 +11,7 @@ use std::path::Path;
 
 pub(super) const FILE: &str = ".aos/ci.json";
 pub(super) const MAX_STEPS: usize = 128;
+pub(super) const MAX_SCRATCH_MIB: u64 = 2048;
 pub(super) const MAX_LANES: usize = 64;
 
 #[derive(Deserialize)]
@@ -139,7 +140,7 @@ impl Pipeline {
                 );
                 suite.validate(
                     &crate::run::under(root, step.cwd.as_deref())?,
-                    step.memory_mib.unwrap_or(128),
+                    step.memory_mib.unwrap_or(DEFAULT_MIB),
                     decl.scratch_mib.unwrap_or(0),
                 )?;
             }
@@ -151,8 +152,8 @@ impl Pipeline {
             if let Some(mib) = decl.scratch_mib {
                 ensure!(
                     decl.prepare.is_none()
-                        && (1..=2048).contains(&mib)
-                        && mib < step.memory_mib.unwrap_or(128),
+                        && (1..=MAX_SCRATCH_MIB).contains(&mib)
+                        && mib < step.memory_mib.unwrap_or(DEFAULT_MIB),
                     "scratch_mib must fit inside the step's memory estimate and cannot be used with prepare"
                 );
             }

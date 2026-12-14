@@ -6,6 +6,7 @@ use anyhow::{Result, ensure};
 use serde_json::{Value, json};
 use tokio::process::Command;
 
+pub(super) const DEFAULT_MIB: u64 = 128;
 pub(super) const EXTRA_MIB: u64 = 384;
 
 pub(super) fn label(value: &str) -> bool {
@@ -198,7 +199,14 @@ impl<'a> Pool<'a> {
         let mut automatic = next.automatic_cpu();
         let mut cpu = next.cpu(available);
         // Keep a single unestimated step possible in a small container.
-        let mut total = Reservation::for_step(next, if self.active.is_empty() { 0 } else { 128 });
+        let mut total = Reservation::for_step(
+            next,
+            if self.active.is_empty() {
+                0
+            } else {
+                DEFAULT_MIB
+            },
+        );
         // The latest headroom already reflects running children. Charge it
         // once for all newer launches, including those still waiting to spawn.
         let mut fresh = total;
@@ -284,7 +292,7 @@ impl<'a> Pool<'a> {
     }
 
     fn cost(&self, i: usize) -> Reservation {
-        let mut cost = Reservation::for_step(&self.plan.steps[i], 128);
+        let mut cost = Reservation::for_step(&self.plan.steps[i], DEFAULT_MIB);
         cost.tasks += self.extra[i] as u64;
         cost.memory_mib += self.extra[i] as u64 * EXTRA_MIB;
         cost
