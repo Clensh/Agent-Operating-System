@@ -1,4 +1,6 @@
 use super::{Changes, Inventory, VersionControl};
+mod attribution;
+mod hunks;
 mod listing;
 use anyhow::{Result, ensure};
 use std::{path::Path, process::Command, time::Duration};

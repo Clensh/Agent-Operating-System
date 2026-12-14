@@ -1,6 +1,6 @@
 //! Parse already-authorized source bytes. Never let a language indexer follow
 //! a project path, load local options, or act on an unbounded stdin stream.
-use super::{Index, context, files};
+use super::{Index, context};
 use anyhow::{Result, ensure};
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -98,17 +98,12 @@ impl Index {
         limit: usize,
         expected: Option<&str>,
     ) -> Result<Value> {
-        ensure!(self.contains(path), "file is not in project inventory");
-        let text = files::read_text(&self.root, path)?;
-        let sha = files::digest(&text);
+        let (text, sha) = self.verified_text(path, expected)?;
         ensure!(
             offset == 0 || expected.is_some(),
             "continued outlines require expected_sha256"
         );
-        ensure!(
-            expected.is_none_or(|s| s == sha),
-            "file changed, refresh the outline"
-        );
+
         let parsed = tags(path, &text).ok().filter(|v| !v.is_empty());
         let parser = if parsed.is_some() {
             "universal-ctags"

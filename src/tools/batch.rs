@@ -34,7 +34,7 @@ fn empty() -> Value {
 fn cheap(tool: &str) -> bool {
     matches!(
         tool,
-        "project_map" | "directory_tree" | "read_excerpt" | "find_files"
+        "project_map" | "directory_tree" | "read_excerpt" | "read_ranges" | "find_files"
     )
 }
 

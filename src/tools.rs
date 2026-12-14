@@ -17,7 +17,7 @@ enum Need {
 
 fn need(tool: &str) -> Need {
     match tool {
-        "read_excerpt" | "file_outline" => Need::Files,
+        "read_excerpt" | "read_ranges" | "file_outline" | "git_line_history" => Need::Files,
         "project_map" | "directory_tree" | "find_files" | "search_code" | "find_symbols"
         | "find_references" | "trace_symbols" | "file_context" => Need::Project,
         _ => Need::None,
@@ -170,6 +170,27 @@ fn query<'a>(
         "file_context" => {
             json!(snapshot()?.context(args["path"].as_str().context("path is required")?)?)
         }
+        "read_ranges" => snapshot()?.ranges(
+            args["path"].as_str().context("path is required")?,
+            serde_json::from_value(args["ranges"].clone())
+                .context("expected line ranges with start and optional end")?,
+            optional("expected_sha256")?,
+        )?,
+        "git_line_history" => snapshot()?.line_history(
+            root,
+            args["path"].as_str().context("path is required")?,
+            args["start"].as_u64().unwrap_or(1).try_into()?,
+            limit,
+            optional("expected_sha256")?,
+        )?,
+        "git_hunks" => Git::hunks(
+            root,
+            args["path"].as_str().context("path is required")?,
+            optional("scope")?.unwrap_or("unstaged"),
+            args["offset"].as_u64().unwrap_or(0).try_into()?,
+            limit,
+            optional("expected_patch")?,
+        )?,
         "git_history" => json!(Git.history(root, args["path"].as_str(), limit)?),
         "git_review" => json!(Git.review(root, limit)?),
         "read_excerpt" => {
