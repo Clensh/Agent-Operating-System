@@ -2,7 +2,7 @@
 
 A private workstation for running T3 Code, hosted Codex and Claude Code, Git and verification jobs on a VPS or an x86-64 PC. Start a desktop only when a task needs one. Disconnect your laptop and come back to the same work.
 
-**0.2 runs directly on Ubuntu 24.04 LTS.** It uses the host kernel, systemd and hardware drivers, sets `agent-os.target` as the default boot target and adds an independently signed release channel. The native installation preserves existing host services. The Debian image in `os/host` is a separate staging option. There is no bare-metal ISO or custom kernel in this release.
+**0.3 runs directly on Ubuntu 24.04 LTS.** It uses the host kernel, systemd and hardware drivers, sets `agent-os.target` as the default boot target and adds an independently signed release channel. The native installation preserves existing host services. The Debian image in `os/host` is a separate staging option. There is no bare-metal ISO or custom kernel in this release.
 
 ## Open your workstation
 
@@ -16,7 +16,7 @@ See the [installation and recovery guide](docs/operations.md) for a new host, th
 
 ## How agents use it
 
-The same Rust implementation serves the `aos` command, project tools in the console and a local MCP server registered with Codex and Claude. Run in a Git working tree.
+The same Rust implementation serves the `aos` command, project tools in the console and a local MCP server registered with Codex and Claude. Run in a Git working tree. Use [the shared check queue](docs/checks.md) on the installed workstation to run Rust, Python and npm tests from a terminal or the console.
 
 ```sh
 aos map
@@ -36,9 +36,9 @@ aos worktree investigate
 aos pr
 ```
 
-`aos tree` lists a directory without loading its descendants. `aos review` reports staged and unstaged line counts separately, with explicit binary markers. An agent can pass a content hash from `file_context` or `trace_symbols` to `read_excerpt` as `expected_sha256` to reject outdated context.
+`aos tree` lists a directory without loading its descendants. `aos review` reports staged and unstaged line counts separately, with explicit binary markers. For a stable read, pass the SHA-256 from `file_context`, `trace_symbols` or a code search’s `file_hashes[path]` to `read_excerpt` as `expected_sha256`. Continue at `next` with the same hash. Check `truncated_lines` before relying on long lines. The terminal equivalent is `aos read PATH FIRST_LINE SHA256`.
 
-Use `aos refs NAME` to find whole identifiers, including declarations, mentions in comments and test code. Verify what each reference means. Restrict `refs`, `symbols` or `grep` to a directory to avoid scanning unrelated packages. To continue, pass the returned `next` token after the directory, as in `aos refs dispatch src "$next"`. Use `.` for the whole tree. A page may be empty and still have a continuation. A changed file invalidates a cursor partway through it. Restart after edits to other files. A multi-page search observes live files and skipped files remain unverified.
+Use `aos refs NAME` to find whole identifiers, including declarations, mentions in comments and test code. Verify what each reference means. Restrict `refs`, `symbols` or `grep` to a directory to avoid scanning unrelated packages. To continue, pass the returned `next` token after the directory, as in `aos refs dispatch src "$next"`. Use `.` for the whole tree. A page may be empty and still have a continuation. A change to the visible path list or a change to the file being resumed partway through invalidates the cursor. Restart after edits to other files. A multi-page search observes live files and skipped files remain unverified.
 
 Use `aos trace NAME[,NAME...] [DIRECTORY] [CURSOR]` before changing several related identifiers. The `trace_symbols` MCP tool accepts a `symbols` array of 1–12 distinct names. It scans files once per page and groups matches by file, with a SHA-256 digest, likely test paths and matching line counts. Each symbol includes up to eight sample lines and eight likely declaration locations. The samples contain line numbers only. Comments and strings count. Use `aos refs` or `read_excerpt` to check the code. Follow `next` with the same names in the same order and the same directory. Check `skipped` for unreadable files and `project_map.excluded` for paths removed by the inventory filter.
 
@@ -46,7 +46,7 @@ Use `aos trace NAME[,NAME...] [DIRECTORY] [CURSOR]` before changing several rela
 
 Use `aos fingerprint` or the read-only `git_fingerprint` tool at the Git root to compare a checkout before and after a task. It combines the revision, staging information and contents of changed and untracked files. A null digest means the comparison is incomplete. Conflicts, dirty submodules, links, excluded paths and files over 512 KiB can cause this. The reader stops at 512 records or 16 MiB of data. It treats renames as deletion and addition. A status report above 2 MiB returns an error.
 
-A successful queued Rust test includes both the revision and the matching SHA-256 digest when available. If the fingerprints differ or HEAD changed, the job fails with a request to rerun. If Git cannot supply a complete comparison, the output reports that limitation alongside Cargo's result. Ignored files, toolchains and modifications reverted between observations are outside this check. A match alone cannot establish that a cached test result is reusable.
+Run `aos check rust`, `aos check python` or `aos check npm` on a trusted workstation checkout. Pass `--expect SHA256` from `aos fingerprint` to prevent a test from starting on different Git inputs. Afterward use `aos evidence` or the read-only `verification_status` tool to compare the latest result per runner against the current files. See [check commands and limits](docs/checks.md).
 
 The Rust worker records accepted jobs in SQLite, prevents duplicate submissions by request ID and marks interrupted jobs for review. Checks run as the workspace user. Only run builds for code you trust. This release has a single workspace trust boundary. It is unsuitable for hosting mutually untrusted tenants.
 

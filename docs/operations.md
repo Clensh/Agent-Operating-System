@@ -78,6 +78,10 @@ uv pip install --python .venv/bin/python -r requirements.txt
 
 Git LFS uses the workspace user's filters. After cloning a project that uses LFS, `git lfs status` shows pending changes. Use `git lfs pull` if you need to fetch large objects that were skipped during checkout.
 
+## Verify an agent’s work
+
+Use [the queue guide](checks.md) to submit checks, bind a test to the current checkout, follow or cancel an operation and compare evidence after another agent makes an edit. For a live project search choose **Refs** to find whole identifiers. Use **Next results** to continue a partial scan. An excerpt that changed since the search requires a fresh lookup.
+
 ## What survives a disconnect
 
 T3, the check queue and an open graphical session run on the server. Closing the browser or disconnecting SSH leaves them running. Save changes before selecting **End session**. A reboot or power failure cannot preserve unsaved GUI memory. The worker reports interrupted work without blindly replaying it. Use Git and tested off-machine backups for durable recovery.

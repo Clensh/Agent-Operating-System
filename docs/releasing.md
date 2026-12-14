@@ -53,6 +53,8 @@ A verified bundle contains the Rust binaries, UI, native policy, runtime, update
 
 The manager samples pending work about every 20 seconds. At least 120 seconds of quiet start a 60-second drain. A new job, active T3 connection, desktop, other workspace process, maintenance hold, unreadable state or a long gap in observations resets the window. A reboot also checks host logins and package maintenance. This policy covers the managed workspace. Administrators of unrelated applications should use the hold file during other sensitive work.
 
+If the manager stops after closing the connection gate, a durable boot record tells the next maintenance pass to reopen it. The next boot consumes the record without starting services recursively. A staged release that expires leaves the highest accepted sequence intact, releases the drain and allows independent host maintenance.
+
 A release that fails activation is quarantined. Correct the fault and sign a higher sequence. Keep the previous slot and independent bootstrap manager for recovery. Signed application rollback cannot undo a broken distribution kernel, restore deleted projects or protect against an already compromised root account.
 
 For background see the [systemd timer reference](https://www.freedesktop.org/software/systemd/man/latest/systemd.timer.html) and [Ubuntu automatic updates guide](https://documentation.ubuntu.com/server/how-to/software/automatic-updates/).

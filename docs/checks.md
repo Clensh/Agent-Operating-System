@@ -1,0 +1,52 @@
+# Verify work from the console or a terminal
+
+In **Projects**, choose a trusted checkout, pick a check and press **Run**. Use **Jobs** to follow it later. The same queue is available from the terminal at the root of a Git repository directly under `~/Projects`. One worker runs one task at a time. T3 can keep working independently.
+
+| Terminal command | What runs |
+| --- | --- |
+| `aos check map` | Build a project map with the installed command-line tools. |
+| `aos check diff` | Run Git's whitespace and conflict-marker check on both unstaged and staged changes. |
+| `aos check git` | Check Git object connectivity with `git fsck --connectivity-only`. |
+| `aos check rust` | Run `cargo test --locked` with bounded compiler and test parallelism. Requires a lockfile. |
+| `aos check python` | Run `python3 -B -m unittest discover`. Use `.venv/bin/python` if present and start discovery in `tests/` if it exists. |
+| `aos check npm` | Run `npm --offline test` with `CI=true`. The project supplies its own test command. Install dependencies separately. |
+
+Only run tests in projects you trust. Tests and their lifecycle scripts run as the owner of the workspace. The npm offline option applies to npm's package access. Project code can still use the network. A passing command only establishes the result of that command. Check discovery and coverage for your project.
+
+## Pin a test to an edit
+
+Select **Require unchanged Git inputs** in the console or supply a Git fingerprint to a test command. A pinned test stops before launch if the fingerprint changed while it was queued or cannot be verified. After a successful test, the worker checks the inputs again. A detected change fails the job. A pinned job also fails if the final comparison is incomplete.
+
+For example, to verify a Rust checkout and follow the result, run this from its root.
+
+```sh
+set -eu
+hash=$(aos fingerprint | python3 -c 'import json,sys; print(json.load(sys.stdin)["sha256"] or "")')
+test -n "$hash" || { echo "Review incomplete Git inputs first"; exit 1; }
+id=$(aos check rust --expect "$hash" | python3 -c 'import json,sys; print(json.load(sys.stdin)["id"])')
+aos wait "$id" 300
+aos evidence
+```
+
+For a retry across an unreliable connection, generate a UUID before the first submission and pass it with `--id UUID`. A retry must use the same project, test kind and expected fingerprint. Reuse returns the existing job. Choose another ID for a deliberate new run.
+
+- `aos jobs` shows up to 40 jobs for this project, with pending work first. The console lists jobs across the workstation.
+- `aos job UUID` returns the state and available output. The worker keeps request IDs and the latest 200 logs. Each command captures up to 8 KiB from each output stream.
+- `aos wait UUID [SECONDS]` prints the last observed job and exits successfully only for a pass. It waits up to 30 seconds by default. Choose 1 to 3,600 seconds. A timeout or disconnect leaves the job running.
+- `aos cancel UUID` cancels a queued job or requests termination of a running job. Inspect the checkout for partial writes before continuing.
+
+A test has a 20-minute command limit. Other commands have two minutes each. If the worker crashes after claiming a task it records an interruption on recovery and leaves any later requests in order. A busy host can defer a heavy test while still accepting a map or diff check. [Resource limits and storage](operations.md)
+
+## Hand off a result
+
+Use **Compare current files** on a completed test, `aos evidence` in the terminal or the read-only `verification_status` MCP tool. The last two return the current Git fingerprint and the most recently submitted test for each runner in the project. They omit raw command output.
+
+| `matches_current` | Interpretation |
+| --- | --- |
+| `true` | The test passed with matching Git inputs before and after the run. The same fingerprint is visible at this observation. |
+| `false` | A comparable successful run exists and the Git inputs have since changed. |
+| `null` | No valid comparison is available. Inspect job state, the working tree and the test output. |
+
+The fingerprint includes the Git revision, index changes and bounded changed and untracked content. Ignored files, dependencies outside Git, toolchains, environment variables and changes reverted between observations are outside the comparison. A fingerprint is evidence for review. It grants no permission to skip CI or publish work.
+
+The MCP protocol exposes only read operations. To start or cancel a check, use a terminal under the normal command approval policy or the authenticated console.
