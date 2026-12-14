@@ -11,7 +11,7 @@ const changeCount = git => git.staged+git.modified+git.untracked+git.conflicts;
 function branch(git) {
   return git.branch || (git.revision ? git.revision.slice(0,8) : 'Unborn branch');
 }
-const empty = `<p class="empty">Add a Git repository under <code>~/Projects</code> from T3 Code or the desktop.</p>`;
+const empty = `<p class="empty">From your Mac, run <code>agent-os github clone OWNER/REPO</code> to add a GitHub project under <code>~/Projects</code>.</p>`;
 export async function overviewList() {
   const box = $('#project-list');
   const projects = (await api('projects')).slice(0,4);

@@ -37,6 +37,7 @@ aos ci run [--fresh] [--expect SHA256]  Run the whole graph. Tests execute even 
 aos ci run --summary [--base REF]       Read step results, logs and any omitted checks
 aos check ci                            Queue a full pipeline pinned to current Git inputs
 aos github status                       Check GitHub access. The human owner runs aos github login
+aos github clone OWNER/REPO [NAME]      Create a new shallow checkout under ~/Projects
 
 aos resources                           Inspect foreground and queue capacity
 aos storage [DIRECTORY [AREA]]          Estimate build, dependency or Git storage

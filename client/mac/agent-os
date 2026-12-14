@@ -2,6 +2,7 @@
 """Agent OS Mac CLI. Use the same pinned SSH profile as the menu bar client."""
 
 import argparse
+import contextlib
 import http.client
 import json
 import re
@@ -9,6 +10,7 @@ import socket
 import subprocess
 import sys
 import tempfile
+import uuid
 from pathlib import Path
 
 PROFILE = Path.home() / ".config/agent-os/config"
@@ -51,6 +53,16 @@ def receive(response):
             git = "Git HTTPS ready" if event.get("https") else "run agent-os github login to set up Git"
             print(f"GitHub connected on the VPS as @{name} · {git}")
             return
+        elif event.get("state") == "cloned":
+            name = event.get("project", "")
+            if not re.fullmatch(r"[a-zA-Z0-9_][a-zA-Z0-9._-]{0,99}", name):
+                break
+            print(f"Cloned ~/Projects/{name} on the VPS.")
+            return
+        elif event.get("state") == "exists":
+            sys.exit("Project already exists on the VPS. Give the clone a different name.")
+        elif event.get("state") == "clone_failed":
+            sys.exit("Import failed. Check the repository, GitHub access and available storage.")
         elif event.get("state") == "signed_out":
             print("GitHub is signed out or unavailable. Run agent-os github login to connect.")
             return
@@ -59,7 +71,102 @@ def receive(response):
     sys.exit("GitHub connection failed or expired. Check your connection and try again.")
 
 
-def connect(action, folder):
+def request(client, key, path, data=None):
+    client.request("GET" if data is None else "POST", "/api/" + path,
+                   None if data is None else json.dumps(data), {
+        "Content-Type": "application/json",
+        "Origin": "http://" + HOST,
+        "Authorization": "Bearer " + key,
+    })
+    return client.getresponse()
+
+
+def api(client, key, path, data=None):
+    response = request(client, key, path, data)
+    if response.status != 200:
+        if path == "tool":
+            sys.exit("Check the VPS project name, Git checkout and .aos/ci.json.")
+        if response.status == 409:
+            sys.exit("Could not queue CI. Check the operating mode, maintenance and queue.")
+        sys.exit(f"Agent OS returned HTTP {response.status}.")
+    return json.loads(response.read(256 * 1024))
+
+
+def follow(client, key, job):
+    # Reuse the console event stream. Fetch details only on a queue transition.
+    with contextlib.closing(Tunnel(client.path)) as stream:
+        events = request(stream, key, "events")
+        if events.status != 200:
+            sys.exit("Live updates unavailable. Open Jobs to follow this run.")
+        revision = object()
+        previous = {}
+        while line := events.readline(128 * 1024):
+            if not line.startswith(b"data:"):
+                continue
+            sample = json.loads(line[5:])
+            if sample.get("jobRevision") != revision:
+                revision = sample.get("jobRevision")
+                row = api(client, key, "jobs/" + job)
+                if row["ended"] is not None:
+                    return row
+            status = sample.get("pipeline") or {}
+            if status.get("id") != job:
+                continue
+            for step in status["steps"]:
+                name = step["id"]
+                state = step["state"]
+                if (state in ("running", "passed", "failed", "skipped")
+                        and previous.get(name) != state
+                        and re.fullmatch(r"[A-Za-z0-9._-]{1,48}", name)):
+                    print(f"{state:<8} {name}", flush=True)
+                    previous[name] = state
+    sys.exit("Disconnected. Open Jobs to check the run.")
+
+
+def local_checkout():
+    def git(*args):
+        return subprocess.check_output(
+            ["/usr/bin/git", "--no-optional-locks", "-c", "core.fsmonitor=false", *args],
+            timeout=30, stderr=subprocess.DEVNULL,
+        ).decode().strip()
+
+    try:
+        root = git("rev-parse", "--show-toplevel")
+        commit = git("rev-parse", "--verify", "HEAD")
+        if git("status", "--porcelain", "--untracked-files=normal", "--ignore-submodules=none"):
+            sys.exit("Local changes detected. Provide a project name to check just its VPS files.")
+        return Path(root).name, commit
+    except subprocess.CalledProcessError:
+        sys.exit("Run from a clean Git checkout or specify the trusted VPS project name.")
+
+
+def ci(client, grant, args):
+    project, commit = (args.project, args.commit) if args.project else local_checkout()
+    key = api(client, grant, "claim", {})["key"]
+    def tool(name):
+        return api(client, key, "tool", {"tool": name, "args": {}, "project": project})
+    tool("ci_plan")
+    source = tool("git_fingerprint")
+    digest = source.get("sha256")
+    if not digest:
+        sys.exit("VPS Git inputs cannot be verified. Inspect the project's working tree.")
+    if commit and (source["revision"] != commit or source["changes"]):
+        sys.exit("The VPS checkout does not match that clean commit. No job was queued.")
+    job = str(uuid.uuid4())
+    row = api(client, key, "jobs", {"project": project, "task": "ci", "id": job,
+                                   "expected_sha256": digest})
+    print(f"VPS job {job} · inputs {digest[:12]} · {source['changes']} changed", flush=True)
+    if args.detach:
+        return
+    if row["ended"] is None:
+        row = follow(client, key, job)
+    if (row["id"] != job or row["state"] != "passed"
+            or row.get("verified_sha256") != digest):
+        sys.exit("CI did not verify these inputs. Open Jobs for diagnostics.")
+    print(f"Passed · {row.get('elapsed_ms', 0)} ms · verified {digest[:12]}")
+
+
+def connect(args, folder):
     # A per-invocation socket replaces a TCP listener. Grant bytes exist only
     # in memory and the host-key-verified SSH connection.
     path = folder + "/api"
@@ -74,12 +181,13 @@ def connect(action, folder):
         ).strip()
         if not re.fullmatch(rb"grant\.\d+\.[a-f0-9]{32}\.[a-zA-Z0-9_-]{43}", grant):
             sys.exit("Could not verify the private connection.")
-        client.request("POST", "/api/github", json.dumps({"action": action}), {
-            "Content-Type": "application/json",
-            "Origin": "http://" + HOST,
-            "Authorization": "Bearer " + grant.decode("ascii"),
-        })
-        receive(client.getresponse())
+        token = grant.decode("ascii")
+        if args.provider == "ci":
+            return ci(client, token, args)
+        body = {"action": args.action}
+        if args.action == "clone":
+            body.update(repository=args.repository, name=args.name)
+        receive(request(client, token, "github", body))
     finally:
         client.close()
         if Path(control).exists():
@@ -89,21 +197,33 @@ def connect(action, folder):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("provider", choices=("github",))
-    parser.add_argument("action", choices=("login", "status"))
+    commands = parser.add_subparsers(dest="provider", required=True)
+    gh = commands.add_parser("github", help="Connect or clone a GitHub repository on the VPS")
+    actions = gh.add_subparsers(dest="action", required=True)
+    actions.add_parser("status")
+    actions.add_parser("login")
+    clone = actions.add_parser("clone", help="Shallow clone into a new ~/Projects directory")
+    clone.add_argument("repository", metavar="OWNER/REPO")
+    clone.add_argument("name", nargs="?")
+    job = commands.add_parser("ci", help="Check a trusted project on the VPS")
+    job.add_argument("project", nargs="?", help="VPS name. Omit to require the local clean commit.")
+    job.add_argument("--commit", help="Require a clean VPS checkout at this full commit ID")
+    job.add_argument("--detach", action="store_true", help="Return after queueing")
     args = parser.parse_args()
+    if args.provider == "ci" and args.commit and not args.project:
+        parser.error("--commit requires the project name")
     if not PROFILE.is_file():
         sys.exit("Install the private Agent OS SSH profile first.")
-    if args.action == "login" and not sys.stdout.isatty():
+    if args.provider == "github" and args.action == "login" and not sys.stdout.isatty():
         sys.exit("Run login in a private interactive terminal.")
     with tempfile.TemporaryDirectory(prefix="aos-", dir="/tmp") as folder:
-        connect(args.action, folder)
+        connect(args, folder)
 
 
 if __name__ == "__main__":
     try:
         main()
     except KeyboardInterrupt:
-        sys.exit("Canceled.")
+        sys.exit("Disconnected. Queued jobs continue on the VPS.")
     except (OSError, ValueError, subprocess.SubprocessError, http.client.HTTPException):
         sys.exit("Could not reach Agent OS. Check your SSH profile and connection.")

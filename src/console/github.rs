@@ -9,22 +9,15 @@ use axum::{
     http::{HeaderMap, StatusCode as Code, header},
     response::{IntoResponse, Response},
 };
-use serde::Deserialize;
 use serde_json::json;
 use std::convert::Infallible;
 use tokio::sync::mpsc;
 use tokio_stream::wrappers::ReceiverStream;
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(super) struct Request {
-    action: Action,
-}
-
 pub(super) async fn connect(
     State(app): State<App>,
     headers: HeaderMap,
-    Json(request): Json<Request>,
+    Json(action): Json<Action>,
 ) -> Api<Response> {
     if !app.consume(auth::bearer(&headers), "grant", 60).await {
         return Err(Error(
@@ -42,7 +35,7 @@ pub(super) async fn connect(
         };
         tokio::select! {
             _=tx.closed()=>{},
-            status=github::run(&app.paths,request.action,announce)=>{
+            status=github::run(&app.paths,action,announce)=>{
                 let event=status.unwrap_or_else(|_|json!({"state":"failed"}));
                 let _=tx.try_send(Ok(format!("{event}\n")));
             }

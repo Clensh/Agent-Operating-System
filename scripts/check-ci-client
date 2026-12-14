@@ -1,0 +1,112 @@
+#!/usr/bin/env python3
+"""Exercise the actual Mac HTTP client, console and worker on a private Unix socket."""
+
+import base64
+import contextlib
+import hashlib
+import hmac
+import io
+import json
+import runpy
+import secrets
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+from types import SimpleNamespace
+
+from qa.worker import isolated_worker
+
+CLIENT = Path(__file__).resolve().parents[1] / "client/mac/agent-os"
+
+
+def check(home, binary):
+    client = runpy.run_path(str(CLIENT))
+    key = secrets.token_bytes(48)
+    (home / "access").write_bytes(key)
+
+    def grant():
+        body = f"grant.{int(time.time()) + 60}.{secrets.token_hex(16)}"
+        mac = hmac.new(key, body.encode(), hashlib.sha256).digest()
+        return body + "." + base64.urlsafe_b64encode(mac).decode().rstrip("=")
+
+    project = home / "Projects/fixture"
+    (project / ".aos").mkdir(parents=True)
+    file = project / ".aos/ci.json"
+    file.write_text(
+        json.dumps({"version": 1, "steps": [{"id": "check", "argv": ["true"]}]})
+    )
+    with isolated_worker(home, binary) as env:
+
+        def git(*args):
+            return (
+                subprocess.check_output(
+                    ["git", *args], cwd=project, env=env, timeout=10
+                )
+                .decode()
+                .strip()
+            )
+
+        git("init", "-q")
+        git("add", ".")
+        git(
+            "-c",
+            "user.name=Client",
+            "-c",
+            "user.email=client@example.invalid",
+            "commit",
+            "-qm",
+            "fixture",
+        )
+        commit = git("rev-parse", "HEAD")
+        path = home / "runtime/console.sock"
+        env["CREDENTIALS_DIRECTORY"] = str(home)
+        child = subprocess.Popen([binary.with_name("aosd")], env=env, cwd=home)
+        try:
+            until = time.monotonic() + 10
+            while not path.is_socket():
+                if time.monotonic() > until or child.poll() is not None:
+                    raise RuntimeError("no test console")
+                time.sleep(0.02)
+
+            def run(expected, error=None):
+                out = io.StringIO()
+                with (
+                    contextlib.closing(client["Tunnel"](str(path))) as http,
+                    contextlib.redirect_stdout(out),
+                ):
+                    args = SimpleNamespace(
+                        project="fixture", commit=expected, detach=False
+                    )
+                    try:
+                        client["ci"](http, grant(), args)
+                    except SystemExit as exc:
+                        if error is None or error not in str(exc):
+                            raise
+                        return out.getvalue()
+                    if error or "verified " not in out.getvalue():
+                        raise RuntimeError("unexpected verification outcome")
+                    return out.getvalue()
+
+            run(commit)
+            file.write_text(
+                json.dumps(
+                    {"version": 1, "steps": [{"id": "error", "argv": ["false"]}]}
+                )
+            )
+            if run(commit, "No job was queued"):
+                raise RuntimeError("client accepted changed inputs")
+            if "VPS job" not in run(None, "did not verify"):
+                raise RuntimeError("failed job was not followed")
+            print(
+                "Private CI client · passed job, stale commit refusal and failed job verified"
+            )
+        finally:
+            child.terminate()
+            child.wait(timeout=5)
+
+
+if __name__ == "__main__":
+    with tempfile.TemporaryDirectory(prefix="ci-client-") as tmp:
+        check(Path(tmp), Path(sys.argv[1]).resolve())

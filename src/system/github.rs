@@ -1,5 +1,6 @@
 //! A device authorization for the workstation account. Only the short-lived
 //! user code crosses SSH. The GitHub CLI owns both the token and Git helper.
+mod checkout;
 use super::Paths;
 use anyhow::{Context, Result, bail, ensure};
 use serde::Deserialize;
@@ -14,11 +15,15 @@ use tokio::{
     time::timeout,
 };
 
-#[derive(Deserialize, Clone, Copy)]
-#[serde(rename_all = "snake_case")]
+#[derive(Deserialize)]
+#[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
 pub(crate) enum Action {
     Login,
     Status,
+    Clone {
+        repository: String,
+        name: Option<String>,
+    },
 }
 
 const URL: &str = "https://github.com/login/device";
@@ -108,6 +113,9 @@ impl Client<'_> {
     }
 
     async fn connect(&self, action: Action, announce: impl FnOnce(&str)) -> Result<Value> {
+        if let Action::Clone { repository, name } = action {
+            return self.checkout(&repository, name.as_deref()).await;
+        }
         let login = matches!(action, Action::Login);
         let signed_in = timeout(
             SHORT,
@@ -212,7 +220,11 @@ pub fn terminal(args: &[String]) -> Result<()> {
     let action = match args {
         [cmd] if cmd == "login" => Action::Login,
         [cmd] if cmd == "status" => Action::Status,
-        _ => bail!("expected aos github login or status"),
+        [cmd, repository, rest @ ..] if cmd == "clone" && rest.len() <= 1 => Action::Clone {
+            repository: repository.clone(),
+            name: rest.first().cloned(),
+        },
+        _ => bail!("expected aos github login, status or clone OWNER/REPO [NAME]"),
     };
     if matches!(action, Action::Login) {
         ensure!(
@@ -228,6 +240,10 @@ pub fn terminal(args: &[String]) -> Result<()> {
             eprintln!("Open {URL} and enter {code} to authorize this workstation.")
         }))?;
     println!("{result}");
+    ensure!(
+        !matches!(result["state"].as_str(), Some("exists" | "clone_failed")),
+        "could not import project"
+    );
     Ok(())
 }
 
