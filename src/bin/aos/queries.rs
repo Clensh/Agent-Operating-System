@@ -31,6 +31,7 @@ pub fn parse(
             "directory_tree",
             json!({"path":args.next(),"cursor":args.next()}),
         ),
+        "compare" => ("git_compare", json!({"base":args.next(),"tip":args.next()})),
         "review" => ("git_review", json!({})),
         "find" => ("find_files", json!({"query":args.next()})),
         "grep" | "symbols" | "refs" => {

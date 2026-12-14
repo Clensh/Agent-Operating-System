@@ -131,6 +131,12 @@ pub(super) fn query<'a>(
             limit,
             optional("expected_patch")?,
         )?,
+        "git_compare" => Git::compare(
+            root,
+            args["base"].as_str().context("base is required")?,
+            optional("tip")?.unwrap_or("HEAD"),
+            limit,
+        )?,
         "git_history" => json!(Git.history(root, args["path"].as_str(), limit)?),
         "git_review" => json!(Git.review(root, limit)?),
         "read_excerpt" => {

@@ -102,3 +102,66 @@ fn review_distinguishes_index_worktree_binary_and_private_changes() {
         ("two words.txt", Some(0), Some(1))
     );
 }
+
+#[test]
+fn branch_review_uses_common_ancestor_and_reports_overlap_without_disclosing_filtered_paths() {
+    use agent_os::tools::Toolset;
+    use serde_json::json;
+    let tmp = tempfile::tempdir().unwrap();
+    let p = tmp.path();
+    git(p, &["init", "-b", "main"]);
+    let commit = |label| {
+        git(p, &["add", "."]);
+        git(p, &["commit", "-qm", label]);
+    };
+    fs::write(p.join("shared file"), "base\n").unwrap();
+    commit("start");
+    let start = Git.history(p, None, 1).unwrap()[0].oid.clone();
+    git(p, &["branch", "agent/work"]);
+    fs::write(p.join("shared file"), "upstream\n").unwrap();
+    commit("upstream");
+    git(p, &["checkout", "-q", "agent/work"]);
+    fs::write(p.join("shared file"), "feature\n").unwrap();
+    fs::write(p.join(".env.secret"), "excluded\n").unwrap();
+    commit("change");
+    fs::write(p.join("binary"), b"x\0y").unwrap();
+    commit("more");
+    fs::write(p.join("unrelated"), "uncommitted").unwrap();
+    git(p, &["add", "unrelated"]);
+    let mut tools = Toolset::once(p.to_path_buf());
+    let report = tools.call("git_compare", &json!({"base":"main"})).unwrap();
+    assert_eq!(report["ahead"], 2);
+    assert_eq!(report["behind"], 1);
+    assert_eq!(report["merge_base"], start);
+    assert_eq!(report["shared_paths"], json!(["shared file"]));
+    assert_eq!(report["changes"]["files"][0]["binary"], true);
+    assert_eq!(report["partial"], true);
+    assert!(!report.to_string().contains(".env"));
+    assert!(!report.to_string().contains("unrelated"));
+    git(p, &["tag", "main"]);
+    for bad in [
+        "main",
+        "-p",
+        "a..b",
+        "refs/heads/../HEAD",
+        "HEAD^",
+        "HEAD:shared file",
+        "@{upstream}",
+    ] {
+        assert!(tools.call("git_compare", &json!({"base":bad})).is_err());
+    }
+    let by_name = tools
+        .call(
+            "git_compare",
+            &json!({"base":"refs/heads/main","tip":"agent/work"}),
+        )
+        .unwrap();
+    let by_id = tools
+        .call(
+            "git_compare",
+            &json!({"base":report["base"],"tip":report["tip"]}),
+        )
+        .unwrap();
+    assert_eq!(by_name, report);
+    assert_eq!(by_id, report);
+}

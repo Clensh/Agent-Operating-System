@@ -1,5 +1,6 @@
 use super::{Changes, Inventory, VersionControl};
 mod attribution;
+mod compare;
 mod hunks;
 mod listing;
 use anyhow::{Result, ensure};

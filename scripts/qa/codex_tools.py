@@ -107,6 +107,8 @@ def exercise(root, call):
     old, new = call("git_line_history", path=path, expected_sha256=digest)["lines"]
     assert old["revision"] and new["revision"] is None
     assert call("git_history", path=path)[0]["subject"] == "base"
+    committed = call("git_compare", base="HEAD")
+    assert committed["ahead"] == 0 and not committed["changes"]["files"]
     assert call("git_review")["unstaged"]["files"][0]["added"] == 1
     before = call("git_fingerprint")
     assert before["changes"] == 1 and len(before["sha256"]) == 64

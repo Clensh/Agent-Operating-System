@@ -29,28 +29,28 @@ pub struct Review {
 
 impl Git {
     pub fn review(&self, root: &Path, limit: usize) -> Result<Review> {
-        let inspect = |cached| {
-            let mut args = vec![
-                "diff",
-                "--numstat",
-                "-z",
-                "--no-renames",
-                "--no-ext-diff",
-                "--no-textconv",
-                "--ignore-submodules=none",
-            ];
-            if cached {
-                args.push("--cached");
-            }
-            args.push("--");
-            parse(&git(root, &args, 8 * 1024 * 1024)?, limit)
-        };
         Ok(Review {
-            staged: inspect(true)?,
-            unstaged: inspect(false)?,
+            staged: stats(root, &["--cached"], limit)?,
+            unstaged: stats(root, &[], limit)?,
             includes_untracked: false,
         })
     }
+}
+
+pub(super) fn stats(root: &Path, revisions: &[&str], limit: usize) -> Result<Scope> {
+    let mut args = vec![
+        "diff",
+        "--numstat",
+        "-z",
+        "--relative",
+        "--no-renames",
+        "--no-ext-diff",
+        "--no-textconv",
+        "--ignore-submodules=none",
+    ];
+    args.extend_from_slice(revisions);
+    args.push("--");
+    parse(&git(root, &args, 8 * 1024 * 1024)?, limit)
 }
 
 fn parse(data: &[u8], limit: usize) -> Result<Scope> {
