@@ -5,8 +5,8 @@ use super::super::{Index, files};
 use rustix::fs::inotify::{Event, ReadFlags as F, Reader};
 use std::os::fd::AsFd;
 
-// Two move pairs and deletion of the retired name.
-pub(super) const AFTER_CREATE: usize = 5;
+// At most one coalesced write, two move pairs and deletion of the retired name.
+pub(super) const AFTER_CREATE: usize = 6;
 
 pub(super) fn rules(name: &str) -> bool {
     [
@@ -37,9 +37,21 @@ pub(super) fn complete(
     temp: &str,
     index: &Index,
 ) -> Option<()> {
-    let from = step(reader, wd, F::MOVED_FROM)?;
+    // Empty replacements can go directly from creation to exchange.
+    // Never consume an interleaved write to a different file or directory.
+    let mut from = reader.next().ok()?;
+    if from.events() == F::MODIFY
+        && from.wd() == wd
+        && from.file_name()?.to_bytes() == temp.as_bytes()
+    {
+        from = reader.next().ok()?;
+    }
     let first = from.cookie();
-    if from.file_name()?.to_bytes() != temp.as_bytes() || first == 0 {
+    if from.wd() != wd
+        || from.events() != F::MOVED_FROM
+        || from.file_name()?.to_bytes() != temp.as_bytes()
+        || first == 0
+    {
         return None;
     }
     let to = step(reader, wd, F::MOVED_TO)?;

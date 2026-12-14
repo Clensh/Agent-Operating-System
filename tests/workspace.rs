@@ -39,6 +39,8 @@ fn guarded_replacement_preserves_names_but_refreshes_bytes_and_ignore_rules() {
     let result = tools.call("read_excerpt", &args).unwrap();
     assert_eq!(result["lines"], json!(["after"]));
     assert_ne!(result["sha256"], sha);
+    edit("src/code.rs", "after", "");
+    assert_eq!(map, tools.call("project_map", &json!({})).unwrap());
     edit(".gitignore", "*.out", "*.rs");
     assert!(tools.call("read_excerpt", &args).is_err());
 }
@@ -68,12 +70,22 @@ fn two_ordinary_moves_cannot_pose_as_an_exchange() {
 #[cfg(target_os = "linux")]
 #[test]
 fn live_index_reconciles_nested_renames_and_ignore_changes_without_waiting() {
+    use std::io::Write;
+
     let tmp = tempdir().unwrap();
     let root = tmp.path();
     git(root, &["init", "-q"]);
     fs::create_dir_all(root.join("src/nested")).unwrap();
     fs::write(root.join("src/nested/a.rs"), "a").unwrap();
-    fs::write(root.join(".gitignore"), "out/\n").unwrap();
+    fs::create_dir_all(root.join(".git/info")).unwrap();
+    let rules = [".gitignore", "src/.gitignore", ".git/info/exclude"].map(|path| {
+        fs::write(root.join(path), "out/\n").unwrap();
+        let held = fs::OpenOptions::new()
+            .write(true)
+            .open(root.join(path))
+            .unwrap();
+        (path, held)
+    });
     let mut tools = Toolset::new(root.to_owned());
     let first = tools.call("project_map", &serde_json::json!({})).unwrap();
     fs::write(root.join("src/nested/a.rs"), "edited").unwrap();
@@ -99,14 +111,21 @@ fn live_index_reconciles_nested_renames_and_ignore_changes_without_waiting() {
     assert_eq!(matches(), serde_json::json!(["src/nested/a.rs"]));
     fs::rename(root.join("src/nested/a.rs"), root.join("src/nested/b.rs")).unwrap();
     assert_eq!(matches(), serde_json::json!(["src/nested/b.rs"]));
-    fs::write(root.join(".gitignore"), "*.rs\n").unwrap();
-    assert_eq!(matches(), serde_json::json!([]));
-    fs::write(root.join(".gitignore"), "").unwrap();
-    assert_eq!(matches(), serde_json::json!(["src/nested/b.rs"]));
-    fs::create_dir_all(root.join(".git/info")).unwrap();
-    fs::write(root.join(".git/info/exclude"), "*.rs\n").unwrap();
-    assert_eq!(matches(), serde_json::json!([]));
-    fs::write(root.join(".git/info/exclude"), "").unwrap();
+    for (path, held) in &rules {
+        // A second handle can outlive the writer. Both a same-size write
+        // and a truncation must take effect before the final close.
+        let mut writer = held.try_clone().unwrap();
+        writer.write_all(b"*.rs\n").unwrap();
+        drop(writer);
+        assert_eq!(matches(), serde_json::json!([]), "{path} after write");
+        held.set_len(0).unwrap();
+        assert_eq!(
+            matches(),
+            serde_json::json!(["src/nested/b.rs"]),
+            "{path} after truncate"
+        );
+    }
+    drop(rules);
     assert_eq!(matches(), serde_json::json!(["src/nested/b.rs"]));
 }
 

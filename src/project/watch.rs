@@ -71,7 +71,9 @@ impl Watches {
             let Some(name) = event.file_name().and_then(|n| n.to_str().ok()) else {
                 return false;
             };
-            if event.events() == ReadFlags::CLOSE_WRITE && !exchange::rules(name) {
+            if matches!(event.events(), ReadFlags::MODIFY | ReadFlags::CLOSE_WRITE)
+                && !exchange::rules(name)
+            {
                 continue;
             }
             if event.events() != ReadFlags::CREATE
@@ -109,6 +111,9 @@ fn observe(index: &Index) -> anyhow::Result<Watches> {
                 | W::DELETE_SELF
                 | W::MOVE
                 | W::MOVE_SELF
+                // Git sees a write or truncation immediately. An inherited
+                // or duplicated handle can delay CLOSE_WRITE indefinitely.
+                | W::MODIFY
                 | W::CLOSE_WRITE,
         )
     };

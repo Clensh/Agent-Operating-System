@@ -81,7 +81,7 @@ aos review
 git diff --check
 ```
 
-Review the preview before applying. On Linux the file watcher can reuse its path list across a completed guarded replacement. Reads still reopen the file. Changes to ignore rules or Git metadata, ordinary moves and incomplete event sequences invalidate the list. Ambiguous, overlapping, stale or unsafe replacements fail. On a conflict, reread the file and inspect any recovery path in the error. The `edit` command changes one file.
+Review the preview before applying. On Linux the file watcher can reuse its path list across a completed guarded replacement. Reads still reopen the file. On a watched Linux directory, writes and truncations to `.gitignore` and `.git/info/exclude` invalidate the path list even if another handle to the file stays open. Git metadata changes, ordinary moves and incomplete event sequences also force a new listing. Ambiguous, overlapping, stale or unsafe replacements fail. On a conflict, reread the file and inspect any recovery path in the error. The `edit` command changes one file.
 
 For changes across 1–12 files, put one such object per distinct path in an `edits` array. Use the same input for the read-only `preview_edits` tool and the approved terminal command. Keep the serialized request within 128 KiB, including the protocol envelope. Each target must be an existing small regular file with one link. Each original string must occur exactly once, and replacements must be disjoint.
 
