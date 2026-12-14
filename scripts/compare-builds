@@ -53,10 +53,14 @@ def verify_batch(server, n, digest):
         raise ValueError("batch did not cover the expected files and symbols")
 
 
-def measure(root, binaries, n, count):
+def measure(root, binaries, n, count, samples):
     fixture(root, n, True)
-    digest = hashlib.sha256((root / path(n - 1)).read_bytes()).hexdigest()
     excerpts = [path(i * (n - 1) // 7) for i in range(8)]
+    expected = [
+        (name, hashlib.sha256((root / name).read_bytes()).hexdigest())
+        for name in excerpts
+    ]
+    digest = expected[-1][1]
     reads = {
         "calls": [{"tool": "read_excerpt", "arguments": {"path": p}} for p in excerpts]
     }
@@ -79,9 +83,7 @@ def measure(root, binaries, n, count):
                 raise ValueError("incorrect file count")
         elif case == "eight_reads":
             rows = cli(binary, "batch", payload)["results"]
-            if [r["result"]["path"] for r in rows] != excerpts or rows[-1]["result"][
-                "sha256"
-            ] != digest:
+            if [(r["result"]["path"], r["result"]["sha256"]) for r in rows] != expected:
                 raise ValueError("incorrect excerpt")
         elif case == "four_searches":
             verify_batch(server, n, digest)
@@ -128,11 +130,13 @@ def measure(root, binaries, n, count):
                     start = time.perf_counter_ns()
                     verify(runs[binary], binary, case)
                     if trial >= 0:
-                        values[binary].append((time.perf_counter_ns() - start) / 1e6)
+                        values[binary].append(time.perf_counter_ns() - start)
             result[case] = [
                 {
-                    "median_ms": round(statistics.median(v), 3),
-                    "p95_ms": round(sorted(v)[math.ceil(0.95 * count) - 1], 3),
+                    "median_ms": round(statistics.median(v) / 1e6, 3),
+                    "p95_ms": round(sorted(v)[math.ceil(0.95 * count) - 1] / 1e6, 3),
+                    "stdev_ms": round(statistics.stdev(v) / 1e6, 3),
+                    **({"samples_ns": v} if samples else {}),
                 }
                 for v in values.values()
             ]
@@ -147,6 +151,9 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--paths", type=int, default=10_000)
     parser.add_argument("--trials", type=int, default=15)
+    parser.add_argument(
+        "--samples", action="store_true", help="include paired timings in trial order"
+    )
     parser.add_argument("binaries", type=executable, nargs="+")
     args = parser.parse_args()
     if not 100 <= args.paths <= 100_000 or not 3 <= args.trials <= 100:
@@ -159,7 +166,7 @@ if __name__ == "__main__":
         for b in args.binaries
     ]
     with tempfile.TemporaryDirectory(prefix="agent-compare-") as tmp:
-        data = measure(Path(tmp), args.binaries, args.paths, args.trials)
+        data = measure(Path(tmp), args.binaries, args.paths, args.trials, args.samples)
     print(
         json.dumps(
             {
