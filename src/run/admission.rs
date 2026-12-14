@@ -88,9 +88,37 @@ impl Plan {
 pub(super) struct Pool<'a> {
     plan: &'a Plan,
     initial: Budget,
-    pub current: Budget,
+    current: Budget,
+    active_at_sample: Vec<usize>,
     pub limit: usize,
     pub active: Vec<usize>,
+}
+
+#[derive(Clone, Copy)]
+struct Reservation {
+    memory_mib: u64,
+    tasks: u64,
+}
+
+impl Reservation {
+    fn for_step(step: &Step, default_mib: u64) -> Self {
+        Self {
+            memory_mib: step.memory_mib.unwrap_or(default_mib),
+            tasks: step.threads.unwrap_or(1) as u64,
+        }
+    }
+
+    fn add(&mut self, other: Self) {
+        self.memory_mib += other.memory_mib;
+        self.tasks += other.tasks;
+    }
+
+    fn fits(self, budget: Budget) -> bool {
+        budget
+            .command_memory_mib
+            .is_none_or(|n| n > 0 && self.memory_mib <= n)
+            && budget.task_slots.is_none_or(|n| self.tasks <= n)
+    }
 }
 
 impl<'a> Pool<'a> {
@@ -104,6 +132,7 @@ impl<'a> Pool<'a> {
             plan,
             initial,
             current: initial,
+            active_at_sample: vec![],
             limit,
             active: vec![],
         };
@@ -124,34 +153,36 @@ impl<'a> Pool<'a> {
         Ok(pool)
     }
 
+    pub fn refresh(&mut self, budget: Budget) {
+        self.current = budget;
+        self.active_at_sample.clone_from(&self.active);
+    }
+
     pub fn fits(&self, next: &Step) -> bool {
         let now = self.current;
-        if self.active.len() >= self.limit.min(self.plan.concurrency(now))
-            || now
-                .task_slots
-                .is_some_and(|available| available < next.threads.unwrap_or(1) as u64)
-            || now.command_memory_mib == Some(0)
-        {
+        if self.active.len() >= self.limit.min(self.plan.concurrency(now)) {
             return false;
         }
         let available = self.initial.cpu_millicores.min(now.cpu_millicores);
         let mut cpu = next.cpu(available);
         // Keep a single unestimated step possible in a small container.
-        let mut memory = next
-            .memory_mib
-            .unwrap_or(if self.active.is_empty() { 0 } else { 128 });
-        if now.command_memory_mib.is_some_and(|n| memory > n) {
-            return false;
-        }
+        let mut total = Reservation::for_step(next, if self.active.is_empty() { 0 } else { 128 });
+        // The latest headroom already reflects running children. Charge it
+        // once for all newer launches, including those still waiting to spawn.
+        let mut fresh = total;
         for &idx in &self.active {
             let step = &self.plan.steps[idx];
             if next.exclusive.is_some() && next.exclusive == step.exclusive {
                 return false;
             }
             cpu += step.cpu(available);
-            memory += step.memory_mib.unwrap_or(128);
+            let cost = Reservation::for_step(step, 128);
+            total.add(cost);
+            if !self.active_at_sample.contains(&idx) {
+                fresh.add(cost);
+            }
         }
-        cpu <= available && self.initial.command_memory_mib.is_none_or(|n| memory <= n)
+        cpu <= available && total.fits(self.initial) && fresh.fits(now)
     }
 
     pub fn preview(mut self, deps: &[Vec<usize>]) -> Result<Value> {
@@ -184,6 +215,41 @@ impl<'a> Pool<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn combine_thread_reservations_and_share_new_headroom_once() {
+        let plan: Plan = serde_json::from_value(json!({"parallelism":4,"steps":[
+            {"id":"a","argv":["make"],"threads":6,"memory_mib":1024},
+            {"id":"b","argv":["make"],"threads":6,"memory_mib":1024},
+            {"id":"c","argv":["lint"],"threads":2,"memory_mib":384},
+            {"id":"d","argv":["lint"],"threads":2,"memory_mib":384}
+        ]}))
+        .unwrap();
+        let limit = Budget {
+            cpu_millicores: 16_000,
+            hinted_parallelism: 4,
+            command_memory_mib: Some(4096),
+            task_slots: Some(10),
+            ..Budget::local()
+        };
+        let mut pool = Pool::new(&plan, limit).unwrap();
+        pool.active.push(0);
+        assert!(!pool.fits(&plan.steps[1]));
+        pool.refresh(Budget {
+            command_memory_mib: Some(512),
+            task_slots: Some(4),
+            ..limit
+        });
+        assert!(pool.fits(&plan.steps[2]));
+        pool.active.push(2);
+        assert!(!pool.fits(&plan.steps[3]));
+        pool.refresh(Budget {
+            command_memory_mib: Some(512),
+            task_slots: Some(2),
+            ..limit
+        });
+        assert!(pool.fits(&plan.steps[3]));
+    }
+
     #[test]
     fn explicit_io_reservations_fill_fractional_cpu_without_displacing_a_build() {
         let plan: Plan = serde_json::from_value(json!({"parallelism":8,"steps":[

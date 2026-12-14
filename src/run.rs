@@ -144,7 +144,7 @@ async fn schedule(plan: &Plan, root: &Path) -> Result<Value> {
     let mut running = FuturesUnordered::new();
     loop {
         if sample.elapsed() >= Duration::from_millis(100) && started.contains(&false) {
-            pool.current = Budget::local();
+            pool.refresh(Budget::local());
             sample = Instant::now();
         }
         for (i, step) in plan.steps.iter().enumerate() {
