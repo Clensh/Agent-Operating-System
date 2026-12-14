@@ -2,7 +2,10 @@
 //! and its directory because a test runs as the owner and can chmod, replace
 //! or add a sidecar to the input. This is a check for trusted test programs.
 use super::{Input, NAME};
-use crate::project::files;
+use crate::{
+    project::files,
+    run::ci::inputs::{Identity, file_identity},
+};
 use rustix::fs::inotify::{self, CreateFlags, ReadFlags, Reader, WatchFlags as W};
 use std::{
     fs::File,
@@ -21,6 +24,7 @@ static IDLE: Mutex<Option<OwnedFd>> = Mutex::new(None);
 pub(super) struct Guard {
     events: OwnedFd,
     watches: [i32; 2],
+    initial: Identity,
     pub input: Input,
 }
 
@@ -35,7 +39,9 @@ impl Guard {
             .ok()
             .and_then(|mut slot| slot.take())
             .or_else(|| inotify::init(CreateFlags::CLOEXEC | CreateFlags::NONBLOCK).ok())?;
-        let changes = W::ATTRIB | W::MODIFY | W::CLOSE_WRITE | W::DELETE_SELF | W::MOVE_SELF;
+        // A concurrent fork may keep the copy's write descriptor alive
+        // until exec. CLOSE_WRITE alone says nothing about a new write.
+        let changes = W::ATTRIB | W::MODIFY | W::DELETE_SELF | W::MOVE_SELF;
         let add = |fd: &File, flags| {
             inotify::add_watch(&events, format!("/proc/self/fd/{}", fd.as_raw_fd()), flags).ok()
         };
@@ -55,6 +61,7 @@ impl Guard {
         Some(Self {
             events,
             watches,
+            initial: file_identity(&meta),
             input,
         })
     }
@@ -63,6 +70,15 @@ impl Guard {
     /// Require both detach acknowledgements and a completely empty queue.
     /// A failed or cancelled run drops its descriptor instead.
     pub fn retire(self) -> bool {
+        // Recheck the name, inode, size and change time before detaching.
+        if !self
+            .input
+            .path()
+            .symlink_metadata()
+            .is_ok_and(|meta| file_identity(&meta) == self.initial)
+        {
+            return false;
+        }
         let mut buf = [MaybeUninit::uninit(); 512];
         let mut reader = Reader::new(&self.events, &mut buf);
         for wd in self.watches {
@@ -91,5 +107,40 @@ impl Guard {
             Reader::new(&self.events, &mut buf).next(),
             Err(rustix::io::Errno::AGAIN)
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::{
+        fs::Permissions,
+        os::unix::fs::{FileExt, PermissionsExt},
+        sync::Arc,
+    };
+
+    #[test]
+    fn closing_an_inherited_writer_is_harmless_but_real_writes_are_not() {
+        for write in [false, true] {
+            let input = Input(Arc::new(tempfile::tempdir().unwrap()));
+            let dest = File::create_new(input.path()).unwrap();
+            dest.write_all_at(b"first", 0).unwrap();
+            dest.set_permissions(Permissions::from_mode(0o400)).unwrap();
+            // A sibling fork can hold a duplicate until exec. The watch
+            // may already be active by the time the last writer closes.
+            let inherited = dest.try_clone().unwrap();
+            drop(dest);
+            let guard = Guard::watch(input, 5).unwrap();
+            assert!(guard.unchanged());
+            if write {
+                inherited.write_all_at(b"other", 0).unwrap();
+                inherited.write_all_at(b"first", 0).unwrap();
+            }
+            drop(inherited);
+            assert_eq!(guard.unchanged(), !write);
+            if !write {
+                assert!(guard.retire());
+            }
+        }
     }
 }

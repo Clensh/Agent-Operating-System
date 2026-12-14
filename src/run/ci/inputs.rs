@@ -25,10 +25,14 @@ struct Input {
     executable: bool,
 }
 
-type Identity = (u64, u64, u64, i64, i64);
+pub(super) type Identity = (u64, u64, u64, i64, i64);
+
+pub(super) fn file_identity(s: &fs::Metadata) -> Identity {
+    (s.dev(), s.ino(), s.len(), s.ctime(), s.ctime_nsec())
+}
+
 fn identity(path: &Path) -> io::Result<Identity> {
-    let s = path.metadata()?;
-    Ok((s.dev(), s.ino(), s.len(), s.ctime(), s.ctime_nsec()))
+    Ok(file_identity(&path.metadata()?))
 }
 
 struct Compiler {
