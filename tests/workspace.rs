@@ -11,6 +11,62 @@ use tempfile::tempdir;
 
 #[cfg(target_os = "linux")]
 #[test]
+fn guarded_replacement_preserves_names_but_refreshes_bytes_and_ignore_rules() {
+    use serde_json::json;
+    let tmp = tempdir().unwrap();
+    let root = tmp.path();
+    git(root, &["init", "-q"]);
+    fs::create_dir(root.join("src")).unwrap();
+    fs::write(root.join("src/code.rs"), "before").unwrap();
+    fs::write(root.join(".gitignore"), "*.out\n").unwrap();
+    let mut tools = Toolset::new(root.to_owned());
+    let map = tools.call("project_map", &json!({})).unwrap();
+    let index = Index::load(root).unwrap();
+    let edit = |path, old, new| {
+        let sha = index.page(path, 1, 1, None).unwrap().sha256;
+        index
+            .edit(
+                json!({"path":path, "expected_sha256":sha,
+            "changes":[{"old":old,"new":new}]}),
+                true,
+            )
+            .unwrap();
+        sha
+    };
+    let sha = edit("src/code.rs", "before", "after");
+    assert_eq!(map, tools.call("project_map", &json!({})).unwrap());
+    let args = json!({"path":"src/code.rs"});
+    let result = tools.call("read_excerpt", &args).unwrap();
+    assert_eq!(result["lines"], json!(["after"]));
+    assert_ne!(result["sha256"], sha);
+    edit(".gitignore", "*.out", "*.rs");
+    assert!(tools.call("read_excerpt", &args).is_err());
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn two_ordinary_moves_cannot_pose_as_an_exchange() {
+    use serde_json::json;
+    let tmp = tempdir().unwrap();
+    let root = tmp.path();
+    git(root, &["init", "-q"]);
+    let dest = root.join("old.txt");
+    fs::write(&dest, "original").unwrap();
+    let mut tools = Toolset::new(root.to_owned());
+    assert_eq!(tools.call("project_map", &json!({})).unwrap()["files"], 1);
+    let scratch = root.join(format!(".aos-edit-{}", uuid::Uuid::new_v4()));
+    let file = fs::File::create(&scratch).unwrap();
+    // Both moves generate the same names as RENAME_EXCHANGE, but the
+    // destination is gone and the original inventory must be discarded.
+    fs::rename(&scratch, &dest).unwrap();
+    fs::rename(&dest, &scratch).unwrap();
+    fs::remove_file(scratch).unwrap();
+    assert_eq!(tools.call("project_map", &json!({})).unwrap()["files"], 0);
+    drop(file);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
 fn live_index_reconciles_nested_renames_and_ignore_changes_without_waiting() {
     let tmp = tempdir().unwrap();
     let root = tmp.path();
