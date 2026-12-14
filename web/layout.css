@@ -13,6 +13,9 @@
   padding: 0 15px; width: 100%; height: 45px; font-weight: 520; font-size: 15px; border: none;
   border-radius: 8px; transition: background .2s, color .2s;
 }
+.rail nav .icon { width:21px; height:21px; stroke-width:1.9 }
+.rail nav a[aria-current] .icon { stroke-width:2 }
+.rail .rail-link img { width:23px; height:23px; margin-inline:-1px }
 .rail nav a:hover,.rail button.rail-link:hover:not(:disabled) { color: white; background: #1d3445 }
 .rail nav a[aria-current] { color: var(--mint); background: #1e3d45; font-weight: 600 }
 .rail #queued { margin-left: auto; font-size: 12px; font-weight: 650; padding: 1px 7px; color: var(--night); background: var(--mint); border-radius: 6px }
@@ -21,9 +24,10 @@
 .version { display: flex; justify-content: space-between; align-items: center; margin: 14px 12px 0; padding-top: 19px; border-top: 1px solid #2b4353; font-size: 13px }
 .version .icon { width: 15px }
 .page { margin-left: var(--rail) }
-.top { height: 70px; padding: 0 var(--gutter); border-bottom: 1px solid var(--line); display:flex; align-items:center; justify-content:space-between; gap:12px; background:white }
+.top { height: 70px; padding: 0 var(--gutter); border-bottom: 1px solid var(--line); display:flex; align-items:center; justify-content:space-between; gap:12px; background:var(--surface) }
 .host,.link,#connection { display: flex; align-items: center; gap: 10px; font-size: 14px }
 .host { min-width: 0 }
+.host .icon { width:20px; height:20px }
 .host strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
 .host .icon,.link,#region { color:var(--muted) }
 #region:not(:empty)::before { content: "/"; margin-right: 10px; color: #98a7b2 }
@@ -31,7 +35,7 @@
 #connection { gap:8px; font-weight: 550 }
 #connection::before { content:""; width: 8px; height: 8px; background: currentColor; border-radius: 50% }
 #connection.live { color:var(--green) }
-#connection.live::before { background: #09996f }
+#connection.live::before { background: var(--trace) }
 #connection.offline { color:var(--warn) }
 #sample:not(:empty) { border-left:1px solid var(--line); padding-left:16px }
 #main { padding: clamp(26px,4.2vh,52px) var(--gutter) 64px; max-width: 1550px; margin:0 auto }
@@ -56,11 +60,16 @@ body.remote { display: flex; flex-direction: column; width: 100vw; height: 100dv
   .rail { padding:0 10px }
   .brand { font-size:19px; padding:0 10px }
   .rail nav a,.rail button.rail-link { padding:0 12px }
-  #heading { align-items:flex-start }
+  #heading { flex-wrap:wrap }
+  #actions button { padding:0 12px }
 }
 @media(max-width:990px) {
   .two-col { grid-template-columns:minmax(0,1fr) }
-  #heading { flex-direction:column; align-items:flex-start }
+  .top { height:59px }
+  #main { padding-top:24px }
+  #heading { margin-bottom:22px; gap:16px; flex-wrap:wrap }
+  #subtitle { font-size:14px; margin-top:5px }
+  .ledger { margin-top:26px }
   #project-select { max-width:min(300px,50vw) }
 }
 @media(max-width:760px) {
@@ -72,11 +81,13 @@ body.remote { display: flex; flex-direction: column; width: 100vw; height: 100dv
   .host::before { content:""; width:30px; height:30px; background:var(--night) url(mark.svg) no-repeat center / 21px; border-radius:7px; flex:none }
   .host .icon { display:none }
   #main { padding-bottom:105px }
-  #heading { margin-bottom:22px }
+  #heading { align-items:flex-start }
   .remote header { padding:0 10px; gap:10px }
   .remote .brand { font-size:0; gap:0 }
   .remote .actions { gap:4px }
-  .remote .actions button { padding:0 6px; font-size:12px }
+  .remote .actions button { padding:0 9px; font-size:12px }
+  .remote .actions span { display:none }
+  .remote #remote-status { line-height:1.2 }
 }
 @media(max-width:510px) {
   #region {display:none}
@@ -87,4 +98,13 @@ body.remote { display: flex; flex-direction: column; width: 100vw; height: 100dv
   .link { gap:9px; font-size:12px }
   #sample:not(:empty) { padding-left:9px }
 }
-@media(max-width:370px) { #sample { display:none } #actions button .icon { display:none } }
+@media(max-width:370px) {
+  #sample { display:none }
+  #actions button { padding:0 8px; gap:5px }
+  #actions button .icon { width:16px; height:16px }
+}
+@media(min-width:761px) and (max-height:510px) {
+  .rail { overflow-y:auto }
+  .rail nav { margin-top:0; gap:2px }
+  .rail .brand { min-height:54px }
+}

@@ -1,0 +1,11 @@
+[Icon Theme]
+Name=Agent OS
+Inherits=Papirus-Dark,Papirus,Adwaita,hicolor
+Directories=scalable/apps
+
+[scalable/apps]
+Size=48
+Type=Scalable
+MinSize=8
+MaxSize=256
+Context=Applications

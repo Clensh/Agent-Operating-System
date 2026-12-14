@@ -16,9 +16,14 @@ for size in [16, 32, 128, 256, 512] {
         NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: image)
         let tile = NSBezierPath(roundedRect: rect.insetBy(dx: d*0.055, dy: d*0.055),
                                 xRadius: d*0.19, yRadius: d*0.19)
-        NSColor(srgbRed: 18/255, green: 33/255, blue: 47/255, alpha: 1).setFill()
-        tile.fill()
-        mark.draw(in: rect.insetBy(dx: d*0.205, dy: d*0.205))
+        let top = NSColor(srgbRed: 36/255, green: 74/255, blue: 87/255, alpha: 1)
+        let base = NSColor(srgbRed: 10/255, green: 24/255, blue: 42/255, alpha: 1)
+        NSGradient(starting: top, ending: base)!.draw(in: tile, angle: -72)
+        NSColor.white.withAlphaComponent(0.16).setStroke()
+        tile.lineWidth = max(0.6, d * 0.008)
+        tile.stroke()
+        let inset = d * (size <= 32 ? 0.17 : 0.19)
+        mark.draw(in: rect.insetBy(dx: inset, dy: inset))
         NSGraphicsContext.restoreGraphicsState()
         let suffix = scale == 1 ? "" : "@2x"
         try image.representation(using: .png, properties: [:])!.write(to:

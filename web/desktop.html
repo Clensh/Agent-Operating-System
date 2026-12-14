@@ -13,9 +13,9 @@
     <a class="brand" href="/#desktop"><img src="/mark.svg" width="26" height="26" alt="">Agent OS</a>
     <span id="remote-status" role="status">Starting desktop…</span>
     <div class="actions">
-      <button id="retry" hidden>Reconnect</button>
-      <button id="paste" disabled>Paste text</button>
-      <button id="full" aria-label="Toggle fullscreen"><svg class="icon"><use href="icons.svg#expand"/></svg></button>
+      <button id="retry" hidden aria-label="Reconnect" title="Reconnect"><svg class="icon" aria-hidden="true"><use href="icons.svg#refresh"/></svg><span>Reconnect</span></button>
+      <button id="paste" disabled aria-label="Copy text to desktop clipboard" title="Copy text to desktop clipboard"><svg class="icon" aria-hidden="true"><use href="icons.svg#copy"/></svg><span>Send clipboard</span></button>
+      <button id="full" title="Toggle fullscreen" aria-label="Toggle fullscreen"><svg class="icon" aria-hidden="true"><use href="icons.svg#expand"/></svg></button>
     </div>
   </header>
   <main id="display" aria-label="Remote desktop"></main>

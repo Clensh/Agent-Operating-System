@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<channel name="xfce4-terminal" version="1.0">
+  <property name="color-use-theme" type="bool" value="false"/>
+  <property name="color-foreground" type="string" value="#deedf5"/>
+  <property name="color-background" type="string" value="#0c1a2c"/>
+  <property name="color-cursor-use-default" type="bool" value="false"/>
+  <property name="color-cursor" type="string" value="#90f7d1"/>
+  <property name="font-use-system" type="bool" value="false"/>
+  <property name="font-name" type="string" value="JetBrains Mono 10"/>
+  <property name="misc-default-geometry" type="string" value="84x23"/>
+  <property name="title-initial" type="string" value="Terminal"/>
+  <property name="title-mode" type="string" value="TERMINAL_TITLE_HIDE"/>
+</channel>

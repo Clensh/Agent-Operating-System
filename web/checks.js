@@ -2,22 +2,27 @@ import { $, icon, escape as esc, failure } from './ui.js';
 import { api } from './client.js';
 
 export const names = {
-  map:'Map project', check_diff:'Check diff', verify_git:'Verify Git objects',
-  test_rust:'Run Rust tests', test_python:'Run Python tests', test_npm:'Run npm test'
-};
-const runners = {
-  test_rust:'Cargo runs locked tests.',
-  test_python:'Python discovers unittest tests in tests/ or the project root.',
-  test_npm:'npm runs the project test script in offline mode.'
+  map:'Map project', check_diff:'Check diff', verify_git:'Verify Git objects'
 };
 const help = 'Checks run on the server, even after you disconnect.';
 const fingerprint = project => api('tool',{project, tool:'git_fingerprint', args:{}});
 
-export function jobForm(){
+function group(title, checks) {
+  if (!checks.length) return '';
+  const options = checks.map(c =>
+    `<option value="${esc(c.task)}"${c.installed?'':' disabled'}>${esc(c.label)}${c.installed?'':' · needs '+esc(c.requires)}</option>`
+  ).join('');
+  return `<optgroup label="${title}">${options}</optgroup>`;
+}
+
+export function jobForm(checks){
   return `<form id="submit-job">
     <label for="job-type">Run a check</label>
     <div class="inline"><select id="job-type" name="task" aria-describedby="task-help">
       ${Object.entries(names).map(([value,label])=>`<option value="${value}">${label}</option>`).join('')}
+      ${group('Detected in this project', checks.filter(c=>c.installed && c.detected))}
+      ${group('Other checks', checks.filter(c=>c.installed && !c.detected))}
+      ${group('Not installed', checks.filter(c=>!c.installed))}
     </select><button class="primary">${icon('play')}Run</button></div>
     <label id="guard" hidden><input type="checkbox" name="guard"> Require unchanged Git inputs</label>
     <small id="task-help">${help}</small>
@@ -45,9 +50,9 @@ export function bindCheck(project, openJob) {
   const guard=$('#guard',form);
   const box=$('input',guard);
   select.onchange=()=>{
-    const runner=runners[select.value];
+    const runner=select.value.startsWith('test_');
     guard.hidden=!runner;
-    $('#task-help',form).textContent=runner ? runner+' Use only code you trust.' : help;
+    $('#task-help',form).textContent=runner ? 'This runs project code. Use only a repository you trust.' : help;
   };
   form.onsubmit=async event=>{
     event.preventDefault();

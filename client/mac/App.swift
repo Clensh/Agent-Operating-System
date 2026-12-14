@@ -5,32 +5,41 @@ final class AgentApp: NSObject, NSApplicationDelegate {
     private let tunnel = Tunnel()
     private var item: NSStatusItem!
     private let state = NSMenuItem(title: "Connecting…", action: nil, keyEquivalent: "")
-    private var requested = !CommandLine.arguments.contains("--menu-only")
+    private var requested: Destination? = CommandLine.arguments.contains("--menu-only") ? nil : .console
     private var opening = false
     private let check = CommandLine.arguments.contains("--check")
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
-        let symbol = NSImage(systemSymbolName: "server.rack", accessibilityDescription: "Agent OS")
+        let symbol = Bundle.main.url(forResource: "Mark", withExtension: "svg")
+            .flatMap(NSImage.init(contentsOf:)) ?? NSImage(systemSymbolName: "server.rack", accessibilityDescription: nil)
+        symbol?.isTemplate = true
+        symbol?.size = NSSize(width: 19, height: 19)
+        symbol?.accessibilityDescription = "Agent OS"
         item.button?.image = symbol
         item.button?.toolTip = "Agent OS"
         let menu = NSMenu()
         menu.addItem(state)
         menu.addItem(.separator())
-        for (title,action,key) in [("Open Agent OS",#selector(openConsole),"o"),
-                                   ("Reconnect",#selector(reconnect),"r"),
-                                   ("Disconnect and Quit",#selector(quit),"q")] {
+        func add(_ title: String, _ symbol: String, _ action: Selector, _ key: String) {
             let item = menu.addItem(withTitle: title, action: action, keyEquivalent: key)
+            item.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
             item.target = self
         }
+        add("Open Agent OS", "square.grid.2x2", #selector(openConsole), "o")
+        add("Open Desktop", "desktopcomputer", #selector(openDesktop), "d")
+        add("Open T3 Code", "terminal", #selector(openT3), "t")
+        menu.addItem(.separator())
+        add("Reconnect", "arrow.clockwise", #selector(reconnect), "r")
+        add("Disconnect and Quit", "power", #selector(quit), "q")
         item.menu = menu
         tunnel.changed = { [weak self] text in
             self?.state.title = text
             self?.item.button?.toolTip = "Agent OS · " + text
         }
         tunnel.connected = { [weak self] in
-            guard let self, self.requested else { return }
-            self.openConsole()
+            guard let self, let target = self.requested else { return }
+            self.open(target)
         }
         tunnel.start()
         if check {
@@ -46,14 +55,18 @@ final class AgentApp: NSObject, NSApplicationDelegate {
         return true
     }
 
-    @objc private func openConsole() {
+    @objc private func openConsole() { open(.console) }
+    @objc private func openDesktop() { open(.desktop) }
+    @objc private func openT3() { open(.t3) }
+
+    private func open(_ destination: Destination) {
         guard !opening else { return }
-        guard tunnel.ready else { requested = true; tunnel.start(); return }
+        guard tunnel.ready else { requested = destination; tunnel.start(); return }
         opening = true
-        requested = false
+        requested = nil
         Task {
             defer { opening = false }
-            guard let url = await tunnel.link() else {
+            guard let url = await tunnel.link(to: destination) else {
                 if check { finish(false) }
                 state.title = "Could not issue a sign-in link"
                 return
@@ -84,7 +97,7 @@ final class AgentApp: NSObject, NSApplicationDelegate {
 
     @objc private func reconnect() {
         tunnel.stop()
-        requested = true
+        requested = .console
         tunnel.start()
     }
     @objc private func quit() { NSApplication.shared.terminate(nil) }

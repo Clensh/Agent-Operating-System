@@ -1,9 +1,9 @@
-import { $, icon, button, duration, stamp, failure, update } from './ui.js';
-import { connect, api, events, popup } from './client.js';
+import { $, icon, button, duration, stamp, failure, update, text, invalidate } from './ui.js';
+import { connect, api, events, popup, launchT3 } from './client.js';
 import { trace, traceControls, record, readings, seed } from './trace.js';
 import { projectsPage, overviewList } from './projects.js';
 import { jobsPage, renderJobs, refreshJobs, openJob, cancelJob } from './jobs.js';
-import { systemPage, systemStatus, desktopPage, checkProviders } from './system.js';
+import { systemPage, systemStatus, desktopPage, checkProviders, requestCheck } from './system.js';
 import { signIn } from './sign-in.js';
 
 const pages = {
@@ -58,18 +58,21 @@ function syncSample(sample) {
   const reconnected = !connected;
   connected = true;
   data=sample;
-  $('#connection').textContent='Live';
-  $('#connection').className='live';
-  $('#sample').textContent=stamp(data.at);
-  $('#machine').textContent=data.machine?.name || 'Workstation';
-  $('#region').textContent=data.machine?.region || '';
-  $('#version').textContent='Agent OS '+data.version;
+  if (reconnected) {
+    text('#connection','Live');
+    $('#connection').className='live';
+  }
+  text('#sample',stamp(data.at));
+  text('#machine',data.machine?.name || 'Workstation');
+  text('#region',data.machine?.region || '');
+  text('#version','Agent OS '+data.version);
   const notice=data.drain?'Maintenance pending. New work is paused.':data.restriction?data.restriction+'. Heavy checks will wait.':
     !data.worker?'Job worker unavailable. Queued work will wait.':!data.t3?'T3 Code is unavailable. Reconnecting…':'';
-  $('#notice').hidden=!notice;
-  $('#notice').textContent=notice;
+  const banner=$('#notice');
+  if (banner.hidden!==!notice) banner.hidden=!notice;
+  text('#notice',notice);
   record(data);
-  if (!section) navigate();
+  if (!section) navigate(false);
   else {
     if (reconnected && section==='overview') loadProjects();
     showSample();
@@ -94,7 +97,7 @@ function showSample() {
     readings(data.metrics);
     const active=data.activity?.active;
     const threads=active==null?'Agent activity unknown':active===0?'No active agents':active+' active agent'+(active===1?'':'s');
-    $('#subtitle').textContent=threads+' · Up '+duration(data.metrics.uptime);
+    text('#subtitle',threads+' · Up '+duration(data.metrics.uptime));
     const desk=$('[data-action="desktop"]',$('#actions'));
     if (desk) update(desk, icon('desktop')+(data.desktop==='off'?'Start desktop':data.desktop==='running'?'Open desktop':data.desktop==='failed'?'Retry desktop':'Starting…'));
   }
@@ -103,16 +106,16 @@ function showSample() {
   launchControls();
 }
 
-function navigate() {
+function navigate(refresh=true) {
   if (!data) return;
   const key=location.hash.slice(1);
   section=Object.hasOwn(pages,key)?key:'overview';
   const [title,subtitle]=pages[section];
   document.title=title+' · Agent OS';
-  delete $('#view').dataset.render;
+  invalidate($('#view'));
   $('#view').setAttribute('aria-busy','false');
   $('#page-title').textContent=title;
-  $('#subtitle').textContent=subtitle;
+  text('#subtitle',subtitle);
   for (const link of document.querySelectorAll('nav a')) {
     if (link.hash==='#'+section) link.setAttribute('aria-current','page');
     else link.removeAttribute('aria-current');
@@ -122,7 +125,7 @@ function navigate() {
     $('#actions').innerHTML=button('desktop','Start desktop','desktop')+
       `<button class="primary" data-action="pair">Open T3 Code ${icon('up-right')}</button>`;
     overview();
-    if (connected) refreshJobs().catch(failure);
+    if (refresh && connected) refreshJobs().catch(failure);
   }
   if (section==='projects') {
     $('#actions').innerHTML='<select id="project-select" aria-label="Project"></select>'+button('reload','Refresh','refresh');
@@ -134,7 +137,7 @@ function navigate() {
     $('#actions').innerHTML=button('reload','Refresh','refresh');
     jobsPage();
     if (target) {openJob(target).catch(failure); target = null;}
-    refreshJobs().catch(failure);
+    if (refresh && connected) refreshJobs().catch(failure);
   }
   if (section==='system') systemPage(data);
   showSample();
@@ -144,6 +147,7 @@ function navigate() {
 async function action(name) {
   if (name==='reload') return navigate();
   if (name==='providers') return checkProviders(data);
+  if (name==='update') return requestCheck();
   if (name==='cancel') return cancelJob();
   if (name==='stop') {$('#confirm-stop').showModal(); return;}
   if (name==='desktop' || name==='pair') {
@@ -151,7 +155,6 @@ async function action(name) {
     try {
       let url;
       if (name==='desktop') {
-        await api('desktop',{action:'start'});
         url='/desktop.html';
       } else {
         url=(await api('t3',{})).url;
@@ -193,12 +196,18 @@ function offline(message) {
   $('#connection').textContent=message?'Disconnected':'Reconnecting';
   $('#connection').className='offline';
   $('#notice').hidden=false;
-  $('#notice').textContent=message || (data?'Showing the last sample from '+stamp(data.at)+'. Reconnecting…':'Waiting for the server…');
+  text('#notice',message || (data?'Showing the last sample from '+stamp(data.at)+'. Reconnecting…':'Waiting for the server…'));
   if (!data) {
-    $('#subtitle').textContent='Private workspace';
+    text('#subtitle','Private workspace');
     $('#view').setAttribute('aria-busy','false');
   }
 }
 
-window.onhashchange=navigate;
-connect().then(()=>events(syncSample,offline)).catch(error=>signIn(error.message));
+window.onhashchange=()=>navigate();
+connect().then(async()=>{
+  if (launchT3) {
+    try { location.replace((await api('t3',{})).url); return; }
+    catch (error) { failure(error); }
+  }
+  return events(syncSample,offline);
+}).catch(error=>signIn(error.message));

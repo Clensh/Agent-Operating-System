@@ -1,0 +1,5 @@
+#!/bin/bash
+# T3 and Xfce have private /tmp directories. Share the desktop bus through
+# the protected runtime directory so terminal-launched apps join this session.
+set -eu
+exec /usr/bin/dbus-daemon --address="unix:path=$XDG_RUNTIME_DIR/desktop.bus" "$@"

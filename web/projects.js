@@ -18,7 +18,7 @@ export async function overviewList() {
   if (!box?.isConnected) return;
   box.innerHTML = projects.map((name,i)=>`
     <button class="data-row project" data-project="${esc(name)}">
-      <span class="folder">${icon('folder')}</span>
+      <img src="dock/projects.svg" width="37" height="37" alt="">
       <span class="datum"><b>${esc(name)}</b><small id="branch-${i}">Reading Git status…</small></span>
       ${icon('arrow')}
     </button>`).join('') || empty;
@@ -35,21 +35,30 @@ export async function overviewList() {
 function list(entries) {
   return entries.map(([name, count])=>`<li><span>${esc(name)}</span><b>${count}</b></li>`).join('');
 }
-function details(map,git) {
+function versionControl(git) {
+  if (!git) return '<p class="empty">Git status unavailable. Refresh to try again.</p>';
   const stats = [[git.staged,'staged'],[git.modified,'modified'],[git.untracked,'untracked'],[git.conflicts,'conflicted']].filter(v=>v[0]);
   const changes = stats.length ? stats.map(v=>v.join(' ')).join(' · ') : 'Working tree clean';
-  return `<div class="section-title"><h2>Project map</h2><span class="subtle">${map.build_ms.toFixed(1)} ms</span></div>
-    <div class="git-state"><b>${icon('branch')}${esc(branch(git))}</b><code>${esc(git.revision?.slice(0,8))}</code></div>
+  return `<div class="git-state"><b>${icon('branch')}${esc(branch(git))}</b><code>${esc(git.revision?.slice(0,8))}</code></div>
     <p>${esc(changes)}${git.submodules ? ' · Includes submodule changes' : ''}${git.ahead || git.behind ? ` · ${git.ahead} ahead · ${git.behind} behind` : ''}</p>
     ${git.paths.length ? `<details id="changes"><summary>Changed paths</summary><pre>${esc(git.paths.join('\n'))}</pre><div class="delta">Reading line counts…</div></details>` : ''}
+    `;
+}
+
+function details(map,git,capabilities) {
+  const form=jobForm(capabilities?.checks || []);
+  const title=`<div class="section-title"><h2>${icon('map')}Project map</h2>`;
+  if (!map) return title+'</div>'+versionControl(git)+'<p class="empty">File inventory unavailable.</p>'+form;
+  return `${title}<span class="subtle">${map.build_ms.toFixed(1)} ms</span></div>
+    ${versionControl(git)}
     <div class="section-title"><h3>${map.files.toLocaleString()} files</h3><span class="subtle">${map.excluded} excluded</span></div>
     <ul class="counts">${list(map.directories.slice(0,10))}</ul>
     <details id="browse"><summary>Browse files</summary><div id="children" class="file-list"></div></details>
     <details><summary>File types and entry points</summary>
       <ul class="counts">${list(map.extensions)}</ul>
-      <div class="file-list">${map.entrypoints.map(pathButton).join('')}</div>
+      <div class="file-list">${map.entrypoints.map(path=>pathButton(path)).join('')}</div>
     </details>
-    ${jobForm()}`;
+    ${form}`;
 }
 
 export async function projectsPage(pick,openJob) {
@@ -64,7 +73,7 @@ export async function projectsPage(pick,openJob) {
   select.onchange = () => projectsPage(select.value,openJob).catch(failure);
   $('#view').innerHTML = `<div class="two-col project-space">
     <section id="map"><p class="empty">Mapping this workspace…</p></section>
-    <section><div class="section-title"><h2>Search project</h2></div>
+    <section><div class="section-title"><h2>${icon('search')}Search project</h2></div>
       <form class="search" id="search">
         <select name="tool" aria-label="Search in"><option value="find_files">Files</option>
           <option value="search_code">Code</option><option value="find_symbols">Symbols</option><option value="find_references">Refs</option></select>
@@ -79,10 +88,16 @@ export async function projectsPage(pick,openJob) {
   const call=(name,args)=>tool(project,name,args);
   const root=$('.project-space');
   bindSearch(root,call);
-  const [map,git] = await Promise.all([tool(current,'project_map',{refresh:true}),tool(current,'git_state')]);
-  if (id!==revision || !$('#map')) return;
-  $('#map').innerHTML = details(map,git);
-  browse($('#map'),call);
+  const calls=['project_map','git_state','workspace_capabilities'].map(tool=>({tool}));
+  const {results}=await call('batch',{calls,refresh:true}).catch(error=>{
+    if (root.isConnected) $('#map',root).textContent='Could not inspect this project. Refresh to try again.';
+    throw error;
+  });
+  if (id!==revision || !root.isConnected) return;
+  const [map,git,capabilities]=results.map(r=>r.result);
+  $('#map',root).innerHTML = details(map,git,capabilities);
+  if (map) browse($('#map',root),call);
+  if (!capabilities) failure(new Error('Language checks are unavailable. Refresh to try again.'));
   bindCheck(project,openJob);
-  if (!$('#search input').value) $('#hits').innerHTML = map.entrypoints.slice(0,6).map(pathButton).join('');
+  if (map && !$('#search input').value) $('#hits').innerHTML = map.entrypoints.slice(0,6).map(path=>pathButton(path)).join('');
 }

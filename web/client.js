@@ -2,6 +2,7 @@ const base = '/api/';
 const storage = 'aos-session';
 let key = sessionStorage.getItem(storage);
 let grant = location.hash.startsWith('#grant.') ? location.hash.slice(1) : null;
+export const launchT3=Boolean(grant) && location.search==='?launch=t3';
 if (grant) history.replaceState(null, '', location.pathname);
 
 export async function connect(code=grant) {

@@ -4,7 +4,7 @@ ConditionPathExists=/run/agent-os-user/desktop.requested
 
 [Service]
 ExecStart=/opt/agent-os/current/os/runtime/desktop
-ExecStopPost=/usr/bin/rm -f /run/agent-os-user/desktop.requested /run/agent-os-user/desktop.ready /run/agent-os-user/rfb.sock
+ExecStopPost=/usr/bin/rm -f /run/agent-os-user/desktop.requested /run/agent-os-user/desktop.ready /run/agent-os-user/rfb.sock /run/agent-os-user/desktop.bus
 KillMode=mixed
 TimeoutStopSec=15
 CPUWeight=125

@@ -7,7 +7,8 @@ let selected = null;
 let detail = null;
 let pending, refreshAgain=false, detailLoad=0;
 const active = job => job.ended == null;
-const stateIcon = state => state==='passed' ? 'check' : ['queued','running','stopping'].includes(state) ? 'clock' : 'alert';
+const states = {passed:'check',running:'running',queued:'clock',stopping:'stop',cancelled:'stop'};
+const label = job => job.label || names[job.task] || 'Unknown check';
 
 function elapsed(job) {
   const ms = job.elapsed_ms;
@@ -28,8 +29,8 @@ export function renderJobs(full=false) {
   const focused = list.contains(document.activeElement) && document.activeElement.dataset.job;
   update(list, items.map(job => `
     <button class="data-row job" data-job="${esc(job.id)}">
-      <span class="status ${esc(job.state)}">${icon(stateIcon(job.state))}</span>
-      <span class="datum"><b>${esc(names[job.task] || 'Unknown check')}</b><small>${esc(job.project)}</small></span>
+      <span class="status ${esc(job.state)}">${icon(states[job.state] || 'alert')}</span>
+      <span class="datum"><b>${esc(label(job))}</b><small>${esc(job.project)}</small></span>
       <span class="trail"><span class="state ${esc(job.state)}">${esc(job.state)}</span>
       <small>${esc(date(job.created))}</small></span>
     </button>`).join('') || `<div class="blank">${icon('jobs')}<p>No jobs yet</p><a href="#projects">Choose a project to run a check</a></div>`);
@@ -91,7 +92,7 @@ export async function openJob(id) {
   detail = item;
   renderJobs(true);
   const node = $('#job-detail');
-  update($('#job-output'), `<div class="section-title"><h2 id="job-title">${esc(names[item.task] || 'Unknown check')}</h2><span class="state ${esc(item.state)}">${esc(item.state)}</span></div>
+  update($('#job-output'), `<div class="section-title"><h2 id="job-title">${esc(label(item))}</h2><span class="state ${esc(item.state)}">${esc(item.state)}</span></div>
     <dl><dt>Project</dt><dd>${esc(item.project)}</dd>
       <dt>Submitted</dt><dd>${esc(date(item.created))}</dd>
       <dt>Duration</dt><dd>${esc(elapsed(item))}</dd>

@@ -1,4 +1,5 @@
 import { $, escape as esc, failure, icon } from './ui.js';
+import { pathButton } from './search.js';
 
 // Keep requests local to the selected project. A late reply for an old
 // directory must not replace the results of a newer navigation.
@@ -14,10 +15,10 @@ export function browse(root, call) {
       if (page!==id || !panel.isConnected) return;
       const back=path.split('/').slice(0,-1).join('/');
       const entries=data.entries.map(entry=>{
-        const label=esc(entry.path.split('/').pop());
+        const label=entry.path.split('/').pop();
         return entry.directory
-          ? `<button data-folder="${esc(entry.path)}">${icon('folder')}<span>${label}</span><small>${entry.files}</small></button>`
-          : `<button data-path="${esc(entry.path)}">${label}</button>`;
+          ? `<button data-folder="${esc(entry.path)}">${icon('folder')}<span>${esc(label)}</span><small>${entry.files}</small></button>`
+          : pathButton(entry.path,label);
       }).join('');
       panel.innerHTML=(path?`<button data-folder="${esc(back)}">← ${esc(path)}</button>`:'')+
         (entries || '<p class="empty">No visible files</p>')+

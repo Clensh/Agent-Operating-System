@@ -13,12 +13,12 @@ cleanup() {
     rm -f "$runtime/desktop.ready" "$runtime/desktop.requested"
     if [[ -n $session ]]; then kill -TERM "$session" 2>/dev/null || true; fi
     if [[ -n $display_pid ]]; then kill -TERM "$display_pid" 2>/dev/null || true; fi
-    rm -f "$runtime/rfb.sock" "$XAUTHORITY"
+    rm -f "$runtime/rfb.sock" "$XAUTHORITY" "$runtime/desktop.bus"
 }
 trap cleanup EXIT
 trap 'exit 0' TERM INT
 trap 'touch "$runtime/desktop.failed"' ERR
-rm -f "$runtime/desktop.failed" "$runtime/rfb.sock" "$XAUTHORITY"
+rm -f "$runtime/desktop.failed" "$runtime/rfb.sock" "$XAUTHORITY" "$runtime/desktop.bus"
 touch "$XAUTHORITY"
 printf 'add %s . %s\n' "$DISPLAY" "$(mcookie)" | xauth -q
 # No RFB TCP listener. The Unix socket is visible only to this user.
@@ -33,7 +33,11 @@ for _ in {1..120}; do
     sleep 0.05
 done
 xdpyinfo >/dev/null 2>&1
-dbus-run-session -- /opt/agent-os/current/os/runtime/xfce-start &
+if [[ ! -e "$HOME/.config/agent-os/panel-v2" ]]; then
+    /usr/bin/python3 -IB /opt/agent-os/current/os/runtime/panel.py || true
+fi
+here=/opt/agent-os/current/os/runtime
+dbus-run-session --dbus-daemon="$here/session-bus" -- "$here/xfce-start" &
 session=$!
 for _ in {1..150}; do
     if xprop -root _NET_SUPPORTING_WM_CHECK 2>/dev/null | grep -q 'window id'; then break; fi
@@ -41,6 +45,7 @@ for _ in {1..150}; do
     sleep 0.1
 done
 test -S "$runtime/rfb.sock"
+xprop -root _NET_SUPPORTING_WM_CHECK | grep -q 'window id'
 touch "$runtime/desktop.ready"
 while [[ -f $runtime/desktop.requested ]]; do
     if ! kill -0 "$session" 2>/dev/null; then wait "$session"; exit; fi

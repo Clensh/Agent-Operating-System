@@ -6,21 +6,22 @@
 .section-title a { font-size:14px; font-weight:550; color:var(--green); display:inline-flex; align-items:center; gap:6px; white-space:nowrap }
 .section-title a:hover { text-decoration:underline }
 .section-title .icon { width:16px }
+.section-title h2 { display:flex; align-items:center; gap:9px }
+.section-title h2 .icon { width:21px; height:21px; color:var(--green) }
 button.data-row {
   width:100%; min-height:76px; padding:14px 4px; background:none; border:none; border-radius:0;
   border-bottom:1px solid var(--line); display:flex; gap:14px; justify-content:flex-start; text-align:left;
 }
-button.data-row:hover:not(:disabled),button.data-row[aria-pressed=true] { border-color:var(--line); background:#eef4f2 }
+button.data-row:hover:not(:disabled),button.data-row[aria-pressed=true] { border-color:var(--line); background:var(--hover) }
 .data-row .datum { min-width:0; flex:1 }
 .data-row b { font-size:15px; font-weight:580; display:block; white-space:nowrap; overflow:hidden; text-overflow:ellipsis }
 .data-row small { margin-top:3px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis }
 .data-row small .icon { display:inline-block; width:14px; height:14px; vertical-align:middle; margin-right:4px }
 .data-row small span { margin:0 3px }
-.folder { flex:none; display:grid; place-items:center; width:39px; height:39px; color:var(--green); background:#e2f2eb; border-radius:10px }
-.folder .icon { height:21px; width:21px }
+.project img { flex:none; width:37px; height:37px }
 .project>.icon { color:var(--muted); margin-right:6px }
 .job .status { display:flex; padding:6px 1px }
-.status .icon { width:22px; height:22px }
+.status .icon { width:23px; height:23px; stroke-width:1.9 }
 .job .trail { text-align:right; flex:none }
 .jobs-space .job { min-height:65px; padding-block:9px }
 .jobs-space .job:focus-visible { outline-offset:-3px }
@@ -37,9 +38,9 @@ button.data-row:hover:not(:disabled),button.data-row[aria-pressed=true] { border
 }
 .state { text-transform:capitalize; font-size:13px; font-weight:580 }
 .passed { color:var(--green) }
-.failed,.interrupted { color:#a83231 }
+.failed,.interrupted { color:var(--failed) }
 .stopping,.cancelled,.queued { color:var(--warn) }
-.running { color:#4845b0 }
+.running { color:var(--running) }
 .empty,.blank { padding:24px 0; font-size:14px; color:var(--muted) }
 .blank { padding:30px 0; text-align:center }
 .blank>.icon { width:24px; height:24px }
@@ -47,12 +48,25 @@ button.data-row:hover:not(:disabled),button.data-row[aria-pressed=true] { border
 .blank a { text-decoration:underline; color:var(--green) }
 dl { display:grid; grid-template-columns: minmax(100px,.8fr) minmax(0,1.3fr); gap:12px; margin:18px 0; font-size:14px }
 dt { color:var(--muted) }
+#package-info dl { max-height:380px; overflow:auto; overflow-wrap:anywhere; padding-right:8px; grid-template-columns: repeat(2, minmax(0,1fr)) }
 dd { font-weight:550; text-align:right; overflow-wrap:anywhere }
 .connection { padding:16px 0; display:flex; align-items:center; justify-content:space-between; border-bottom:1px solid var(--line); gap:8px; color:var(--muted); font-size:13px }
+.system-space .section-title { min-height:48px }
+.connection .icon { color:var(--ink); width:26px; height:26px; margin-right:4px }
+.connection.codex .icon { color:var(--violet) }
+.connection.claude .icon { color:#cb6037 }
+.connection div { flex:1; min-width:0 }
 .connection b { color:var(--ink); font-size:15px; margin-right:5px }
 .connection code { display:block; margin-top:4px }
 #provider-list { margin-bottom:18px }
-#updates>.subtle { margin-top:16px }
+#updates>.subtle { margin:16px 0 6px }
+#component-info { margin-top:8px; border-bottom:1px solid var(--line) }
+#workloads { margin-top:32px }
+#workloads table { border-collapse:collapse; width:100%; font-size:14px; text-align:right }
+#workloads th, #workloads td { font-weight:550; padding:10px 0; border-bottom:1px solid var(--line) }
+#workloads thead th { font-size:13px; font-weight:500; color:var(--muted) }
+#workloads th:first-child { text-align:left }
+#workloads p { margin:12px 0 }
 .git-state { margin:18px 0 7px; display:flex; align-items:center; gap:12px; justify-content:space-between; overflow-wrap:anywhere }
 .git-state .icon { width:17px; vertical-align:middle; margin-right:6px;color:var(--green) }
 .counts { padding:8px 0; font-size:14px }
@@ -77,6 +91,8 @@ summary { color:var(--green); font-weight:550; cursor:pointer; padding:10px 0; f
   color:var(--green); background:none; gap:3px; font-size:14px; overflow-wrap:anywhere;
 }
 .file-list code { font-size:12px; color:var(--muted); white-space:pre-wrap }
+.file-path { display:flex; align-items:flex-start; gap:8px; max-width:100% }
+.file-path .icon { width:17px; height:17px; margin-top:2px; color:var(--muted) }
 #excerpt h3 { margin-top:24px; overflow-wrap:anywhere }
 #children button { display:flex; flex-direction:row; align-items:center; gap:9px; color:var(--ink) }
 #children button[data-folder] { color:var(--green) }
@@ -85,8 +101,20 @@ summary { color:var(--green); font-weight:550; cursor:pointer; padding:10px 0; f
 .desktop-intro { max-width:540px; margin: 8vh auto 0; text-align:center }
 .desktop-intro h2 { font-size:24px; margin-bottom:10px }
 .desktop-intro .actions { justify-content:center; margin-top:24px }
-.screen { aspect-ratio:16/8; display:grid; place-items:center; background:var(--night); color:var(--mint); border-radius:14px; margin-bottom:26px }
-.screen svg { width:70px; height:70px; stroke-width:1 }
+.screen {
+  display:flex; justify-content:center; align-items:flex-end; aspect-ratio:1.92;
+  background:#102130 url(wallpaper.svg) 50% 45% / cover; border:1px solid var(--line);
+  overflow:hidden; border-radius:14px; margin-bottom:26px;
+}
+.screen div { display:flex; gap:clamp(7px,1vw,12px); padding:7px 12px; background:#102130; border-radius:10px 10px 0 0 }
+.screen img { display:block; height:auto; width:clamp(26px,5vw,36px) }
+#inventory + p { margin-top:16px }
+#inventory details { border-bottom:1px solid var(--line) }
+#inventory p { font-size:14px; margin:15px 0 }
+#inventory code { display:block; word-spacing:4px; padding:0 0 12px }
+#inventory .subtle { margin-top:8px }
+#inventory .catalog { display:flex; gap:10px; align-items:center; justify-content:space-between; margin-block:14px 6px }
+#inventory .catalog strong { font-size:20px; display:block; color:var(--ink); letter-spacing:-.02em }
 @media(max-width:510px) {
   button.data-row { gap:10px; padding-inline:2px }
   .job small { font-size:12px }
@@ -96,5 +124,9 @@ summary { color:var(--green); font-weight:550; cursor:pointer; padding:10px 0; f
   .search input { width:0 }
   .desktop-intro { margin-top:24px }
   .section-title { gap:6px }
+  .connection .icon { width:18px }
+  .connection code { line-height:1.45 }
+  .section-title button.text { font-size:13px; padding-inline:1px }
+  #inventory .catalog { gap:6px }
   .section-title h2 { font-size:18px }
 }

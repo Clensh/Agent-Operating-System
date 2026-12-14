@@ -10,12 +10,14 @@ async function attach(id,reconnecting) {
   status(reconnecting?'Reconnecting…':'Connecting…');
   await connect();
   const {default:RFB} = await import('/novnc/core/rfb.js');
+  if (id!==attempt) return;
+  if (!reconnecting) await api('desktop',{action:'start'});
   const end = Date.now()+35000;
   while (Date.now()<end) {
-    const state = (await api('status')).desktop;
+    const {state} = await api('desktop');
     if (id!==attempt) return;
     if (state==='running') break;
-    if (state==='off' && reconnecting) {
+    if (state==='off') {
       status('Session ended');
       retry.hidden=false;
       return;
@@ -24,6 +26,7 @@ async function attach(id,reconnecting) {
     status('Starting desktop…');
     await new Promise(resolve=>setTimeout(resolve,700));
   }
+  if (id!==attempt) return;
   const {ticket} = await api('desktop',{action:'attach'});
   if (id!==attempt) return;
   const rfb = new RFB($('#display'), 'ws://'+location.host+'/api/desktop/socket',{

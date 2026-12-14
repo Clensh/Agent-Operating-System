@@ -26,20 +26,20 @@
 <aside class="rail">
   <a class="brand" href="#overview"><img src="/mark.svg" width="32" height="32" alt="">Agent OS</a>
   <nav aria-label="Workspace">
-    <a href="#overview" aria-current="page"><svg class="icon"><use href="icons.svg#overview"/></svg>Overview</a>
-    <a href="#projects"><svg class="icon"><use href="icons.svg#folder"/></svg>Projects</a>
-    <a href="#jobs"><svg class="icon"><use href="icons.svg#jobs"/></svg>Jobs<span id="queued" hidden></span></a>
-    <a href="#desktop"><svg class="icon"><use href="icons.svg#desktop"/></svg>Desktop</a>
-    <a href="#system"><svg class="icon"><use href="icons.svg#system"/></svg>System</a>
+    <a href="#overview" aria-current="page"><svg aria-hidden="true" class="icon"><use href="icons.svg#overview"/></svg>Overview</a>
+    <a href="#projects"><svg aria-hidden="true" class="icon"><use href="icons.svg#folder"/></svg>Projects</a>
+    <a href="#jobs"><svg aria-hidden="true" class="icon"><use href="icons.svg#jobs"/></svg>Jobs<span id="queued" hidden></span></a>
+    <a href="#desktop"><svg aria-hidden="true" class="icon"><use href="icons.svg#desktop"/></svg>Desktop</a>
+    <a href="#system"><svg aria-hidden="true" class="icon"><use href="icons.svg#system"/></svg>System</a>
   </nav>
   <div class="rail-foot">
-    <button class="rail-link" data-action="pair"><svg class="icon"><use href="icons.svg#terminal"/></svg>T3 Code<svg class="icon end"><use href="icons.svg#up-right"/></svg></button>
-    <div class="version"><span id="version">Agent OS</span><svg class="icon"><use href="icons.svg#lock"/></svg></div>
+    <button class="rail-link" data-action="pair"><img src="dock/t3.svg" width="23" height="23" alt="">T3 Code<svg aria-hidden="true" class="icon end"><use href="icons.svg#up-right"/></svg></button>
+    <div class="version"><span id="version">Agent OS</span><svg aria-hidden="true" class="icon"><use href="icons.svg#lock"/></svg></div>
   </div>
 </aside>
 <div class="page">
   <header class="top">
-    <div class="host"><svg class="icon"><use href="icons.svg#server"/></svg><strong id="machine">Workstation</strong><span id="region"></span></div>
+    <div class="host"><svg aria-hidden="true" class="icon"><use href="icons.svg#server"/></svg><strong id="machine">Workstation</strong><span id="region"></span></div>
     <div class="link"><span id="connection" role="status">Connecting</span><time id="sample"></time></div>
   </header>
   <main id="main" tabindex="-1">

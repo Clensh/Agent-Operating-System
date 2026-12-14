@@ -23,4 +23,21 @@ if [[ ! -e $marker ]]; then
     done
     touch "$marker"
 fi
+theme=$HOME/.config/agent-os/theme-v2
+if [[ ! -e $theme && -e $HOME/.config/agent-os/panel-v2 && -d /usr/share/themes/Arc-Dark ]]; then
+    if [[ $(xfconf-query -c xsettings -p /Net/ThemeName) == Adwaita-dark ]]; then
+        pref xsettings /Net/ThemeName string Arc-Dark
+        if [[ $(xfconf-query -c xfwm4 -p /general/theme 2>/dev/null || echo Default) == Default ]]; then
+            pref xfwm4 /general/theme string Arc-Dark
+        fi
+    fi
+    if [[ $(xfconf-query -c xsettings -p /Gtk/FontName) == 'Sans 10' ]]; then
+        pref xsettings /Gtk/FontName string 'Inter 10'
+    fi
+    if [[ -L $HOME/.local/share/icons/AgentOS/index.theme &&
+          $(xfconf-query -c xsettings -p /Net/IconThemeName) == Papirus-Dark ]]; then
+        pref xsettings /Net/IconThemeName string AgentOS
+    fi
+    touch "$theme"
+fi
 exec xfce4-session

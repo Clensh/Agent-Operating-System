@@ -1,7 +1,12 @@
 import { $, icon, escape as esc } from './ui.js';
 
-export function pathButton(path) {
-  return `<button data-path="${esc(path)}">${esc(path)}</button>`;
+function pathLabel(path,label=path) {
+  const kind=/\.(?:md|txt|rst|adoc|log|csv)$/i.test(path)?'document':'source';
+  return `<span class="file-path">${icon(kind)}<span>${esc(label)}</span></span>`;
+}
+
+export function pathButton(path,label=path) {
+  return `<button data-path="${esc(path)}">${pathLabel(path,label)}</button>`;
 }
 
 const pageSize=26;
@@ -14,15 +19,49 @@ function excerptPage(data) {
   });
   const back=data.start>1?page(Math.max(1,data.start-pageSize),'Previous lines'):'';
   const next=data.next?page(data.next,'Next lines'):'';
-  return `<h3>${esc(data.path)}</h3><pre>${lines.join('\n')}</pre>
+  return `<h3>${esc(data.path)}</h3>
+    <details class="outline"><summary>File outline</summary><div class="file-list"></div></details><pre>${lines.join('\n')}</pre>
     ${clipped.size ? '<p class="subtle">Long lines are shortened to 400 characters.</p>' : ''}
     <div class="inline">${back}${next}</div>`;
 }
 
 function resultButtons(data) {
   return data.results.map(hit=>typeof hit==='string' ? pathButton(hit) :
-    `<button data-path="${esc(hit.path)}" data-start="${Math.max(1,hit.line-5)}" data-hash="${esc(data.file_hashes[hit.path])}">${esc(hit.path)} · ${hit.line}<code>${esc(hit.text)}</code></button>`
+    `<button data-path="${esc(hit.path)}" data-start="${Math.max(1,hit.line-5)}" data-hash="${esc(data.file_hashes[hit.path])}">${pathLabel(hit.path,hit.path+' · '+hit.line)}<code>${esc(hit.text)}</code></button>`
   ).join('');
+}
+
+function bindOutline(menu,call,file) {
+  const list=$('.file-list',menu);
+  let loaded=false;
+  async function load(offset=0) {
+    list.setAttribute('aria-busy','true');
+    try {
+      const {symbols,parser,next}=await call('file_outline',{
+        path:file.path,expected_sha256:file.sha256,offset,limit:32
+      });
+      if (!menu.isConnected) return;
+      const entries=symbols.map(s=>
+        `<button data-path="${esc(file.path)}" data-hash="${esc(file.sha256)}" data-start="${s.line}">
+          ${esc(s.name)}<code>${esc(s.kind)} · line ${s.line}</code>
+        </button>`
+      ).join('');
+      list.innerHTML=entries || '<small>No declarations found in this file.</small>';
+      if (parser==='lexical' && entries) list.insertAdjacentHTML('afterbegin','<small>Estimated from source text</small>');
+      if (next) {
+        const more=document.createElement('button');
+        more.textContent='Next declarations';
+        more.onclick=()=>load(next);
+        list.append(more);
+      }
+      list.scrollTop=0;
+      loaded=true;
+    } catch {list.textContent='Outline unavailable. Refresh the file to check for changes.';}
+    finally {list.removeAttribute('aria-busy');}
+  }
+  menu.ontoggle=()=>{
+    if (menu.open && !loaded && !list.hasAttribute('aria-busy')) load();
+  };
 }
 
 export function bindSearch(root, call) {
@@ -80,6 +119,7 @@ export function bindSearch(root, call) {
       const data=await call('read_excerpt',{path,start:Number(start || 1),limit:pageSize,expected_sha256:hash});
       if (read!==version || !root.isConnected) return;
       panel.innerHTML=excerptPage(data);
+      bindOutline($('.outline',panel),call,data);
       panel.scrollIntoView({block:'nearest'});
     } catch {
       if (read!==version) return;

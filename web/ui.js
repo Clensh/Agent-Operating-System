@@ -18,8 +18,15 @@ export function duration(seconds) {
   if (h < 24) return h+'h '+m+'m';
   return Math.floor(h/24)+'d '+h%24+'h';
 }
-export const stamp = at => new Date(at * 1000).toLocaleTimeString('en-GB');
-export const date = at => new Date(at * 1000).toLocaleString(undefined, {month:'short',day:'numeric',hour:'numeric',minute:'2-digit'});
+const clock = new Intl.DateTimeFormat('en-GB', {timeStyle:'medium'});
+const calendar = new Intl.DateTimeFormat(undefined, {month:'short',day:'numeric',hour:'numeric',minute:'2-digit'});
+export const stamp = at => clock.format(at * 1000);
+export const date = at => calendar.format(at * 1000);
+
+export function text(selector, value) {
+  const node = $(selector);
+  if (node.textContent !== value) node.textContent = value;
+}
 let toastTimer;
 export function failure(error) {
   const toast = $('#toast');
@@ -28,9 +35,12 @@ export function failure(error) {
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => {toast.hidden = true;}, 6000);
 }
+// Keep generated markup out of HTML attributes, especially job output and diffs.
+const rendered = new WeakMap();
+export const invalidate = node => rendered.delete(node);
 export function update(node, html) {
-  if (node && node.dataset.render !== html) {
+  if (node && rendered.get(node) !== html) {
     node.innerHTML = html;
-    node.dataset.render = html;
+    rendered.set(node, html);
   }
 }

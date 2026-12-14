@@ -1,24 +1,39 @@
 <svg xmlns="http://www.w3.org/2000/svg">
-<symbol id="overview" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="10" rx="1.5"/><rect x="14" y="3" width="7" height="6" rx="1.5"/><rect x="3" y="17" width="7" height="4" rx="1.5"/><rect x="14" y="13" width="7" height="8" rx="1.5"/></symbol>
-<symbol id="folder" viewBox="0 0 24 24"><path d="M3 6a2 2 0 0 1 2-2h5l2 3h7a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/><path d="M3 10h18"/></symbol>
-<symbol id="jobs" viewBox="0 0 24 24"><path d="m3 6 1.8 1.8L8 4m3 2h10M3 13l1.8 1.8L8 11m3 2h10M3 20h4m4 0h10"/></symbol>
-<symbol id="desktop" viewBox="0 0 24 24"><rect x="2.5" y="3.5" width="19" height="13" rx="2"/><path d="M12 17v4M7.5 21h9"/></symbol>
-<symbol id="system" viewBox="0 0 24 24"><path d="M3 5h4m4 0h10M3 12h10m4 0h4M3 19h2m4 0h12"/><circle cx="9" cy="5" r="2"/><circle cx="15" cy="12" r="2"/><circle cx="7" cy="19" r="2"/></symbol>
-<symbol id="server" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="7" rx="2"/><rect x="3" y="14" width="18" height="7" rx="2"/><path d="M7 6.5h.2M7 17.5h.2M11 6.5h5m-5 11h5"/></symbol>
-<symbol id="up-right" viewBox="0 0 24 24"><path d="M6 18 18 6M6 6h12v12"/></symbol>
-<symbol id="arrow" viewBox="0 0 24 24"><path d="M4 12h16m-6-6 6 6-6 6"/></symbol>
-<symbol id="branch" viewBox="0 0 24 24"><circle cx="6" cy="18" r="3"/><circle cx="17" cy="6" r="3"/><path d="M6 3v12c0-6 11-1 11-6"/></symbol>
-<symbol id="check" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="m8 12 3 3 5-6"/></symbol>
-<symbol id="alert" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5m0 4h.01"/></symbol>
-<symbol id="clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 6v6l4 2"/></symbol>
-<symbol id="lock" viewBox="0 0 24 24"><rect x="4" y="10" width="16" height="11" rx="2"/><path d="M7 10V7a5 5 0 0 1 10 0v3M12 14v3"/></symbol>
-<symbol id="terminal" viewBox="0 0 24 24"><path d="m4 6 6 6-6 6m8 0h8"/></symbol>
-<symbol id="search" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6.8"/><path d="m16 16 5 5"/></symbol>
-<symbol id="refresh" viewBox="0 0 24 24"><path d="M20 5v5h-5M4 19v-5h5M4.6 9a8 8 0 0 1 15-1l.4 2M4 14l.4 2a8 8 0 0 0 15-1"/></symbol>
-<symbol id="play" viewBox="0 0 24 24"><path d="m6 4 14 8-14 8z"/></symbol>
-<symbol id="expand" viewBox="0 0 24 24"><path d="M3 9V3h6m6 0h6v6M3 15v6h6m6 0h6v-6"/></symbol>
-<symbol id="close" viewBox="0 0 24 24"><path d="m6 6 12 12M6 18 18 6"/></symbol>
-<symbol id="power" viewBox="0 0 24 24"><path d="M12 2v10M6 5a9 9 0 1 0 12 0"/></symbol>
-<symbol id="copy" viewBox="0 0 24 24"><rect x="8" y="8" width="13" height="13" rx="2"/><path d="M4 16H3V5a2 2 0 0 1 2-2h11v1"/></symbol>
-<symbol id="pulse" viewBox="0 0 24 24"><path d="M2 12h5l3-9 4 18 3-9h5"/></symbol>
+  <symbol id="overview" viewBox="0 0 24 24"><rect x="2.5" y="2.5" width="7.5" height="11" rx="2" fill="currentColor" fill-opacity=".16"/><rect x="14" y="2.5" width="7.5" height="6.5" rx="2"/><rect x="2.5" y="17.5" width="7.5" height="4" rx="1.5"/><rect x="14" y="13" width="7.5" height="8.5" rx="2" fill="currentColor" fill-opacity=".16"/></symbol>
+  <symbol id="folder" viewBox="0 0 24 24"><path d="M2.5 10V6.2C2.5 5 3.5 4 4.7 4h4.2c1.7 0 2.4 2.7 4 2.7h6.4a2 2 0 0 1 2.2 2.2V11"/><path d="M2 12.2a2 2 0 0 1 2-2.1h16a2 2 0 0 1 2 2.1l-.7 5.7a2.5 2.5 0 0 1-2.5 2.2H5.2a2.5 2.5 0 0 1-2.5-2.2Z" fill="currentColor" fill-opacity=".16"/></symbol>
+  <symbol id="jobs" viewBox="0 0 24 24"><rect x="4" y="4.5" width="16" height="17" rx="3" fill="currentColor" fill-opacity=".16"/><rect x="8" y="2" width="8" height="5" rx="2"/><path d="m8.3 13.5 2.5 2.4 5-5.3"/></symbol>
+  <symbol id="desktop" viewBox="0 0 24 24"><rect x="1.8" y="3" width="20.4" height="14.4" rx="2.7" fill="currentColor" fill-opacity=".16"/><path d="M12 17.5v3.7m-5 0h10M6.5 7.8l2.4 2.3-2.4 2.4m5 0h4.2"/></symbol>
+  <symbol id="system" viewBox="0 0 24 24"><rect x="2.5" y="3.8" width="19" height="6.2" rx="3.1" fill="currentColor" fill-opacity=".16"/><rect x="2.5" y="14" width="19" height="6.2" rx="3.1" fill="currentColor" fill-opacity=".16"/><circle cx="8" cy="6.9" r="1.75" fill="currentColor" stroke="none"/><circle cx="16" cy="17.1" r="1.75" fill="currentColor" stroke="none"/></symbol>
+  <symbol id="server" viewBox="0 0 24 24"><rect x="2.5" y="3" width="19" height="7" rx="2" fill="currentColor" fill-opacity=".16"/><rect x="2.5" y="14" width="19" height="7" rx="2" fill="currentColor" fill-opacity=".16"/><circle cx="6.6" cy="6.5" r="1.1" fill="currentColor" stroke="none"/><circle cx="6.6" cy="17.5" r="1.1" fill="currentColor" stroke="none"/><path d="M12 6.5h5m-5 11h5"/></symbol>
+  <symbol id="up-right" viewBox="0 0 24 24"><path d="M5 19 18.5 5.5M6.5 5.5h12v12"/></symbol>
+  <symbol id="arrow" viewBox="0 0 24 24"><path d="M3 12h17m-6.5-6.5L20 12l-6.5 6.5"/></symbol>
+  <symbol id="branch" viewBox="0 0 24 24"><circle cx="6" cy="18" r="3" fill="currentColor" fill-opacity=".16"/><circle cx="18" cy="6" r="3" fill="currentColor" fill-opacity=".16"/><path d="M6 3v12c0-6 10-1 12-6"/></symbol>
+  <symbol id="check" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9.5" fill="currentColor" fill-opacity=".16"/><path d="m7.6 12 3.1 3.2 5.8-6.4" stroke-width="2.1"/></symbol>
+  <symbol id="alert" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9.5" fill="currentColor" fill-opacity=".16"/><path d="M12 7v5.3" stroke-width="2.1"/><circle cx="12" cy="16.3" r="1.1" fill="currentColor" stroke="none"/></symbol>
+  <symbol id="clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9.5" fill="currentColor" fill-opacity=".16"/><path d="M12 6.5v5.7l4 2.2"/></symbol>
+  <symbol id="running" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9.4" fill="currentColor" fill-opacity=".16"/><path d="m10 7.8 6.1 4.2-6.1 4.2Z" fill="currentColor" stroke="none"/></symbol>
+  <symbol id="stop" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9.5" fill="currentColor" fill-opacity=".16"/><rect x="9" y="9" width="6" height="6" rx="1.1" fill="currentColor" stroke="none"/></symbol>
+  <symbol id="lock" viewBox="0 0 24 24"><rect x="4" y="10" width="16" height="11" rx="2.4" fill="currentColor" fill-opacity=".16"/><path d="M7 10V7a5 5 0 0 1 10 0v3M12 14v3"/></symbol>
+  <symbol id="terminal" viewBox="0 0 24 24"><rect x="2" y="3.5" width="20" height="17" rx="3" fill="currentColor" fill-opacity=".16"/><path d="m6 8 3.7 3.8L6 15.5m7 0h4"/></symbol>
+  <symbol id="search" viewBox="0 0 24 24"><circle cx="10.3" cy="10.3" r="7.3" fill="currentColor" fill-opacity=".16"/><path d="m16 16 5.2 5.2"/></symbol>
+  <symbol id="refresh" viewBox="0 0 24 24"><path d="M21 4v6h-6M3 20v-6h6M3.3 9a9 9 0 0 1 16-2l1.7 3M3 14l1.7 3a9 9 0 0 0 16-2"/></symbol>
+  <symbol id="play" viewBox="0 0 24 24"><path d="M5.5 5.4a1.6 1.6 0 0 1 2.4-1.3l12 6.6a1.5 1.5 0 0 1 0 2.6l-12 6.6a1.6 1.6 0 0 1-2.4-1.3z" fill="currentColor" fill-opacity=".16"/></symbol>
+  <symbol id="expand" viewBox="0 0 24 24"><path d="M3 9V4a1 1 0 0 1 1-1h5m6 0h5a1 1 0 0 1 1 1v5M3 15v5a1 1 0 0 0 1 1h5m6 0h5a1 1 0 0 0 1-1v-5"/></symbol>
+  <symbol id="close" viewBox="0 0 24 24"><path d="m5.5 5.5 13 13m0-13-13 13"/></symbol>
+  <symbol id="power" viewBox="0 0 24 24"><path d="M12 2v10M6 5a9 9 0 1 0 12 0"/></symbol>
+  <symbol id="copy" viewBox="0 0 24 24"><rect x="8" y="8" width="13" height="13" rx="2.5" fill="currentColor" fill-opacity=".16"/><path d="M4 16h-.4A1.6 1.6 0 0 1 2 14.4V5A3 3 0 0 1 5 2h9.4A1.6 1.6 0 0 1 16 3.6V4"/></symbol>
+  <symbol id="pulse" viewBox="0 0 24 24"><path d="M2 12h5l3-9 4 18 3-9h5"/></symbol>
+  <symbol id="chip" viewBox="0 0 24 24"><rect x="4.5" y="4.5" width="15" height="15" rx="3" fill="currentColor" fill-opacity=".16"/><rect x="9" y="9" width="6" height="6" rx="1"/><path d="M9 2v2m6-2v2M9 20v2m6-2v2M2 9h2m-2 6h2m16-6h2m-2 6h2"/></symbol>
+  <symbol id="memory" viewBox="0 0 24 24"><rect x="1.5" y="5.5" width="21" height="12" rx="2" fill="currentColor" fill-opacity=".16"/><path d="M5.5 10v3M10 10v3m4.5-3v3m4.5-3v3M6 18v2m4-2v2m4-2v2m4-2v2"/></symbol>
+  <symbol id="disk" viewBox="0 0 24 24"><rect x="2" y="12" width="20" height="8" rx="2.5" fill="currentColor" fill-opacity=".16"/><path d="M2.3 13.4 5.2 5a2 2 0 0 1 2-1.4h9.6a2 2 0 0 1 2 1.4l2.9 8.4M6.2 16h4.1"/><circle cx="17.7" cy="16" r="1.15" fill="currentColor" stroke="none"/></symbol>
+  <symbol id="receive" viewBox="0 0 24 24"><path d="M12 2v13M6 10l6 6 6-6M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></symbol>
+  <symbol id="send" viewBox="0 0 24 24"><path d="M12 16V3M6 9l6-6 6 6M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></symbol>
+  <symbol id="shield" viewBox="0 0 24 24"><path d="M12 2c2.4 1.8 5 2.7 8.5 3.5v5.7c0 5.1-3.1 8.3-8.5 10.8-5.4-2.5-8.5-5.7-8.5-10.8V5.5C7 4.7 9.6 3.8 12 2Z" fill="currentColor" fill-opacity=".16"/><path d="m8.3 11.6 2.5 2.6 5-5.1"/></symbol>
+  <symbol id="document" viewBox="0 0 24 24"><path d="M5 2.5h9l5.5 5.6v11.3c0 1.3-1 2.1-2.1 2.1H6.5c-1.1 0-2.1-.8-2.1-2.1V4.6c0-1.3.8-2.1 2.1-2.1z" fill="currentColor" fill-opacity=".16"/><path d="M13.5 3v6h5M8.5 13.5h7M8.5 17h4"/></symbol>
+  <symbol id="link" viewBox="0 0 24 24"><path d="m8.9 15.1 6.2-6.2M6.7 11 4 13.7a4.5 4.5 0 0 0 6.3 6.3l2.7-2.7M11 6.7 13.7 4a4.5 4.5 0 0 1 6.3 6.3L17.3 13"/></symbol>
+  <symbol id="map" viewBox="0 0 24 24"><rect x="2.5" y="2.5" width="9" height="6.3" rx="1.7" fill="currentColor" fill-opacity=".16"/><rect x="12.5" y="15" width="9" height="6.3" rx="1.7" fill="currentColor" fill-opacity=".16"/><path d="M6.5 9v7a2 2 0 0 0 2 2H12m-5.5-6H16a1.5 1.5 0 0 0 1.5-1.5v-2"/><circle cx="17.5" cy="5.6" r="2.4"/></symbol>
+  <symbol id="source" viewBox="0 0 24 24"><path d="M6.5 2.5H14l5.5 5.6v11.3c0 1.3-1 2.1-2.1 2.1H6.5c-1.1 0-2.1-.8-2.1-2.1V4.6c0-1.3.8-2.1 2.1-2.1Z" fill="currentColor" fill-opacity=".13"/><path d="M13.5 3v6h5M10 12l-2.6 2.6 2.6 2.6m4-5.2 2.6 2.6-2.6 2.6"/></symbol>
+  <symbol id="codex" viewBox="0 0 24 24"><path d="M6.5 20a5.5 5.5 0 0 1-3.1-10 5 5 0 0 1 4.7-5 5.9 5.9 0 0 1 9.6.7 5.1 5.1 0 0 1 3.2 6.6A5 5 0 0 1 17 20Z" fill="currentColor" fill-opacity=".16"/><path d="m7.2 9.4 3 2.8-3 2.8m5.5 0h3.8" stroke-width="2"/></symbol>
+  <symbol id="claude" viewBox="0 0 24 24"><path d="M12 2v20M7 3.3l10 17.4M3.3 7l17.4 10M2 12h20M3.3 17 20.7 7M7 20.7 17 3.3" stroke-width="2.4"/></symbol>
+  <symbol id="github" viewBox="0 0 24 24"><path d="M12 2 22 12 12 22 2 12Z" fill="currentColor" fill-opacity=".15"/><circle cx="9.5" cy="8" r="1.6"/><circle cx="9.5" cy="16" r="1.6"/><circle cx="15.5" cy="12" r="1.6"/><path d="M9.5 9.6v4.8m1.4-5.6 3.3 2.3"/></symbol>
 </svg>

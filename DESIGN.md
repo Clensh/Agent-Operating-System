@@ -204,7 +204,7 @@ The dark rail and three mint blades identify the workspace. On a phone the mark 
 **Key Characteristics**
 
 - One measured trace with a selectable numeric legend.
-- Dark blue navigation, a near-white work surface and fine dividing lines.
+- Dark blue navigation, fine dividing lines and a work surface that follows the system appearance.
 - Tabular figures, explicit states and compact rows with aligned details.
 
 ## Colors
@@ -223,7 +223,7 @@ Violet (`violet`) identifies memory. The selected reading sits on `wash` for CPU
 
 ### Neutral
 
-Night blue (`night`) frames navigation, the remote desktop, code output and transient messages. Soft blue-gray (`dim`) carries secondary text on dark surfaces. Use `ink` for names and values, `muted` for context, `line` for dividers and `input` for standard control outlines. White separates the toolbar and performance panel from `paper`.
+Night blue (`night`) frames navigation, the remote desktop, code output and transient messages. Soft blue-gray (`dim`) carries secondary text on dark surfaces. Use `ink` for names and values, `muted` for context, `line` for dividers and `input` for standard control outlines. `surface` separates the toolbar and performance panel from `paper`. The browser follows the client’s light or dark preference through CSS. In dark mode the surface is #162733 over #101e2a, copy is #e3edf2, secondary text is #a3b6c1 and interactive mint is #83ebc7. The graph pairs #58dfb1 with #baabff. Keep text and icon shapes legible when color alone cannot differentiate a state.
 
 ## Typography
 
@@ -262,7 +262,7 @@ Fine rules and changes of surface color separate the working areas. A translucen
 
 Controls and navigation links use 8px corners. Message boxes and code blocks use 9px, folder tiles and metric selectors use 10px, and the dialog and desktop preview use 14px. The performance panel has a 15px outer radius. Ledger rows meet at square edges with 1px rules.
 
-The mark uses three slanted SVG blades. Interface icons use a 24-unit view box, an 18px default footprint and rounded 1.75-unit strokes. The connection dot is circular. Metric swatches are small rounded squares.
+The mark uses three slanted SVG blades. Interface icons use a 24-unit view box, a 19px default footprint and rounded 1.75-unit strokes. A secondary fill adds depth without a separate image request. Navigation uses 21px icons with slightly heavier strokes. Keep the 23px job state icons next to written labels. The connection dot is circular. Metric swatches are small rounded squares.
 
 ## Components
 
@@ -274,23 +274,23 @@ The host and connection state share the utility bar. During reconnection, show t
 
 ### Actions and fields
 
-The filled action leads each task. Pair it with a white outlined button for a secondary action or use a green text action inside a section heading. Standard controls start at 41px high. Pair icons and labels with an 8px gap. Primary and danger fills darken on hover. Enabled buttons move down 1px on press. Disabled buttons use 58% opacity and a wait cursor.
+The filled action leads each task. Pair it with an outlined button on the active surface for a secondary action or use a green text action inside a section heading. Standard controls start at 41px high. Pair icons and labels with an 8px gap. Primary and danger fills darken on hover. Enabled buttons move down 1px on press. Disabled buttons use 58% opacity and a wait cursor.
 
 Keyboard focus uses a 3px outline with a 3px offset, teal on the workspace and mint in the rail and remote toolbar. The one-time code field and Connect button are full width and at least 44px high. An invalid code returns focus to the field, changes its border to rust and displays the reason in the associated status message.
 
 ### Performance
 
-The white panel joins the plot to its readings with a single rule. The grid divides the percentage scale into four equal intervals and the minute into twelve five-second intervals. A 2.1px SVG stroke retains its width as the plot resizes. Its fill fades from 22% to 2% opacity. The first reveal takes 650ms and the reduced-motion setting removes animation and transitions.
+The performance panel joins the plot to its readings with a single rule. The grid divides the percentage scale into four equal intervals and the minute into twelve five-second intervals. A 2.1px SVG stroke retains its width as the plot resizes. Its fill fades from 22% to 2% opacity. The first reveal takes 650ms and the reduced-motion setting removes animation and transitions.
 
 CPU and memory are pressed-state buttons. Workspace disk links to System and includes a 5px progress bar. Moving a pointer or using the left and right arrow keys inspects a sample. Escape or loss of focus clears the crosshair. Missing samples break the line.
 
 ### Projects and jobs
 
-Each row is a full-width button at least 76px high. Project rows start with a 39px folder tile and keep branch details below the name. Job rows start with a status icon and align the state and date at the right. Hover and a selected job share the same pale background. Truncate long names inside the flexible middle column. Allow long paths and output to wrap in detail views.
+Each row is a full-width button at least 76px high. Project rows start with a 37px amber folder icon and keep branch details below the name. Job rows start with a status icon and align the state and date at the right. Hover and a selected job share the same pale background. Truncate long names inside the flexible middle column. Allow long paths and output to wrap in detail views.
 
 ### Desktop
 
-The centered preview uses a mint monitor on a dark 2:1 surface. The active desktop keeps a compact toolbar above the display. Ending a session opens a dialog with focus on Keep running. Its copy identifies which applications close and which work continues.
+The preview shares its wallpaper and five SVG shortcuts with the remote workspace. Projects, Terminal, T3 Code, Firefox and the editor have distinct silhouettes. Use the same artwork for the dock and task buttons at smaller sizes. The on-demand Xfce session has a 36px top panel, a compact dark dock and high-contrast terminal colors. The active desktop keeps a compact toolbar above the display. Ending a session opens a dialog with focus on Keep running. Its copy identifies which applications close and which work continues.
 
 ## Do's and Don'ts
 

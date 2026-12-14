@@ -1,0 +1,21 @@
+.xfce4-panel, .xfce4-panel.background {
+    background-color: #102130;
+    color: #e7f2f5;
+    border: 0;
+    font: 10pt "Inter";
+}
+.xfce4-panel button {
+    background: transparent;
+    border: 0;
+    border-radius: 7px;
+    box-shadow: none;
+    color: #deebf1;
+    margin: 3px;
+    padding: 3px;
+}
+.xfce4-panel button:hover { background-color: #263d50; color: white; }
+.xfce4-panel button:checked, .xfce4-panel button:active { background-color: #224949; color: #9af4d6; }
+.xfce4-panel #applicationsmenu-1 button { padding: 0 9px; font-weight: 600; }
+.xfce4-panel #clock-12 button, .xfce4-panel #clock-12 label { min-width: 144px; padding: 0; }
+.xfce4-panel .tasklist button { margin: 3px 1px; padding: 0 4px; }
+.xfce4-panel .launcher button { margin: 4px; padding: 3px; border-radius: 10px; }

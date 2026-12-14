@@ -1,5 +1,11 @@
 import Foundation
 
+enum Destination: String {
+    case console = "/"
+    case desktop = "/desktop.html"
+    case t3 = "/?launch=t3"
+}
+
 /// A single multiplexed SSH connection carries two local forwards. The only
 /// command allowed by sshd on this identity returns a short-lived grant.
 @MainActor
@@ -85,7 +91,7 @@ final class Tunnel {
         }
     }
 
-    func link() async -> URL? {
+    func link(to destination: Destination) async -> URL? {
         guard ready, let ssh, ssh.isRunning else { return nil }
         let current = generation
         let result = Pipe()
@@ -102,7 +108,7 @@ final class Tunnel {
             do { try p.run() } catch { done.resume(returning: nil) }
         }
         guard let key, generation == current, ssh.isRunning else { return nil }
-        return URL(string: "http://127.0.0.1:4710/#\(key)")
+        return URL(string: "http://127.0.0.1:4710\(destination.rawValue)#\(key)")
     }
 
     func stop() {

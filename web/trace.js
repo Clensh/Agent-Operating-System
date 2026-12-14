@@ -1,4 +1,4 @@
-import { $, bytes, stamp } from './ui.js';
+import { $, bytes, stamp, icon, text } from './ui.js';
 
 let rows = [];
 let metric = 'cpu';
@@ -31,20 +31,20 @@ export const trace = `
       </div>
     </div>
     <div class="flow">
-      <span>Received <b id="rx">—</b></span><span>Sent <b id="tx">—</b></span>
+      <span>${icon('receive')}Received <b id="rx">—</b></span><span>${icon('send')}Sent <b id="tx">—</b></span>
     </div>
   </div>
   <div class="readings">
     <button class="reading" data-metric="cpu" aria-pressed="true">
-      <span><i></i>CPU<strong id="cpu"></strong></span>
+      <span>${icon('chip')}CPU<strong id="cpu"></strong></span>
       <small id="cores"></small>
     </button>
     <button class="reading" data-metric="memory" aria-pressed="false">
-      <span><i></i>Memory<strong id="memory"></strong></span>
+      <span>${icon('memory')}Memory<strong id="memory"></strong></span>
       <small id="ram"></small>
     </button>
     <a class="reading disk" href="#system">
-      <span>Workspace disk<strong id="disk"></strong></span>
+      <span>${icon('disk')}Workspace disk<strong id="disk"></strong></span>
       <progress aria-label="Workspace disk usage" max="100"></progress>
       <small id="storage"></small>
     </a>
@@ -67,16 +67,18 @@ export function record({at,metrics:m}) {
 }
 
 export function readings(m) {
-  $('#cpu').textContent = pc(m.cpu);
-  $('#memory').textContent = pc(memory(m));
-  $('#cores').textContent = `${m.cores} vCPU · ${m.load.toFixed(2)} load`;
-  $('#ram').textContent = bytes(m.mem_total-m.mem_free) + ' of ' + bytes(m.mem_total);
+  text('#cpu', pc(m.cpu));
+  text('#memory', pc(memory(m)));
+  text('#cores', `${m.cores} vCPU · ${m.load.toFixed(2)} load`);
+  text('#ram', bytes(m.mem_total-m.mem_free) + ' of ' + bytes(m.mem_total));
   const used = m.disk_total ? 100 * (1-m.disk_free/m.disk_total) : null;
-  $('#disk').textContent = pc(used);
-  $('.disk progress').value = used || 0;
-  $('#storage').textContent = bytes(m.disk_free)+' free of '+bytes(m.disk_total);
-  $('#rx').textContent = bytes(m.read_bps)+'/s';
-  $('#tx').textContent = bytes(m.write_bps)+'/s';
+  text('#disk', pc(used));
+  const bar=$('.disk progress');
+  if (used===null) bar.removeAttribute('value');
+  else if (!bar.hasAttribute('value') || bar.value!==used) bar.value=used;
+  text('#storage', bytes(m.disk_free)+' free of '+bytes(m.disk_total));
+  text('#rx', bytes(m.read_bps)+'/s');
+  text('#tx', bytes(m.write_bps)+'/s');
 }
 
 function inspect(x) {
