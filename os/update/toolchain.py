@@ -40,6 +40,23 @@ def configure(slot: Path, action: str) -> None:
     subprocess.run([slot / "os/native/development", action], check=True, timeout=30)
 
 
+def needs_provisioning(slot: Path) -> bool:
+    return managed(slot) and load(REQUIRED).get("sequence") == sequence(slot)
+
+
+def binary_upgrade(slot: Path) -> None:
+    """Rebuild the display inventory after a verified worker or console switch."""
+    if not managed(slot):
+        return
+    current = sequence(slot)
+    if PENDING.exists() and load(PENDING).get("sequence") != current:
+        clear(PENDING)
+    if optional_state(PROFILE).get("sequence") != current:
+        # Never relabel a plan or its previous check time. The next channel
+        # check will resolve fresh candidates against the new release.
+        record(slot, "Installed")
+
+
 def record(slot: Path, status: str, *, checked=None, plan=None) -> None:
     previous = optional_state(PROFILE)
     if previous.get("sequence") != sequence(slot):
@@ -67,6 +84,8 @@ def provision(slot: Path, *, prepare: bool) -> None:
         if missing:
             plan = packages.prepare(profile, folder, upgrades=False)
             save(REQUIRED, {"sequence": sequence(slot), "plan": plan})
+        elif REQUIRED.exists():
+            clear(REQUIRED)
         return
     if missing:
         staged = load(REQUIRED)

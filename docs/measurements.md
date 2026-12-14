@@ -2,6 +2,12 @@
 
 Measured on 14 December 2026 on a small VPS shared with existing applications. These are engineering measurements for a particular build. They do not predict model latency, hosted token throughput or performance on another machine.
 
+## Package reporting in 0.4.3
+
+The Mac console's update action retrieved 0.4.2 from the stable channel. The worker switched after idle with the T3 process and boot ID unchanged. The previous updater left the development inventory tagged with the old release. All 15 runners remained available but the console lost its package list until a channel check repopulated it.
+
+The 0.4.3 manager re-reads installed versions after a verified worker or console switch. Recovery rehearsals on the VPS used isolated release state and the actual package database. Both paths reported all 106 versions and discarded the old pending plan. Tests also cover a failed package query, a retry, an interrupted finalization and a missing requirement on an otherwise unchanged runtime. The Rust tool implementations are unchanged from 0.4.2.
+
 ## Agent tools in 0.4.2
 
 The [performance report](performance.md) compares navigation on a real source tree and two generated projects. It also compares 30 paired read, edit and lookup cycles with the installed 0.4.1 binary. After each cycle the harness read back the expected file digest and lines.

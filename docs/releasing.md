@@ -52,8 +52,10 @@ A verified bundle contains the Rust binaries, UI, native policy, runtime, update
 | Worker binary | Wait for idle, stop the worker, switch, run checks and resume. |
 | Runtime or provider set | Wait for idle. Stop the worker and T3. Checkpoint the T3 profile before a pin change. Apply policies, start services, check tool versions, socket responses and readable activity state. |
 | Host reboot required | Record the boot ID. Check for idle again. A new boot consumes the request, preventing a reboot loop. |
-| Default development profile | The signed list in `os/native/development.txt` is installed on first bootstrapping. An upgrade stages missing packages. Daily checks resolve Ubuntu updates independently of GitHub availability and apply them only at idle. |
+| Default development profile | The signed list in `os/native/development.txt` is installed on first bootstrapping. An upgrade stages missing packages. If a required package is missing, the manager runs the full installation at idle even when the new release changes only a binary. Daily checks resolve Ubuntu updates independently of GitHub availability and apply them only at idle. |
 | Host security and Firefox ESR | Ubuntu’s daily timers use the host security sources and the limited Mozilla source. Agent OS defers automatic restart until activity checks pass. |
+
+After a worker or console switch, the manager reads installed package versions from dpkg and publishes them with the new release number. It discards package plans from older releases. A failed inventory query leaves the verified release available and the next channel check retries the query.
 
 The package planner checks signed Ubuntu origins, explicit versions, holds, dependencies and the complete simulated transaction. Before invoking APT offline, it verifies the same plan and all archive digests again. It rejects removals and downgrades. If package state drifts during staging, check the journal and request a new plan. APT package changes have their own recovery procedure and are outside the application slot rollback.
 

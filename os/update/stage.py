@@ -12,6 +12,7 @@ from pathlib import Path
 import artifact
 import channel
 import slots
+import toolchain
 from common import CURRENT, DATA, PENDING, RELEASES, load, report, save, sync_dir
 
 LEDGER = DATA / "highest.json"
@@ -49,7 +50,11 @@ def equal_files(a: Path, b: Path) -> bool:
 
 
 def kind(root: Path, active: Path = CURRENT) -> str:
-    if not active.exists() or not equal_files(root / "os", active / "os"):
+    if (
+        not active.exists()
+        or not equal_files(root / "os", active / "os")
+        or toolchain.needs_provisioning(root)
+    ):
         return "runtime"
     if not equal_files(root / "bin/aos-worker", active / "bin/aos-worker"):
         return "worker"

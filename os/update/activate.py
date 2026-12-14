@@ -12,6 +12,7 @@ import health
 import idle
 import slots
 import stage
+import toolchain
 from common import (
     BASE,
     BOOT,
@@ -125,6 +126,13 @@ def recover(*, booting: bool = False) -> None:
 
 def finish(tx: dict) -> None:
     subprocess.run([CURRENT / "os/update/promote"], check=True, timeout=60)
+    if tx.get("kind") in ("worker", "live"):
+        try:
+            toolchain.binary_upgrade(CURRENT)
+        except (OSError, RuntimeError, ValueError, subprocess.SubprocessError):
+            # A temporary dpkg query failure must not block a healthy boot.
+            # The next channel check refreshes mismatched inventory versions.
+            print("Development inventory unavailable. Retrying at the next check.")
     if tx["reboot"]:
         save(REBOOT, {"boot": tx["boot"]})
     save(DATA / "active.json", {"current": tx["new"], "previous": tx.get("old")})

@@ -13,7 +13,9 @@ import common
 import gate
 import idle
 import main
+import packages
 import stage
+import toolchain
 
 
 class Maintenance(unittest.TestCase):
@@ -54,6 +56,80 @@ class Maintenance(unittest.TestCase):
         self.service = self.enterContext(patch.object(gate, "service"))
         self.enterContext(patch.object(activate, "service", self.service))
         self.enterContext(patch.object(activate.os, "sync"))
+
+    def native_profile(self):
+        base = self.slot.parent.parent
+        native = self.slot / "os/native"
+        native.mkdir(parents=True)
+        (native / "development.txt").write_text("tmux\n")
+        (base / "owner").touch()
+        common.save(self.slot / "metadata.json", {"sequence": 87, "version": "0.4.2"})
+        paths = {"CURRENT": self.slot, "CONFIG": base, "PROFILE": base / "inventory"}
+        self.enterContext(patch.multiple(common, **paths, DATA=base))
+        self.enterContext(
+            patch.multiple(toolchain, **paths, REQUIRED=base / "required", PENDING=base / "daily")
+        )
+        self.enterContext(
+            patch.multiple(activate, CURRENT=self.slot, TRANSACTION=base / "transaction")
+        )
+        self.enterContext(patch.object(activate.subprocess, "run"))
+        self.enterContext(patch.object(activate.slots, "prune"))
+
+    def test_verified_binary_updates_refresh_the_inventory_without_reusing_old_plans(self):
+        self.native_profile()
+        with patch.object(packages, "installed", return_value={"tmux": "3.4-2"}) as inspect:
+            for kind in ("worker", "live"):
+                with self.subTest(kind=kind):
+                    common.save(toolchain.PROFILE, {"sequence": 86, "versions": {"tmux": "3.4-1"}})
+                    common.save(toolchain.PENDING, {"sequence": 86, "plan": {"targets": ["old"]}})
+                    tx = {"new": 87, "old": 86, "reboot": False, "kind": kind}
+                    activate.finish(tx)
+                    self.assertFalse(toolchain.PENDING.exists())
+                    self.assertEqual(common.load(common.STATUS)["development"]["installed"], 1)
+                    state = common.load(toolchain.PROFILE)
+                    self.assertEqual(state["sequence"], 87)
+                    self.assertEqual(state["versions"], {"tmux": "3.4-2"})
+                    self.assertTrue(toolchain.due(500, state))
+                    common.save(toolchain.PENDING, {"sequence": 87})
+                    activate.finish(tx)
+                    self.assertTrue(toolchain.PENDING.is_file())
+            self.assertEqual(inspect.call_count, 2)
+
+    def test_failed_inventory_read_keeps_a_verified_release_bootable_and_retries(self):
+        self.native_profile()
+        common.save(activate.TRANSACTION, {"phase": "verified"})
+        common.save(toolchain.PROFILE, {"sequence": 86, "versions": {"tmux": "old"}})
+        with (
+            patch.object(packages, "installed", side_effect=RuntimeError("busy")),
+            patch("builtins.print"),
+        ):
+            activate.finish({"new": 87, "old": 86, "kind": "worker", "reboot": False})
+        self.assertFalse(activate.TRANSACTION.exists())
+        self.assertEqual(common.load(common.STATUS)["status"], "Active")
+        self.assertIsNone(common.load(common.STATUS)["development"])
+        with (
+            patch.object(packages, "installed", return_value={"tmux": "3.4"}),
+            patch.object(packages, "prepare", return_value={"targets": []}),
+        ):
+            toolchain.refresh()
+        self.assertEqual(common.load(toolchain.PROFILE)["sequence"], 87)
+        self.assertEqual(common.load(toolchain.PROFILE)["status"], "Up to date")
+
+    def test_a_missing_required_tool_forces_provisioning_on_an_unchanged_runtime(self):
+        self.native_profile()
+        (self.slot / "bin").mkdir()
+        (self.slot / "bin/aos-worker").touch()
+        common.save(toolchain.REQUIRED, {"sequence": 86})
+        self.assertEqual(stage.kind(self.slot, self.slot), "live")
+        with (
+            patch.object(packages, "installed", return_value={}),
+            patch.object(packages, "prepare", return_value={"targets": ["tmux"]}),
+        ):
+            toolchain.provision(self.slot, prepare=True)
+        self.assertEqual(stage.kind(self.slot, self.slot), "runtime")
+        with patch.object(packages, "installed", return_value={"tmux": "3.4-2"}):
+            toolchain.provision(self.slot, prepare=True)
+        self.assertEqual(stage.kind(self.slot, self.slot), "live")
 
     def test_expired_slot_releases_admission_preserving_the_rollback_floor(self):
         signed = {"sequence": 87, "expires": int(time.time()) - 1}
