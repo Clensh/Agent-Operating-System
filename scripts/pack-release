@@ -59,7 +59,8 @@ def create(
     path = folder / artifact.MANIFEST
     path.write_text(json.dumps(meta, sort_keys=True, indent=2) + "\n")
     subprocess.run(
-        ["ssh-keygen", "-Y", "sign", "-q", "-f", str(key), "-n", "agent-os-v1", str(path)], check=True
+        ["ssh-keygen", "-Y", "sign", "-q", "-f", str(key), "-n", "agent-os-v1", str(path)],
+        check=True,
     )
     print(f"Signed {version} · sequence {sequence} · {meta['size']} bytes")
 
@@ -72,9 +73,20 @@ if __name__ == "__main__":
     parser.add_argument("--reboot", action="store_true")
     args = parser.parse_args()
     version = tomllib.loads((ROOT / "Cargo.toml").read_text())["package"]["version"]
-    revision = subprocess.check_output(["git", "-C", str(ROOT), "rev-parse", "HEAD"], text=True).strip()
+    revision = subprocess.check_output(
+        ["git", "-C", str(ROOT), "rev-parse", "HEAD"], text=True
+    ).strip()
     if (ROOT / ".build/release.commit").read_text().strip() != revision:
         parser.error("assemble the current checkout before signing")
+    # Keep networked advisory checks out of the fast test loop. A failed
+    # audit, unavailable database or missing tool must block release signing.
+    subprocess.run(["cargo", "deny", "--locked", "check", "advisories"], cwd=ROOT, check=True)
     create(
-        ROOT / ".build/release", args.output, args.key, revision, args.sequence, version, args.reboot
+        ROOT / ".build/release",
+        args.output,
+        args.key,
+        revision,
+        args.sequence,
+        version,
+        args.reboot,
     )
