@@ -1,31 +1,23 @@
 //! Small, read-only tools shared between stdio MCP and the command line.
 mod batch;
+mod catalog;
+use catalog::Need;
 mod query;
 mod schema;
 use crate::project::Index;
 use crate::project::watch::Monitor;
 use anyhow::{Context, Result};
 use query::{lines, query};
-pub use schema::definitions;
+pub use schema::{definition, definitions};
 use serde_json::Value;
 use std::path::PathBuf;
 
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-enum Need {
-    None,
-    Files,
-    Project,
+pub fn descriptions() -> impl Iterator<Item = (&'static str, &'static str)> {
+    catalog::TOOLS.iter().map(|t| (t.name, t.description))
 }
 
 fn need(tool: &str) -> Need {
-    match tool {
-        "read_excerpt" | "read_ranges" | "file_outline" | "git_line_history" => Need::Files,
-        "project_map" | "directory_tree" | "find_files" | "search_code" | "find_symbols"
-        | "find_references" | "trace_symbols" | "file_context" | "file_dependencies"
-        | "find_duplicates" | "change_impact" | "verification_plan" | "project_packages"
-        | "build_diagnostics" | "workspace_storage" => Need::Project,
-        _ => Need::None,
-    }
+    catalog::lookup(tool).map_or(Need::Standalone, |t| t.need)
 }
 
 #[derive(Default)]

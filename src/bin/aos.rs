@@ -38,23 +38,13 @@ fn main() -> Result<()> {
         "resources" => ("host_resources", json!({})),
         "capabilities" => ("workspace_capabilities", json!({})),
         "tools" => {
-            let schemas = agent_os::tools::definitions();
             let list = if let Some(name) = args.next() {
                 ensure!(args.next().is_none(), "expected aos tools [TOOL]");
-                schemas
-                    .into_iter()
-                    .find(|row| row["name"] == name)
-                    .context("unknown tool, see aos tools")?
+                agent_os::tools::definition(&name).context("unknown tool, see aos tools")?
             } else {
                 serde_json::Value::Object(
-                    schemas
-                        .into_iter()
-                        .map(|mut row| {
-                            (
-                                row["name"].as_str().expect("tool name").into(),
-                                row["description"].take(),
-                            )
-                        })
+                    agent_os::tools::descriptions()
+                        .map(|(name, description)| (name.to_owned(), description.into()))
                         .collect(),
                 )
             };

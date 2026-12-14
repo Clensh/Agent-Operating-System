@@ -85,7 +85,7 @@ pub fn capabilities(root: &Path) -> Value {
     let paths = Paths::from_env();
     json!({
         "version": VERSION, "commands": commands, "checks":checks, "build_slots":slots(&metrics), "local":super::Budget::local(),
-        "read_tools":crate::tools::definitions().iter().map(|d|&d["name"]).collect::<Vec<_>>(),
+        "read_tools":crate::tools::descriptions().map(|(name,_)|name).collect::<Vec<_>>(),
         "desktop":paths.desktop_state(), "queue":paths.run.join("wakeup.sock").exists(),
         "maintenance": paths.draining(),
         "updates": paths.update_details().ok(),

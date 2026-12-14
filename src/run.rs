@@ -62,6 +62,10 @@ impl Plan {
     fn validate(&self, root: &Path) -> Result<Vec<Vec<usize>>> {
         ensure!((1..=24).contains(&self.steps.len()), "expected 1–24 steps");
         ensure!(
+            (1..=1200000).contains(&self.timeout_ms.unwrap_or(120000)),
+            "invalid plan timeout"
+        );
+        ensure!(
             (1..=8).contains(&self.parallelism.unwrap_or(1)),
             "parallelism must be 1–8"
         );
@@ -119,14 +123,18 @@ async fn execute(root: &Path, s: &Step, index: usize, deadline: Instant) -> (usi
     (index, data)
 }
 
-async fn schedule(plan: &Plan, root: &Path, preview: bool) -> Result<Value> {
+/// One-way boundary for MCP. Validation and budgeting have no process
+/// handles, executor, or caller-controlled option to enable execution.
+pub(crate) fn preview(root: &Path, input: Value) -> Result<Value> {
+    let plan: Plan = serde_json::from_value(input)?;
+    let deps = plan.validate(root)?;
+    Pool::new(&plan, Budget::local())?.preview(&deps)
+}
+
+async fn schedule(plan: &Plan, root: &Path) -> Result<Value> {
     let deps = plan.validate(root)?;
     let total = plan.timeout_ms.unwrap_or(120000);
-    ensure!((1..=1200000).contains(&total), "invalid plan timeout");
     let mut pool = Pool::new(plan, Budget::local())?;
-    if preview {
-        return pool.preview(&deps);
-    }
     let begin = Instant::now();
     let mut sample = begin;
     let mut peak = 0;
@@ -175,9 +183,13 @@ async fn schedule(plan: &Plan, root: &Path, preview: bool) -> Result<Value> {
     )
 }
 
-pub fn terminal(input: Value, preview: bool) -> Result<()> {
-    let plan: Plan = serde_json::from_value(input)?;
+pub fn terminal(input: Value, dry_run: bool) -> Result<()> {
     let root = std::env::current_dir()?;
+    if dry_run {
+        println!("{}", preview(&root, input)?);
+        return Ok(());
+    }
+    let plan: Plan = serde_json::from_value(input)?;
     let result = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()?
@@ -186,16 +198,13 @@ pub fn terminal(input: Value, preview: bool) -> Result<()> {
             let mut terminate = signal(SignalKind::terminate())?;
             let mut hangup = signal(SignalKind::hangup())?;
             tokio::select! {
-                result=schedule(&plan,&root,preview)=>result,
+                result=schedule(&plan,&root)=>result,
                 _=interrupt.recv()=>anyhow::bail!("plan interrupted"),
                 _=terminate.recv()=>anyhow::bail!("plan terminated"),
                 _=hangup.recv()=>anyhow::bail!("terminal disconnected"),
             }
         })?;
     println!("{result}");
-    ensure!(
-        preview || result["ok"] == true,
-        "one or more steps did not pass"
-    );
+    ensure!(result["ok"] == true, "one or more steps did not pass");
     Ok(())
 }

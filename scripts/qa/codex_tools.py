@@ -43,6 +43,15 @@ def exercise(root, call):
     assert health["workspace_free_bytes"] > 0 and health["cpu_cores"] >= 1
     env = call("workspace_capabilities")
     assert "git" in env["commands"]["source"] and "batch" in env["read_tools"]
+    never = root / "no-execution"
+    forecast = call(
+        "plan_commands",
+        steps=[
+            {"id": "compile", "argv": ["touch", never.name]},
+            {"id": "test", "argv": ["true"], "after": ["compile"]},
+        ],
+    )
+    assert forecast["waves"] == [["compile"], ["test"]] and not never.exists()
     pack = call(
         "batch",
         calls=[

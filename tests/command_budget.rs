@@ -38,6 +38,16 @@ fn discovery_and_generic_calls_expose_read_only_tools_only() {
     let read = command(dir.path(), "call", &["host_resources"], json!({}));
     let answer: Value = serde_json::from_slice(&read.stdout).unwrap();
     assert!(answer["cpu_cores"].as_u64().unwrap() >= 1);
+    let mut request = json!({"steps":[{"id":"a","argv":["touch","actual"]}]});
+    let forecast = command(dir.path(), "call", &["plan_commands"], request.clone());
+    let dry: Value = serde_json::from_slice(&forecast.stdout).unwrap();
+    assert_eq!(dry["waves"], json!([["a"]]));
+    request["apply"] = json!(true);
+    assert!(
+        !command(dir.path(), "call", &["plan_commands"], request)
+            .status
+            .success()
+    );
     let attempted = command(
         dir.path(),
         "call",

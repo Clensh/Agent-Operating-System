@@ -1,6 +1,10 @@
 //! One inventory lookup per batch. Bound fan-out and response size even when
 //! several tool calls would each fill a context window.
-use super::{Need, Toolset, need, query};
+use super::{
+    Need, Toolset,
+    catalog::{self, Work},
+    need, query,
+};
 mod search;
 use crate::project::Index;
 use anyhow::{Result, bail, ensure};
@@ -31,11 +35,8 @@ fn empty() -> Value {
     json!({})
 }
 
-fn cheap(tool: &str) -> bool {
-    matches!(
-        tool,
-        "project_map" | "directory_tree" | "read_excerpt" | "read_ranges" | "find_files"
-    )
+fn work(tool: &str) -> Work {
+    catalog::lookup(tool).map_or(Work::Normal, |t| t.work)
 }
 
 fn page(result: Result<Value>) -> Value {
@@ -68,13 +69,13 @@ impl Toolset {
             .iter()
             .map(|c| need(&c.tool))
             .max()
-            .unwrap_or(Need::None);
+            .unwrap_or(Need::Standalone);
         let paths: Vec<_> = calls
             .iter()
             .filter(|c| need(&c.tool) == Need::Files)
             .filter_map(|c| c.arguments["path"].as_str())
             .collect();
-        let index = (scope != Need::None).then(|| {
+        let index = (scope != Need::Standalone).then(|| {
             self.snapshot(refresh, (scope == Need::Files).then_some(paths.as_slice()))
                 .map_err(|e| e.to_string())
         });
@@ -116,22 +117,10 @@ impl Toolset {
             _ => 0,
         };
         let remaining: Vec<_> = (0..pages.len()).filter(|&i| pages[i].is_null()).collect();
-        let simple = |&i: &usize| cheap(&unique[i].tool);
+        let simple = |&i: &usize| work(&unique[i].tool) == Work::Inline;
         // Large scans parallelize their own file reads. Never multiply
         // their reader pools by the number of simultaneous tool calls.
-        let scan = |&i: &usize| {
-            matches!(
-                unique[i].tool.as_str(),
-                "search_code"
-                    | "find_references"
-                    | "find_symbols"
-                    | "trace_symbols"
-                    | "verification_plan"
-                    | "workspace_storage"
-                    | "change_impact"
-                    | "find_duplicates"
-            )
-        };
+        let scan = |&i: &usize| work(&unique[i].tool) == Work::Scan;
         let parallel =
             if remaining.len() <= 1 || remaining.iter().all(simple) || remaining.iter().any(scan) {
                 1
