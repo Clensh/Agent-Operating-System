@@ -9,6 +9,7 @@ async fn device_login_forwards_only_a_valid_code_and_registers_https_once() {
     fs::write(&gh, r#"#!/bin/sh
 set -eu
 test -z "${GITHUB_TOKEN:-}${GH_TOKEN:-}"
+if [ "$(uname -s)" = Linux ]; then test -n "${DBUS_SESSION_BUS_ADDRESS:-}"; fi
 case "$1 $2" in
   'auth status') test -f signed-in;;
   'auth login')

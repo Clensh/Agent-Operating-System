@@ -66,6 +66,16 @@ impl Client<'_> {
             .stdout(Stdio::null())
             .stderr(Stdio::null())
             .kill_on_drop(true);
+        // Without an explicit address a headless keyring lookup can autostart
+        // a D-Bus daemon that survives the login and keeps maintenance busy.
+        #[cfg(target_os = "linux")]
+        {
+            let bus = env::var("DBUS_SESSION_BUS_ADDRESS")
+                .ok()
+                .filter(|s| s.starts_with("unix:") && !s.contains(';'))
+                .unwrap_or_else(|| "unix:path=/run/agent-os-user/bus".into());
+            child.env("DBUS_SESSION_BUS_ADDRESS", bus);
+        }
         child
     }
 
