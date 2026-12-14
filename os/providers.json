@@ -3,18 +3,24 @@
     "version": "0.1.16",
     "url": "https://github.com/pingdotgg/t3code/releases/download/v0.1.16/t3-0.1.16-linux-x64.tar.gz",
     "sha256": "f1ba7ef3a640126cfdffd328e2ddbc3d634aa251189889f10b2242a481d413ca",
-    "entry": "t3"
+    "entry": "t3",
+    "tree_sha256": "5b67817ad5586ffecbafb2a452ac48d0f2effc8f3d4bdfa38b58240eca02cfe1",
+    "staging_bytes": 757548409
   },
   "codex": {
     "version": "0.177.4",
     "url": "https://registry.npmjs.org/@openai/codex/-/codex-0.177.4-linux-x64.tgz",
     "sha512": "DRvCCqRt4krDATyxcEYVHHniCshGkSlDOAyZXp0APe1y9F3ZFlDnNKZSnGVtQVUPhjR/h5t4GeT8jCp/kUnfFw==",
-    "entry": "vendor/x86_64-unknown-linux-musl/bin/codex"
+    "entry": "vendor/x86_64-unknown-linux-musl/bin/codex",
+    "tree_sha256": "bcd41600b8da8d82f9116a4f7ac2ad1ee4b9350b79e43000cc80d8f330a9c71d",
+    "staging_bytes": 576277510
   },
   "claude": {
     "version": "2.1.346",
     "url": "https://registry.npmjs.org/@anthropic-ai/claude-code-linux-x64/-/claude-code-linux-x64-2.1.346.tgz",
     "sha512": "Q6rFxBhRL4snF1iEsAVkDXGYQbSEDjgkbDmmtCBhFHYt1N3v0k7AB0R6MZFbqkUBvRclX5RD9lDNfYMqrPrM8w==",
-    "entry": "claude"
+    "entry": "claude",
+    "tree_sha256": "134dca906efaf0a0a5b384bf9580028480b008711913946f2231643d5cc8cf51",
+    "staging_bytes": 460665495
   }
 }

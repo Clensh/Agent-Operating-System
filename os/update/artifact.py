@@ -24,6 +24,9 @@ MAX_LIFETIME = 120 * 24 * 3600
 
 
 def fetch(url: str, path: Path, limit: int) -> None:
+    if not url.startswith("https://") or not 1 <= limit <= 1_500_000_000:
+        raise ValueError("invalid download parameters")
+    duration = 20 if limit <= 16384 else 450 if limit > 400_000_000 else 180
     subprocess.run(
         [
             "curl",
@@ -41,17 +44,18 @@ def fetch(url: str, path: Path, limit: int) -> None:
             "--connect-timeout",
             "12",
             "--max-time",
-            "180",
+            str(duration),
             "--retry",
             "2",
             "--max-filesize",
             str(limit),
             "--output",
             str(path),
+            "--",
             url,
         ],
         check=True,
-        timeout=570,
+        timeout=duration * 3 + 30,
     )
     if not path.is_file() or path.stat().st_size > limit:
         raise ValueError("unexpected download size")
@@ -59,6 +63,18 @@ def fetch(url: str, path: Path, limit: int) -> None:
 
 def validate(meta: dict, now: int) -> None:
     expected = {"schema": 1, "repo": REPOSITORY, "channel": CHANNEL, "target": "linux-x86_64"}
+    fields = expected.keys() | {
+        "commit",
+        "version",
+        "sequence",
+        "size",
+        "sha256",
+        "issued",
+        "expires",
+        "reboot",
+    }
+    if not isinstance(meta, dict) or set(meta) != fields:
+        raise ValueError("unexpected signed metadata fields")
     if any(meta.get(k) != v for k, v in expected.items()) or type(meta["schema"]) is not int:
         raise ValueError("release target mismatch")
     if any(type(meta.get(k)) is not int for k in ("sequence", "size", "issued", "expires")):
@@ -78,6 +94,13 @@ def validate(meta: dict, now: int) -> None:
     for field, length in (("commit", 40), ("sha256", 64)):
         if not re.fullmatch(rf"[0-9a-f]{{{length}}}", meta[field]):
             raise ValueError("malformed release digest")
+
+
+def unique_fields(pairs):
+    result = dict(pairs)
+    if len(result) != len(pairs):
+        raise ValueError("duplicate signed metadata field")
+    return result
 
 
 def verify(directory: Path, trust: Path = TRUST) -> dict:
@@ -105,7 +128,7 @@ def verify(directory: Path, trust: Path = TRUST) -> dict:
         check=True,
         timeout=5,
     )
-    meta = json.loads(body)
+    meta = json.loads(body, object_pairs_hook=unique_fields)
     validate(meta, int(time.time()))
     return meta
 

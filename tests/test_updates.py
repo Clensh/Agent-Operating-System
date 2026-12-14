@@ -80,6 +80,7 @@ class Updates(unittest.TestCase):
     def test_wrong_target_expiration_and_policies_are_rejected(self):
         now = int(time.time())
         for data in [
+            {"extra": "arbitrary"},
             {"target": "linux-arm64"},
             {"channel": "preview"},
             {"expires": now},

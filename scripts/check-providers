@@ -8,12 +8,18 @@ sign a newly discovered binary from this command.
 import argparse
 import base64
 import concurrent.futures
+import gzip
+import io
 import json
 import re
+import sys
 import urllib.request
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "scripts"))
+from qa import compilers
+
 NPM = "https://registry.npmjs.org/"
 NODE_DIST = "https://nodejs.org/dist/"
 
@@ -24,6 +30,9 @@ def fetch(url: str) -> bytes:
         if not stream.url.startswith("https://"):
             raise ValueError("untrusted redirect")
         body = stream.read(2_000_001)
+    if body.startswith(b"\x1f\x8b"):
+        with gzip.GzipFile(fileobj=io.BytesIO(body)) as compressed:
+            body = compressed.read(2_000_001)
     if len(body) > 2_000_000:
         raise ValueError("release metadata too large")
     return body
@@ -62,6 +71,12 @@ def npm(package: str) -> dict:
     data = read(url + "latest")
     version = stable(data["version"])
     revision = version
+    if package == "pnpm":
+        # The platform package's own dist-tag can lag the main package.
+        package = "@pnpm/exe.linux-x64"
+        if data["name"] != "pnpm" or data["optionalDependencies"][package] != version:
+            raise ValueError("unexpected pnpm platform package")
+        data = read(NPM + package.replace("/", "%2F") + "/" + version)
     if package == "@openai/codex":
         revision = version + "-linux-x64"
         if (
@@ -111,6 +126,12 @@ TOOLS = {
     "uv": (github, "astral-sh/uv", "uv-x86_64-unknown-linux-gnu.tar.gz", ""),
     "novnc": (npm, "@novnc/novnc"),
     "node": (node, 26),
+    "tsc": (npm, "@typescript/typescript-linux-x64"),
+    "esbuild": (npm, "@esbuild/linux-x64"),
+    "yarn": (npm, "@yarnpkg/cli-dist"),
+    "pnpm": (npm, "pnpm"),
+    "zig": (compilers.zig, read),
+    "swift": (compilers.swift, read),
 }
 
 
@@ -133,6 +154,15 @@ def main():
         current = proposed[name]
         old = tuple(map(int, pin["version"].split(".")))
         new = tuple(map(int, current["version"].split(".")))
+        if new == old:
+            if name == "swift":
+                # The Swift release index publishes a detached PGP signature.
+                current["sha256"] = pin["sha256"]
+            for key in ("tree_sha256", "staging_bytes"):
+                if key in pin:
+                    current[key] = pin[key]
+        elif new > old and name in ("swift", "zig") and args.candidate:
+            compilers.authenticate(name, current)
         if new < old or (new == old and pin != current):
             raise ValueError(
                 f"{name} upstream metadata contradicts an existing pin. Investigate before signing."

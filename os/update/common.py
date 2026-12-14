@@ -19,6 +19,7 @@ TRANSACTION = DATA / "transaction.json"
 TRUST = CONFIG / "release-signers"
 DRAIN = CONFIG / "drain"
 STATUS = CONFIG / "update.json"
+PROFILE = CONFIG / "development.json"
 REBOOT = DATA / "needs-reboot"
 BOOT = Path("/proc/sys/kernel/random/boot_id")
 CHANNEL = "stable"
@@ -58,25 +59,78 @@ def load(file: Path) -> dict:
         return {}
 
 
+def optional_state(file: Path) -> dict:
+    """Best-effort cache and display data only. Never use for activation decisions."""
+    try:
+        value = load(file)
+        return value if isinstance(value, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
 def clear(file: Path) -> None:
     file.unlink(missing_ok=True)
     sync_dir(file.parent)
 
 
-def report(status: str, detail: str, *, checked: bool = False) -> None:
-    current = load(STATUS)
-    pending = load(PENDING)
-    save(
-        STATUS,
-        {
-            "channel": CHANNEL,
-            "status": status,
-            "detail": detail,
-            "checked": int(time.time()) if checked else current.get("checked"),
-            "pending": pending.get("version"),
-        },
-        0o644,
+def versions(slot: Path) -> dict:
+    entries = optional_state(slot / "os/providers.json") | optional_state(
+        slot / "os/runtime/tools.json"
     )
+    result = {}
+    for name, pin in entries.items():
+        if isinstance(pin, dict) and isinstance(pin.get("version"), str):
+            result[name] = pin["version"]
+            if name == "node" and isinstance(pin.get("npm"), str):
+                result["npm"] = pin["npm"]
+    return result
+
+
+def report(status: str, detail: str, *, checked: bool = False) -> None:
+    current = optional_state(STATUS)
+    pending = optional_state(PENDING)
+    active_slot = optional_state(CURRENT / "metadata.json")
+    profile = optional_state(PROFILE)
+    if profile.get("sequence") != active_slot.get("sequence"):
+        profile = {}
+    if profile and not (
+        isinstance(profile.get("versions"), dict)
+        and isinstance(profile.get("changes"), dict)
+        and isinstance(profile.get("held"), list)
+    ):
+        profile = {}
+    installed = versions(CURRENT)
+    changes = {}
+    if pending and type(pending.get("sequence")) is int:
+        for name, version in versions(RELEASES / str(pending["sequence"])).items():
+            if installed.get(name) != version:
+                changes[name] = version
+    value = {
+        "channel": CHANNEL,
+        "status": status,
+        "detail": detail,
+        "checked": int(time.time()) if checked else current.get("checked"),
+        "pending": pending.get("version"),
+        "activation": pending.get("activation"),
+        "reboot": pending.get("reboot", False),
+        "attempted": optional_state(DATA / "last-check.json").get("at"),
+        "sequence": active_slot.get("sequence"),
+        "version": active_slot.get("version"),
+        "commit": active_slot.get("commit"),
+        "components": installed,
+        "changes": changes,
+        "development": {
+            "status": profile.get("status"),
+            "checked": profile.get("checked"),
+            "installed": len(profile.get("versions") or {}),
+            "pending": len(profile.get("changes") or {}),
+            "held": len(profile.get("held") or []),
+        }
+        if profile
+        else None,
+    }
+    if value != current:
+        save(STATUS, value, 0o644)
 
 
 def service(*args: str, timeout: int = 80) -> None:

@@ -2,30 +2,14 @@
 
 from __future__ import annotations
 
-import hashlib
-import json
 import re
 import shutil
-import stat
 from pathlib import Path
 
 from common import BASE, RELEASES, load
+from integrity import fingerprint
 
-
-def fingerprint(slot: Path) -> str:
-    """Bind names, modes and contents to the result of verified extraction."""
-    digest = hashlib.sha256()
-    for path in sorted(slot.rglob("*")):
-        mode = path.lstat().st_mode
-        if stat.S_ISDIR(mode):
-            continue
-        if not stat.S_ISREG(mode) or mode & 0o022:
-            raise ValueError("unexpected file type or writable release file")
-        with path.open("rb") as stream:
-            sha = hashlib.file_digest(stream, "sha256").hexdigest()
-        record = [str(path.relative_to(slot)), stat.S_IMODE(mode), sha]
-        digest.update(json.dumps(record, separators=(",", ":")).encode())
-    return digest.hexdigest()
+__all__ = ["fingerprint", "in_use", "prune"]
 
 
 def in_use() -> set[Path]:
@@ -60,7 +44,23 @@ def prune(
         versions = {
             tools / f"{name}-{pin['version']}"
             for name, pin in pins.items()
-            if name in {"t3", "codex", "claude", "gh", "git-lfs", "uv", "novnc", "node"}
+            if name
+            in {
+                "t3",
+                "codex",
+                "claude",
+                "gh",
+                "git-lfs",
+                "uv",
+                "novnc",
+                "node",
+                "tsc",
+                "pnpm",
+                "yarn",
+                "esbuild",
+                "zig",
+                "swift",
+            }
             and re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", pin["version"])
         }
         if slot in keep or int(slot.name) >= previous:

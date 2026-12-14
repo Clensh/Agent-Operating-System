@@ -55,6 +55,26 @@ if c.DRAIN.exists() or c.PENDING.exists() or c.TRANSACTION.exists() or c.REBOOT.
     sys.exit("Maintenance pending. Retry health probes after activation.")
 health.healthy(meta["version"])
 health.validate_providers()
+if (c.CURRENT / "os/runtime/sdk_bundle.py").exists():
+    sys.path.insert(0,str(c.CURRENT / "os/runtime"))
+    import providers
+    import packages
+    import toolchain
+    if toolchain.PENDING.exists():
+        sys.exit("Development package maintenance pending. Retry after activation.")
+    names=packages.names(c.CURRENT)
+    profile=c.load(c.PROFILE)
+    versions=packages.installed(names)
+    if versions.keys()!=set(names) or profile.get("sequence")!=meta["sequence"]:
+        sys.exit("Incomplete development profile or release mismatch")
+    extras=["firefox-esr", "unattended-upgrades"]
+    if packages.installed(extras).keys()!=set(extras):
+        sys.exit("Missing browser or daily security updater")
+    for timer in ("apt-daily.timer", "apt-daily-upgrade.timer"):
+        c.service("is-active","--quiet",timer)
+    print(f"Verified {len(versions)} Ubuntu development packages and daily package timers.")
+    pinned=providers.prepare(c.CURRENT / "os/providers.json",Path("/"),offline=True)
+    print(f"Verified the installed files for {len(pinned)} pinned components.")
 summary=json.loads(c.run_agent("/usr/local/bin/aos","activity"))
 for label,count in summary.items():
     print(label,count)

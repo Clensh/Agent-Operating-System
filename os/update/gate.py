@@ -35,7 +35,7 @@ def recover(*, booting: bool = False) -> bool:
     if booting or idle.shutdown_pending():
         return True
     defer()
-    report("Deferred", "Restart interrupted. Checking for idle again.")
+    report("Deferred", "Maintenance interrupted. Checking for idle again.")
     return True
 
 

@@ -10,6 +10,7 @@ import time
 from pathlib import Path
 
 import artifact
+import channel
 import slots
 from common import CURRENT, DATA, PENDING, RELEASES, load, report, save, sync_dir
 
@@ -30,6 +31,8 @@ def components(root: Path, prepare: bool) -> None:
     ]
     if prepare:
         argv.append("--prepare-only")
+    elif (root / "os/runtime/sdk_bundle.py").exists():
+        argv.append("--activate-only")
     subprocess.run(argv, check=True, timeout=1700)
 
 
@@ -54,10 +57,7 @@ def kind(root: Path, active: Path = CURRENT) -> str:
 
 
 def stage(directory: Path, *, remote: bool = False) -> dict | None:
-    if remote:
-        for name in (artifact.MANIFEST, artifact.SIGNATURE):
-            artifact.fetch(f"{artifact.RELEASES_URL}/latest/download/{name}", directory / name, 16384)
-    meta = artifact.verify(directory)
+    meta = channel.fetch(directory) if remote else artifact.verify(directory)
     ledger = load(LEDGER)
     if not artifact.newer(meta, ledger):
         if (DATA / f"failed-{meta['sequence']}").exists():
@@ -66,9 +66,14 @@ def stage(directory: Path, *, remote: bool = False) -> dict | None:
                 "The last activation failed. Waiting for a newer signed build.",
                 checked=True,
             )
-        elif not PENDING.exists():
+        elif PENDING.exists():
+            report("Staged", "Verified and ready. Waiting for safe activation.", checked=True)
+        elif load(CURRENT / "metadata.json") == meta:
             report("Up to date", "Running the latest verified stable release.", checked=True)
+        else:
+            raise ValueError("the active release does not match the verified channel")
         return None
+    report("Preparing", "Verifying the release and its pinned tools.")
     space()
     file = directory / artifact.BUNDLE
     if remote:
@@ -93,7 +98,10 @@ def stage(directory: Path, *, remote: bool = False) -> dict | None:
     space()
     os.sync()
     pending = dict(
-        meta, activation=kind(target), staged=int(time.time()), fingerprint=slots.fingerprint(target)
+        meta,
+        activation=kind(target),
+        staged=int(time.time()),
+        fingerprint=slots.fingerprint(target),
     )
     save(PENDING, pending)
     save(LEDGER, meta)

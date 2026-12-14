@@ -3,31 +3,89 @@
     "version": "2.107.0",
     "url": "https://github.com/cli/cli/releases/download/v2.107.0/gh_2.107.0_linux_amd64.tar.gz",
     "sha256": "3ff57ee1d323cf8ccb836f8fa4e59b9490aec0ebf596478e90f2ddd796bbb270",
-    "entry": "bin/gh"
+    "entry": "bin/gh",
+    "tree_sha256": "b996e49b1cb30a5d5308bb1a3123ee0f6b7501cf5ad7aa1c6a793d3f9740cc45",
+    "staging_bytes": 58332268
   },
   "git-lfs": {
     "version": "3.8.1",
     "url": "https://github.com/git-lfs/git-lfs/releases/download/v3.8.1/git-lfs-linux-amd64-v3.8.1.tar.gz",
     "sha256": "e72cf723a4a660438862282e8aecf3885fc8123e88bfcad534cf6b941a354b75",
-    "entry": "git-lfs"
+    "entry": "git-lfs",
+    "tree_sha256": "988b31069af8e968dfc07d0bd8b93ab0bed52d2951b377f6437de3bd959b4c81",
+    "staging_bytes": 21806999
   },
   "uv": {
     "version": "0.13.15",
     "url": "https://github.com/astral-sh/uv/releases/download/0.13.15/uv-x86_64-unknown-linux-gnu.tar.gz",
     "sha256": "0bfe1e1319fcf977189b2cae1e39de6525f9412714a580b5c6d209d03e7dceab",
-    "entry": "uv"
+    "entry": "uv",
+    "tree_sha256": "10fc9dbccb7f17b942421b5f070a06b39d1b879d89ca5d0ad33a0fc3dcba99e6",
+    "staging_bytes": 57878819
   },
   "novnc": {
     "version": "1.7.0",
     "url": "https://registry.npmjs.org/@novnc/novnc/-/novnc-1.7.0.tgz",
     "sha512": "ucEJOx4T2avIRCleodk7YobZj5O2Ga2AeLfQ69A/yjG9HHba2+PDgwSkN3FttrmG+70ZGx21sElNFouK13RzyA==",
-    "entry": "core/rfb.js"
+    "entry": "core/rfb.js",
+    "tree_sha256": "cf49d50c597d16ada682451f8f14f72d2c5f4d618f7e635f16cbf4e6a363ed58",
+    "staging_bytes": 1109666
   },
   "node": {
     "version": "26.15.0",
     "npm": "11.21.3",
     "url": "https://nodejs.org/dist/v26.15.0/node-v26.15.0-linux-x64.tar.xz",
     "sha256": "8cca2e7a67e8e7d21ba7929638b18c5ad1c77a3229c1105b687dd1522b7c3fc6",
-    "entry": "bin/node"
+    "entry": "bin/node",
+    "tree_sha256": "5f6247bc60c51395a0822d7e8b576c1dac3f2651f23dd25fea07a43d7cb93ab4",
+    "staging_bytes": 285913875
+  },
+  "pnpm": {
+    "version": "12.29.0",
+    "url": "https://registry.npmjs.org/@pnpm/exe.linux-x64/-/exe.linux-x64-12.29.0.tgz",
+    "sha512": "mDruKCmsGUqjfdPn8UuE8f/AyzOnM4jOOcV+biMlUwTZ2JnmZJ2z0Jn0aszNxaMiBR7np8qKvUq+hp+zHYbTQQ==",
+    "entry": "pnpm",
+    "tree_sha256": "7cb04c20dffc5a86702bfc91998f754cc1dbae1246d7f815c3d4288a6eb0a21d",
+    "staging_bytes": 90792794
+  },
+  "yarn": {
+    "version": "4.19.0",
+    "url": "https://registry.npmjs.org/@yarnpkg/cli-dist/-/cli-dist-4.19.0.tgz",
+    "sha512": "jjv4NIPlz974CUxGIdQDuK7mRb1f26BFIdkCkuFcM/64LT9tTRVj7/UqEv9bcB8DKFvtUw680CVo71bEBsHjuA==",
+    "entry": "bin/yarn.js",
+    "tree_sha256": "13162a645bfc297a476ead4229cf3c96cbe7a12abe332777319190cf5d65543a",
+    "staging_bytes": 5043564
+  },
+  "tsc": {
+    "version": "7.0.2",
+    "url": "https://registry.npmjs.org/@typescript/typescript-linux-x64/-/typescript-linux-x64-7.0.2.tgz",
+    "sha512": "EYdf2cNg7rgCWJnxCdJ+F3V39O8ihb37eHAu1LK8oAFizgTQbPOK7zHHXbPt8rX24COqODXeI3sIf0fCXG7H/A==",
+    "entry": "lib/tsc",
+    "tree_sha256": "9761201ae1f4cb565317e04da23028e0169059b24a1f4d469e451fac7f774f9a",
+    "staging_bytes": 38090548
+  },
+  "swift": {
+    "version": "6.4.3",
+    "url": "https://download.swift.org/swift-6.4.3-release/ubuntu2404/swift-6.4.3-RELEASE/swift-6.4.3-RELEASE-ubuntu24.04.tar.gz",
+    "sha256": "9456e95bcbf73849dde44c90e94c6e4f747f72b35f70891eb7ea8562a2aea202",
+    "entry": "usr/bin/swift",
+    "tree_sha256": "3af3186616ddc446b1de32d5d0778e5c5b9ff1bcc59eb2a1fe724723d95b9038",
+    "staging_bytes": 4847149797
+  },
+  "zig": {
+    "version": "0.17.1",
+    "url": "https://ziglang.org/download/0.17.1/zig-x86_64-linux-0.17.1.tar.xz",
+    "sha256": "3581863e3cbcfd0fce0efc682ce7e9e93da96668a977791d356a26d2a7e9b17a",
+    "entry": "zig",
+    "tree_sha256": "35e31c9a178df9efaf940dac972aef055ae7eab6e6dcc949aa21afae4dc21f5b",
+    "staging_bytes": 516982513
+  },
+  "esbuild": {
+    "version": "0.28.2",
+    "url": "https://registry.npmjs.org/@esbuild/linux-x64/-/linux-x64-0.28.2.tgz",
+    "sha512": "4xTZr1FUmSoQW4XIWmit3tzQrUTZM+N3P0XV8xROKYF50XfI7xeO90+1bZvNwxIufQ9hDQVRJH5YhgPVF8A/HQ==",
+    "entry": "bin/esbuild",
+    "tree_sha256": "982f511b190781480297ee10d5186ffc82c63f587e570ad297f93115a20fa4c7",
+    "staging_bytes": 16190842
   }
 }

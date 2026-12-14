@@ -93,14 +93,16 @@ def validate_providers() -> None:
     if not pins or pins != load(CONFIG / "providers.json"):
         raise RuntimeError("installed provider pins differ from the selected release")
     commands = {"/usr/local/bin/" + name: spec for name, spec in pins.items()}
-    if tools:
-        for name in ("gh", "git-lfs", "uv", "uvx"):
-            commands["/opt/agent-os/sdk/bin/" + name] = tools["uv" if name == "uvx" else name]
+    for name, tool in tools.items():
+        if name != "novnc":
+            commands["/opt/agent-os/sdk/bin/" + name] = tool
+    if "uv" in tools:
+        commands["/opt/agent-os/sdk/bin/uvx"] = tools["uv"]
     if "node" in tools:
-        commands["/opt/agent-os/sdk/bin/node"] = tools["node"]
         for name in ("npm", "npx"):
             commands["/opt/agent-os/sdk/bin/" + name] = {"version": tools["node"]["npm"]}
     for binary, spec in commands.items():
-        version = run_agent(binary, "--version", timeout=20).decode().partition("\n")[0]
+        option = "version" if binary.endswith("/zig") else "--version"
+        version = run_agent(binary, option, timeout=20).decode().partition("\n")[0]
         if not re.search(r"(?<![0-9.])" + re.escape(spec["version"]) + r"(?![0-9.])", version):
             raise RuntimeError(f"unexpected {binary} version")

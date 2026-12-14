@@ -3,15 +3,28 @@ set -euo pipefail
 umask 022
 export DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=l
 cd "$(dirname "$0")"
-mapfile -t extras <development.txt
-apt-get -y --no-install-recommends --no-upgrade --no-remove install \
-    rustc-1.97 cargo-1.97 rustfmt-1.97 "${extras[@]}"
+action=${1:-install}
+[[ $action == install || $action == prepare || $action == links ]] || exit 2
+# Local Mix builds do not need a host Erlang port mapper. Leave any existing
+# Erlang deployment untouched, including a preconfigured unit or override.
+if [[ $action != links ]] && ! dpkg-query -W -f='${db:Status-Status}' erlang-base 2>/dev/null | grep -qx installed; then
+    for unit in epmd.socket epmd.service; do
+        if [[ $(systemctl show "$unit" -p LoadState --value) == not-found ]]; then
+            systemctl mask "$unit"
+        fi
+    done
+fi
+if [[ $action == prepare ]]; then exit 0; fi
+if [[ $action == install ]]; then
+    mapfile -t extras <development.txt
+    apt-get -y --no-install-recommends --no-upgrade --no-remove install "${extras[@]}"
+fi
 base=/opt/agent-os/sdk
 install -d -m 0755 "$base/bin"
-for bin in rustc rustdoc rustfmt cargo cargo-fmt; do
-    if [[ -x /usr/lib/rust-1.97/bin/$bin ]]; then ln -sfn "/usr/lib/rust-1.97/bin/$bin" "$base/bin/$bin"; fi
+for bin in rustc rustdoc rustfmt cargo cargo-fmt cargo-clippy clippy-driver rust-analyzer; do
+    test -x "/usr/lib/rust-1.97/bin/$bin"
+    ln -sfn "/usr/lib/rust-1.97/bin/$bin" "$base/bin/$bin"
 done
-for bin in rustc cargo rustfmt; do test -x "$base/bin/$bin"; done
 for bin in go gofmt; do
     test -x "/usr/lib/go-1.26/bin/$bin"
     ln -sfn "/usr/lib/go-1.26/bin/$bin" "$base/bin/$bin"

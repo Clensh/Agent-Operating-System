@@ -13,15 +13,28 @@ from pathlib import Path
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import activate
+import channel
 import gate
 import idle
 import stage
-from common import DATA, DRAIN, PENDING, STATUS, TRANSACTION, load, report
+import toolchain
+from common import (
+    DATA,
+    DRAIN,
+    PENDING,
+    STATUS,
+    TRANSACTION,
+    optional_state,
+    report,
+    service,
+)
 
 
 def maintain() -> None:
     if PENDING.exists():
         activate.apply()
+    elif toolchain.PENDING.exists():
+        toolchain.maintain()
     elif idle.needs_reboot():
         gate.reboot()
     elif DRAIN.exists():
@@ -29,12 +42,28 @@ def maintain() -> None:
         report("Active", "No further maintenance required.")
 
 
+def check_remote() -> None:
+    manual = channel.requested()
+    channel.begin()
+    try:
+        with tempfile.TemporaryDirectory(dir=DATA) as work:
+            stage.stage(Path(work), remote=True)
+    finally:
+        # A GitHub outage or expired release must not freeze package fixes.
+        # Only the already installed release supplies this package list.
+        if not PENDING.exists():
+            toolchain.refresh(manual=manual)
+    if not PENDING.exists():
+        state = optional_state(STATUS)
+        report(state["status"], state["detail"])
+
+
 def command(op: str, directory: Path | None) -> None:
     if op == "preflight":
         activate.recover(booting=True)
         gate.recover(booting=True)
         idle.reset()
-        if not idle.needs_reboot() and load(STATUS).get("status") == "Restarting":
+        if not idle.needs_reboot() and optional_state(STATUS).get("status") == "Restarting":
             report("Active", "Restart completed. Agent OS is starting.")
         return
     if TRANSACTION.exists():
@@ -57,8 +86,7 @@ def command(op: str, directory: Path | None) -> None:
         else:
             if op != "check":
                 raise ValueError("a local signed bundle is required")
-            with tempfile.TemporaryDirectory(dir=DATA) as work:
-                stage.stage(Path(work), remote=True)
+            check_remote()
         if op == "bootstrap":
             activate.apply(initial=True)
         if op != "check":
@@ -87,10 +115,11 @@ def main() -> None:
             return
         try:
             command(args.op, args.directory)
+            dispatch = args.op == "maintain" and not TRANSACTION.exists() and channel.due()
         except Exception as exc:
             if TRANSACTION.exists():
                 report("Recovery required", "Activation stopped. Retrying recovery.")
-            elif not (DATA / f"failed-{load(stage.LEDGER).get('sequence')}").exists():
+            elif optional_state(STATUS).get("status") != "Rolled back":
                 idle.reset()
                 report(
                     "Update delayed",
@@ -98,6 +127,10 @@ def main() -> None:
                 )
             print(f"Agent OS {args.op} failed ({type(exc).__name__})", file=sys.stderr)
             raise
+    # Release the lock before starting the background check. Its own service
+    # supplies the download timeout, low I/O priority and memory limit.
+    if dispatch:
+        service("start", "--no-block", "agent-update.service", timeout=10)
 
 
 if __name__ == "__main__":

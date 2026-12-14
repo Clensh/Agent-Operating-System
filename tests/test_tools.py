@@ -12,6 +12,7 @@ from pathlib import Path
 OS = Path(__file__).resolve().parents[1] / "os"
 sys.path.insert(0, str(OS / "runtime"))
 import providers
+import sdk_bundle
 
 
 class WorkspaceTools(unittest.TestCase):
@@ -29,18 +30,9 @@ class WorkspaceTools(unittest.TestCase):
         for file in (self.manifest, self.support):
             pins = json.loads((OS / file.relative_to(self.cache)).read_bytes())
             for name, spec in pins.items():
-                suffix, mode = ("tar.xz", "w:xz") if name == "node" else ("tgz", "w:gz")
+                suffix, mode = ("tar.xz", "w:xz") if name in sdk_bundle.XZ else ("tgz", "w:gz")
                 archive = self.cache / f"{name}.{suffix}"
-                entries = [spec["entry"]]
-                if name == "uv":
-                    entries.append("uvx")
-                if name == "node":
-                    entries.extend(
-                        [
-                            "lib/node_modules/npm/bin/npm-cli.js",
-                            "lib/node_modules/npm/bin/npx-cli.js",
-                        ]
-                    )
+                entries = [spec["entry"], *sdk_bundle.COMPANIONS.get(name, {}).values()]
                 with tarfile.open(archive, mode) as tgz:
                     for entry in entries:
                         data = entry.encode()
@@ -52,6 +44,10 @@ class WorkspaceTools(unittest.TestCase):
                     "entry": spec["entry"],
                     "sha256": hashlib.sha256(archive.read_bytes()).hexdigest(),
                 }
+                with tempfile.TemporaryDirectory() as work:
+                    pins[name]["tree_sha256"] = sdk_bundle.extract(
+                        name, pins[name], Path(work), self.cache
+                    )
             file.write_text(json.dumps(pins))
 
     def test_node_archive_never_extracts_links_into_the_installation(self):
@@ -63,8 +59,52 @@ class WorkspaceTools(unittest.TestCase):
                 link.linkname = target
                 tgz.addfile(link)
         with self.assertRaisesRegex(ValueError, "unexpected archive member"):
-            providers.unpack(archive, self.root, "node")
+            sdk_bundle.unpack(archive, self.root, "node")
         self.assertFalse((self.root / "bin/npm").is_symlink())
+
+    def test_corrupt_or_missing_prepared_files_block_an_offline_switch(self):
+        programs = providers.prepare(self.manifest, self.root, self.cache)
+        entry = programs["t3"]
+        previous = entry.read_bytes()
+        entry.write_bytes(b"xx" * len(previous))
+        with self.assertRaisesRegex(ValueError, "installed files differ"):
+            providers.provision(self.manifest, self.root, None, offline=True)
+        self.assertFalse((self.root / "usr/local/bin/t3").is_symlink())
+        entry.write_bytes(previous)
+        companion = programs["uv"].with_name("uvx")
+        companion.chmod(0o644)
+        with self.assertRaisesRegex(ValueError, "installed files differ"):
+            providers.provision(self.manifest, self.root, None, offline=True)
+        companion.chmod(0o755)
+        entry.parent.rename(entry.parent.with_name("disappeared"))
+        with self.assertRaisesRegex(ValueError, "missing from prepared"):
+            providers.provision(self.manifest, self.root, None, offline=True)
+        self.assertFalse((self.sdk / "bin/uv").is_symlink())
+
+    def test_swift_internal_aliases_never_allow_external_writes_or_reads(self):
+        archive = self.cache / "aliases.tgz"
+        for target in ("../../outside", "/bin/sh", "swift-driver"):
+            with self.subTest(target=target), tempfile.TemporaryDirectory() as work:
+                root = Path(work)
+                with tarfile.open(archive, "w:gz") as tgz:
+                    link = tarfile.TarInfo("tool/bin/swift")
+                    link.type, link.linkname = tarfile.SYMTYPE, target
+                    tgz.addfile(link)
+                    tgz.addfile(tarfile.TarInfo("tool/bin/swift-driver"))
+                if target != "swift-driver":
+                    with self.assertRaisesRegex(ValueError, "unsafe tool alias"):
+                        sdk_bundle.unpack(archive, root, "swift")
+                    self.assertFalse((root / "bin/swift").is_symlink())
+                    continue
+                sdk_bundle.unpack(archive, root, "swift")
+                self.assertEqual((root / "bin/swift").readlink(), Path("swift-driver"))
+                sdk_bundle.tree_digest("swift", root)
+                with self.assertRaises(ValueError):
+                    sdk_bundle.tree_digest("zig", root)
+                (root / "bin/swift").unlink()
+                (root / "bin/swift").symlink_to(self.manifest)
+                with self.assertRaises(ValueError):
+                    sdk_bundle.tree_digest("swift", root)
 
     def test_bad_archive_and_unmanaged_link_never_switch_working_tools(self):
         link = self.root / "usr/local/bin/t3"
@@ -97,6 +137,10 @@ class WorkspaceTools(unittest.TestCase):
             "bin/node",
             "bin/npm",
             "bin/npx",
+            "bin/swiftc",
+            "bin/swift-format",
+            "bin/sourcekit-lsp",
+            "bin/zig",
             "novnc",
         ):
             pointed = self.root / (self.sdk / link).readlink().relative_to("/")
