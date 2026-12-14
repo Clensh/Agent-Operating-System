@@ -45,12 +45,14 @@ static void populate(int fd, int layout) {
 }
 
 int main(int argc, char **argv) {
-    assert(argc == 3);
+    int reader = argc == 4 && strcmp(argv[3], "read") == 0;
+    assert(argc == 3 || reader);
     const char *path = getenv("AOS_FIXTURE");
     assert(path && *path);
     int group = atoi(argv[1]), layout = atoi(argv[2]);
     assert(group >= 0 && group < ROWS && layout >= 0 && layout <= 2);
-    int fd = open(path, group ? O_RDWR : O_RDWR | O_CREAT | O_EXCL, 0600);
+    int mode = reader ? O_RDONLY : O_RDWR;
+    int fd = open(path, group ? mode : O_RDWR | O_CREAT | O_EXCL, 0600);
     assert(fd >= 0);
     if (!group) {
         populate(fd, layout);
@@ -65,14 +67,17 @@ int main(int argc, char **argv) {
         assert(existing.key == (uint64_t)i + 1 && existing.balance == balance(i));
         assert(missing.key == pad && missing.balance == pad);
     }
-    store(fd, 0, balance(0) - group);
-    store(fd, group, balance(group) + group);
-    assert(fsync(fd) == 0 && close(fd) == 0);
+    if (!reader) {
+        store(fd, 0, balance(0) - group);
+        store(fd, group, balance(group) + group);
+        assert(fsync(fd) == 0);
+    }
+    assert(close(fd) == 0);
     fd = open(path, O_RDONLY);
     assert(fd >= 0);
     for (int i = 0; i < ROWS; i++) {
         struct entry actual = read_row(fd, record_pos(i));
-        int delta = i == 0 ? -group : i == group ? group : 0;
+        int delta = reader ? 0 : i == 0 ? -group : i == group ? group : 0;
         assert(actual.balance == balance(i) + delta);
     }
     assert(close(fd) == 0);

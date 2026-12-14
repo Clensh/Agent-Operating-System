@@ -4,7 +4,6 @@
 import argparse
 import json
 import os
-import re
 import resource
 import subprocess
 import sys
@@ -14,44 +13,8 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
-from qa import fingerprints, go_mix
+from qa import fingerprints, go_mix, records
 from qa.bench import executable
-
-
-def records(root, layout, workspace):
-    def command(group):
-        return [str(root / "records"), str(group), str(layout)]
-
-    return {
-        "id": "records",
-        "memory_mib": 192,
-        **({} if workspace else {"scratch_mib": 136}),
-        "suite": {
-            "fixture": {"argv": command(0), "max_mib": 64, "scratch": not workspace},
-            "cases": [{"id": f"case{i}", "argv": command(i)} for i in range(1, 9)],
-            "case_memory_mib": 32,
-        },
-    }
-
-
-def storage(job, workspace):
-    pairs = re.findall(r"^group=(\d+) ok blocks=(\d+)$", job["stdout"], re.MULTILINE)
-    seed = job["suite"]["fixture"]
-    if (
-        [int(i) for i, _ in pairs] != list(range(1, 9))
-        or (not workspace and job.get("scratch") != "tmpfs")
-        or seed["scratch"] == workspace
-        or seed["copies"] != 8
-        or seed["bytes"] != 64 << 20
-    ):
-        raise RuntimeError("expected eight verified copies on the requested filesystem")
-    return {
-        "copy_us": seed["sum_copy_us"],
-        "setup_ms": seed["setup_ms"],
-        "reflinks": seed["reflinks"],
-        "hole_bytes": seed.get("hole_bytes", 0),
-        "allocated_per_copy": [int(n) * 512 for _, n in pairs],
-    }
 
 
 def cpu():
@@ -69,6 +32,7 @@ def compare(root, options):
     learn = options.workload == "go"
     split = options.workload == "go-split"
     go = learn or split
+    readers = options.workload == "readers"
     sibling = []
     if go:
         group = go_mix.compile_groups(root, env, timers=learn)
@@ -97,10 +61,15 @@ def compare(root, options):
         variants = {"sparse": 0, "allocated": 1, "filled": 2}
 
     versions = {"current": options.binary}
+    if readers:
+        variants["digest"] = "digest"
+        versions["shared"] = options.binary
     if options.previous:
         versions["previous"] = options.previous
     if options.with_workspace:
         versions["workspace"] = options.binary
+        if readers:
+            versions["workspace-shared"] = options.binary
     samples = []
     reference = None
     slots = 2 if go else 1
@@ -110,9 +79,10 @@ def compare(root, options):
             order = list(versions)
             offset = trial % len(order)
             for version in order[offset:] + order[:offset]:
-                workspace = version == "workspace"
+                workspace = version.startswith("workspace")
+                shared = version.endswith("shared")
                 step = (
-                    variants[name] if go else records(root, variants[name], workspace)
+                    variants[name] if go else records.step(root, variants[name], workspace, readers, shared)
                 )
                 manifest.write_text(
                     json.dumps(
@@ -162,7 +132,7 @@ def compare(root, options):
                             concurrent=page["peak_parallelism"] == 2,
                         )
                 else:
-                    details = storage(job, workspace)
+                    details = records.storage(job, workspace, shared, name == "digest")
                 samples.append(
                     {
                         "trial": trial,
@@ -189,7 +159,7 @@ def main():
     parser.add_argument("binary", nargs="?", type=executable, default="aos")
     parser.add_argument("--previous", type=executable)
     parser.add_argument(
-        "--workload", choices=["records", "go", "go-split", "inputs"], required=True
+        "--workload", choices=["records", "readers", "go", "go-split", "inputs"], required=True
     )
     parser.add_argument("--trials", type=int, default=8)
     parser.add_argument(
@@ -200,8 +170,8 @@ def main():
     options = parser.parse_args()
     if not 1 <= options.trials <= 100:
         parser.error("use 1–100 trials")
-    if options.with_workspace and options.workload != "records":
-        parser.error("--with-workspace requires --workload records")
+    if options.with_workspace and options.workload not in ("records", "readers"):
+        parser.error("--with-workspace requires --workload records or readers")
     with tempfile.TemporaryDirectory(prefix="ci-execution-") as work:
         print(json.dumps(compare(Path(work), options), indent=2))
 

@@ -5,7 +5,8 @@ Start with `aos ci run` in a trusted checkout. Find the longest step and compare
 | What takes time | What to try | How to check it |
 | --- | --- | --- |
 | Independent binaries waiting behind each other | Put them in a `suite` | Compare time to the last result with a fixed worker pool. |
-| A slow setup repeated by every integration test | Build one fresh fixture and give each group a private copy | Include fixture creation, copying and cleanup in wall time. |
+| A slow setup repeated by every integration test | Build one fresh fixture and give writers private copies | Include fixture creation, copying and cleanup in wall time. |
+| Several programs read the same large file | Set `suite.fixture.read_only` for those groups | Check `shared`, `copies` and whole-run CPU time. |
 | Temporary files and database syncs | Opt into `scratch_mib` for disposable data | Check the actual backend and run persistence tests on real storage. |
 | A single CPU-bound function | Profile the function, choose a better algorithm or optimize the hot dependency | Measure CPU time for that named test and the extra build cost. |
 | A large compile before the first assertion | Capture test binaries once in discovery, or [prepare a build](ci.md) | Report the build and execution intervals separately. |
@@ -70,7 +71,7 @@ The JSON result includes `suite.discovery_ms`, `execution_ms`, `peak_parallelism
 
 ## Share an input without sharing writes
 
-An integration suite can build one deterministic file per invocation. Give the fixture command a size bound and let it write the file named by `AOS_FIXTURE`. Every group sees a different writable file at its own `AOS_FIXTURE` path. For example, these arguments assume the project includes a migration command and two test programs.
+An integration suite can build one deterministic file per invocation. Give the fixture command a size bound and let it write the file named by `AOS_FIXTURE`. By default each group gets a different writable file at its own `AOS_FIXTURE` path. For example, these arguments assume the project includes a migration command and two test programs.
 
 ```json
 {
@@ -90,11 +91,29 @@ An integration suite can build one deterministic file per invocation. Give the f
 }
 ```
 
-The producer must close the database and leave a single regular, nonempty file within `max_mib` (1–256 MiB). A symbolic link, hard link, sidecar or failed producer stops the suite. Checkpoint database journals first. Agent OS opens the file read-only, removes its name and creates an independent inode per group. Where supported, the filesystem shares unchanged blocks until a write. On a filesystem without reflinks, the worker can locate [sparse regions](https://man7.org/linux/man-pages/man2/lseek.2.html) in a large seed once. It copies data ranges into new files and preserves the logical size and zero-filled holes. For repeated RAM copies of files at least 2 MiB long, an eight-page sample can justify a one-time scan for allocated zero-filled pages. Only a full byte comparison can mark a page empty. Partial pages count too. With no usable layout the worker copies the whole file. Memory and space reservations always cover the logical size. A new run always creates a new seed, including `--fresh`. The default workspace is under private CI storage outside the checkout. Work directories are removed on normal completion, with stale leased work eligible for later cleanup.
+The producer must close the database and leave a single regular, nonempty file within `max_mib` (1–256 MiB). A symbolic link, hard link, sidecar or failed producer stops the suite. Checkpoint database journals first. Agent OS opens the file read-only, removes its name and creates an independent inode for each writable copy. Where supported, the filesystem shares unchanged blocks until a write. On a filesystem without reflinks, the worker can locate [sparse regions](https://man7.org/linux/man-pages/man2/lseek.2.html) in a large seed once. It copies data ranges into new files and preserves the logical size and zero-filled holes. For repeated RAM copies of files at least 2 MiB long, an eight-page sample can justify a one-time scan for allocated zero-filled pages. Only a full byte comparison can mark a page empty. Partial pages count too. With no usable layout the worker copies the whole file. Memory and space reservations always cover the logical size. A new run always creates a new seed, including `--fresh`. The default workspace is under private CI storage outside the checkout. Work directories are removed on normal completion, with stale leased work eligible for later cleanup.
 
 To opt into RAM, set `"scratch_mib": 96` on the step and `"scratch": true` inside `fixture`. Reserve room for the original, every concurrent copy and temporary files including journals. At 24 MiB per file the example can hold three copies plus the seed. Reserve additional space if the cases write other files. The scheduler falls back to private disk storage before setup when RAM is unavailable. Actual output can exceed estimates and cause the command to fail. Avoid RAM for durability tests and databases that must survive a crash.
 
-`suite.fixture` records `setup_ms`, `bytes`, `copies`, `reflinks`, `hole_bytes`, `scratch` and the sum of copy times in microseconds. `hole_bytes` is the sum of logical bytes the copy routine could leave unwritten across all copies. Reflinks are counted separately. The setup interval is separate from discovery and execution. Cloning and copying are part of execution. This feature assumes trusted code, deterministic input and independent consumers. Keep producer tests separate when creation itself is under test.
+`suite.fixture` records `setup_ms`, `bytes`, `copies`, `reflinks`, `hole_bytes`, `scratch` and the sum of copy times in microseconds. `hole_bytes` is the sum of logical bytes the copy routine could leave unwritten across all copies. Reflinks are counted separately. The setup interval is separate from discovery and execution. Each private copy counts toward its group's execution time. This feature assumes trusted code, deterministic input and independent consumers. Keep producer tests separate when creation itself is under test.
+
+### Let readers share one file
+
+When **every** group only reads the input, set `read_only` on the fixture. The producer still writes `AOS_FIXTURE`. Consumers open the path normally in any language.
+
+```json
+"fixture": {
+  "argv": ["./scripts/build-catalog"],
+  "max_mib": 64,
+  "read_only": true
+}
+```
+
+With two or more groups on Linux, the worker makes one new file with mode `0400`, sets up [inotify watches](https://man7.org/linux/man-pages/man7/inotify.7.html) on the file and its directory and releases the original. Every group can then read the same bytes. This also works with `scratch: true`. Reserve at least twice `max_mib` for setup, plus any space the tests need. Once the source is gone, extra readers need no additional copies. Memory, thread, process and command limits still apply.
+
+Choose private writable copies for database journals, lock files or any test that might modify the input or its directory. A detected write, permission change, file replacement, sidecar or loss of monitoring during a shared run fails the suite, blocks dependents and prevents a successful result even if the file was restored. The check assumes trusted programs running as the same user. It cannot isolate malicious code or detect every filesystem operation. Do not rely on it for remote filesystems, memory-mapped writes or background processes that outlive the test.
+
+Sharing is optional. A single group, a host without Linux watches or a failed watch setup gets private `0400` files. No tests run twice. Check `suite.fixture.read_only` for the request and `suite.fixture.shared` for the actual result. Setup time includes the initial copy for sharing. Both `copies` and `sum_copy_us` include that copy even if it had to be discarded before dispatch. Compare total wall and CPU time including setup. Small files and files that mostly contain holes may see little benefit.
 
 ## Reproduce the comparisons
 
@@ -107,6 +126,7 @@ scripts/benchmark-suite ./target/release/aos --trials 8
 scripts/benchmark-files ./target/release/aos --files 1024 --trials 12
 scripts/benchmark-tests ./target/release/aos --workload fixture --rows 50000 --groups 8 --trials 8
 scripts/benchmark-tests ./target/release/aos --commits 256 --trials 20
+scripts/compare-execution ./target/release/aos --workload readers --with-workspace --trials 12
 scripts/compare-execution ./target/release/aos --previous /path/to/previous/aos --workload records --with-workspace --trials 8
 scripts/compare-execution ./target/release/aos --previous /path/to/previous/aos --workload go --trials 8
 scripts/compare-execution ./target/release/aos --previous /path/to/previous/aos --workload go-split --trials 8
@@ -122,6 +142,7 @@ For a control with the same storage, use an executable private tmpfs or a host t
 The `compare-execution` commands compare two builds under the same kernel limits. Omit `--previous` to capture one build. Wall and child CPU times include the CLI. Tool compilation happens once before timing. Use one CPU worth of quota for the record and timer experiments and two for the split suite.
 
 - `records` needs a C17 compiler and an executable tmpfs with 136 MiB of free space and enough memory headroom for the scratch reservation. Each trial builds a fresh 64 MiB direct-addressed table. Eight consumers run one at a time, read every occupied record, sample unused addresses, transfer funds and verify all balances after reopening. The variants use sparse storage, written zero padding and nonzero padding. `--fresh` ignores timing hints. `--with-workspace` adds the current binary on the filesystem under `TMPDIR` so you can measure the effect of reflinks. Check `reflinks` in each sample. `allocated_per_copy` counts blocks reported by the filesystem and may include shared blocks.
+- `readers` uses the same three layouts and resource limits as `records`. The eight readers verify every balance without making transfers. A fourth case hashes all 64 MiB eight times with OpenSSL and checks each digest against a stream constructed independently in Python. `current` gives each group a private file. `shared` requests one read-only file. `--with-workspace` repeats the same comparisons on the filesystem under `TMPDIR`. The driver rejects missing consumers, inaccurate results, unexpected storage and unexpected copy counts.
 - `go` builds standard-library test executables offline using the local Go SDK including its sources. The package and timer test names in [go_mix.py](../scripts/qa/go_mix.py) were verified with Go 1.26. Each version first performs a complete learning run (trial −1). Each subsequent run invokes seven complete packages plus 13 selected timer tests with at most two concurrent commands. Every test runs with one Go processor. The driver requires identical passing test and subtest names and rejects skips and failures.
 - `go-split` uses the same seven complete packages with `--fresh` and no extra timer cases. Six packages form a suite and `text/template` runs as an independent step. Check `concurrent`, `initial_threads` and `peak` to distinguish a recovered slot from starting with a larger allocation. Inspect `other_ms` for the duration of the competing step.
 - `inputs` measures a Git fingerprint in a new repository. Each round changes one of 32 files, computes the expected SHA-256 independently in Python and rejects missing or different results. Both programs read all 16 MiB. Trial −1 warms both executables and is excluded from reported medians. Match the build profile when comparing executables. The [0.7.1 measurements](benchmarks/0.7.1.md) compare development builds, which are also used by Rust integration tests.
