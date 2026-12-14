@@ -92,14 +92,26 @@ def api(client, key, path, data=None):
     return json.loads(response.read(256 * 1024))
 
 
-def follow(client, key, job):
+def report_steps(steps, previous):
+    for step in steps:
+        name, state = step["id"], step["state"]
+        if (state not in ("running", "passed", "failed", "skipped")
+                or not re.fullmatch(r"[A-Za-z0-9._-]{1,48}", name)
+                or previous.get(name) == state):
+            continue
+        ms = step.get("elapsed_ms")
+        elapsed = f"  {ms} ms" if type(ms) is int and state in ("passed", "failed") else ""
+        print(f"{state:<8} {name}{elapsed}", flush=True)
+        previous[name] = state
+
+
+def follow(client, key, job, previous):
     # Reuse the console event stream. Fetch details only on a queue transition.
     with contextlib.closing(Tunnel(client.path)) as stream:
         events = request(stream, key, "events")
         if events.status != 200:
             sys.exit("Live updates unavailable. Open Jobs to follow this run.")
         revision = object()
-        previous = {}
         while line := events.readline(128 * 1024):
             if not line.startswith(b"data:"):
                 continue
@@ -110,16 +122,8 @@ def follow(client, key, job):
                 if row["ended"] is not None:
                     return row
             status = sample.get("pipeline") or {}
-            if status.get("id") != job:
-                continue
-            for step in status["steps"]:
-                name = step["id"]
-                state = step["state"]
-                if (state in ("running", "passed", "failed", "skipped")
-                        and previous.get(name) != state
-                        and re.fullmatch(r"[A-Za-z0-9._-]{1,48}", name)):
-                    print(f"{state:<8} {name}", flush=True)
-                    previous[name] = state
+            if status.get("id") == job:
+                report_steps(status["steps"], previous)
     sys.exit("Disconnected. Open Jobs to check the run.")
 
 
@@ -142,7 +146,12 @@ def local_checkout():
 
 def ci(client, grant, args):
     project, commit = (args.project, args.commit) if args.project else local_checkout()
-    key = api(client, grant, "claim", {})["key"]
+    session = api(client, grant, "claim", {})
+    if session.get("drain"):
+        sys.exit("Maintenance pending. Retry after the update.")
+    if session.get("roles", {}).get("ci") is False:
+        sys.exit("CI is disabled on the VPS. An administrator can enable it with sudo agent-mode both.")
+    key = session["key"]
     def tool(name):
         return api(client, key, "tool", {"tool": name, "args": {}, "project": project})
     tool("ci_plan")
@@ -158,8 +167,12 @@ def ci(client, grant, args):
     print(f"VPS job {job} · inputs {digest[:12]} · {source['changes']} changed", flush=True)
     if args.detach:
         return
+    previous = {}
     if row["ended"] is None:
-        row = follow(client, key, job)
+        row = follow(client, key, job, previous)
+    # Fast steps can finish between two event frames. The durable result
+    # contains every step, including failed and skipped branches.
+    report_steps(row.get("pipeline") or [], previous)
     if (row["id"] != job or row["state"] != "passed"
             or row.get("verified_sha256") != digest):
         sys.exit("CI did not verify these inputs. Open Jobs for diagnostics.")

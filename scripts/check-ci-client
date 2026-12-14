@@ -7,6 +7,7 @@ import hashlib
 import hmac
 import io
 import json
+import re
 import runpy
 import secrets
 import subprocess
@@ -89,18 +90,43 @@ def check(home, binary):
                         raise RuntimeError("unexpected verification outcome")
                     return out.getvalue()
 
-            run(commit)
+            passed = run(commit)
+            if (
+                len(re.findall(r"^passed +check +[0-9]+ ms$", passed, re.MULTILINE))
+                != 1
+            ):
+                raise RuntimeError("fast check missing or reported twice")
             file.write_text(
                 json.dumps(
-                    {"version": 1, "steps": [{"id": "error", "argv": ["false"]}]}
+                    {
+                        "version": 1,
+                        "steps": [
+                            {"id": "error", "argv": ["false"]},
+                            {"id": "next", "argv": ["true"], "after": ["error"]},
+                        ],
+                    }
                 )
             )
             if run(commit, "No job was queued"):
                 raise RuntimeError("client accepted changed inputs")
-            if "VPS job" not in run(None, "did not verify"):
-                raise RuntimeError("failed job was not followed")
+            failure = run(None, "did not verify")
+            if not (
+                re.search(r"^failed +error +[0-9]+ ms$", failure, re.MULTILINE)
+                and re.search(r"^skipped +next\b", failure, re.MULTILINE)
+            ):
+                raise RuntimeError("failed or skipped step missing from final output")
+            runtime = Path(env["AOS_CONFIG"])
+            (runtime / "drain").touch()
+            if run(None, "Maintenance pending"):
+                raise RuntimeError("submitted work during maintenance")
+            (runtime / "drain").unlink()
+            (runtime / "modes/agents").mkdir(parents=True)
+            (runtime / "modes/agents/agents").touch()
+            (runtime / "mode").symlink_to("modes/agents")
+            if run(None, "CI is disabled"):
+                raise RuntimeError("submitted work in agents-only mode")
             print(
-                "Private CI client · passed job, stale commit refusal and failed job verified"
+                "Private CI client · final steps, commit, maintenance and role checks passed"
             )
         finally:
             child.terminate()

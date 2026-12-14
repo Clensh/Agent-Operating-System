@@ -29,7 +29,7 @@ Use the private [SSH profile](operations.md). The following commands are indepen
 | `agent-os ci PROJECT --commit FULL_ID` | Require that exact clean VPS revision. |
 | `agent-os ci PROJECT --detach` | Return the job ID immediately. Follow it in **Jobs**. |
 
-Clone is shallow, skips tags and submodules, and refuses an occupied name. It publishes only a successful checkout and stops if the workspace approaches its space reserve. Fetch additional history, LFS files or submodules explicitly as needed. The CI command never uploads local files, pulls a branch or resets a working tree. A mismatch stops the submission. Disconnecting leaves accepted jobs in the queue. A zero exit on a followed job requires a passing result and a matching verified fingerprint. With `--detach`, success only confirms acceptance.
+Clone is shallow, skips tags and submodules, and refuses an occupied name. It publishes only a successful checkout and stops if the workspace approaches its space reserve. Fetch additional history, LFS files or submodules explicitly as needed. The CI command never uploads local files, pulls a branch or resets a working tree. A mismatch stops the submission. The Mac prints each finished step with its duration, including checks that complete between live updates. Disconnecting leaves accepted jobs in the queue. A zero exit on a followed job requires a passing result and a matching verified fingerprint. With `--detach`, success only confirms acceptance.
 
 ## Define the work
 
@@ -103,7 +103,7 @@ The private cache lives in `$XDG_CACHE_HOME/agent-os/ci-v1` or `~/.cache/agent-o
 
 ## GitHub Actions
 
-The [composite action](../action.yml) runs on the runner selected by the workflow. A minimal step after checkout is `uses: Clensh/Agent-Operating-System@v0.6.0`. Pin the reviewed release commit for a fixed production workflow. Install the project's toolchains and dependencies first. The action accepts an explicit `binary` path or uses `aos` on PATH. With neither, an x86-64 Linux runner with Python 3.12+, curl and OpenSSH can download the corresponding signed bundle into temporary storage. The action checks the signature, version, expiry, archive digest and a full SHA action ref when supplied. If signed metadata has expired, update the pin or supply a verified binary.
+The [composite action](../action.yml) runs on the runner selected by the workflow. A minimal step after checkout is `uses: Clensh/Agent-Operating-System@v0.6.1`. Pin the reviewed release commit for a fixed production workflow. Install the project's toolchains and dependencies first. The action accepts an explicit `binary` path or uses `aos` on PATH. With neither, an x86-64 Linux runner with Python 3.12+, curl and OpenSSH can download the corresponding signed bundle into temporary storage. The action checks the signature, version, expiry, archive digest and a full SHA action ref when supplied. If signed metadata has expired, update the pin or supply a verified binary.
 
 The optional `base` input needs the relevant Git history. Leave it empty for a complete run. The [repository workflow](../.github/workflows/check.yml) builds this checkout's engine on a GitHub-hosted runner and exercises [its own pipeline](../.aos/ci.json) with read-only repository permissions. Keep untrusted contributions on disposable runners. See [GitHub's self-hosted runner guidance](https://docs.github.com/en/actions/reference/security/secure-use#hardening-for-self-hosted-runners). No public webhook or persistent GitHub Actions runner is required on the workstation.
 

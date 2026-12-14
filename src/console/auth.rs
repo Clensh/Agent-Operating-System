@@ -82,7 +82,14 @@ pub async fn exchange(State(app): State<App>, headers: HeaderMap) -> Response {
     if !app.consume(bearer(&headers), "grant", 60).await {
         return Code::UNAUTHORIZED.into_response();
     }
-    axum::Json(serde_json::json!({"key":app.auth.issue("session",SESSION)})).into_response()
+    // Let clients explain a paused queue before asking for a CI plan.
+    // Admission still rechecks the live mode and drain under the queue lock.
+    axum::Json(serde_json::json!({
+        "key": app.auth.issue("session", SESSION),
+        "roles": app.paths.mode(),
+        "drain": app.paths.draining(),
+    }))
+    .into_response()
 }
 
 pub async fn authenticated(State(app): State<App>, mut req: Request, next: Next) -> Response {
