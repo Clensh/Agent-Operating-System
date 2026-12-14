@@ -7,10 +7,26 @@ use rustix::{
 };
 use std::{
     io::Read,
-    os::unix::process::CommandExt,
+    os::{fd::AsFd, unix::process::CommandExt},
     process::{Child, Command, ExitStatus, Stdio},
     time::{Duration, Instant},
 };
+
+fn ready(fd: &impl AsFd, deadline: Instant) -> Result<()> {
+    loop {
+        let remaining = deadline
+            .checked_duration_since(Instant::now())
+            .context("command timed out")?;
+        let timeout =
+            Timespec::try_from(remaining).map_err(|_| anyhow::anyhow!("timeout out of range"))?;
+        let mut fds = [PollFd::new(fd, PollFlags::IN)];
+        match poll(&mut fds, Some(&timeout)) {
+            Err(rustix::io::Errno::INTR) => continue,
+            result => ensure!(result? > 0, "command timed out"),
+        }
+        return Ok(());
+    }
+}
 
 fn read(
     child: &mut Child,
@@ -22,16 +38,7 @@ fn read(
 
     let mut buf = [0; 16384];
     loop {
-        let remaining = deadline
-            .checked_duration_since(Instant::now())
-            .context("command timed out")?;
-        let timeout =
-            Timespec::try_from(remaining).map_err(|_| anyhow::anyhow!("timeout out of range"))?;
-        let mut fds = [PollFd::new(&pipe, PollFlags::IN)];
-        match poll(&mut fds, Some(&timeout)) {
-            Err(rustix::io::Errno::INTR) => continue,
-            result => ensure!(result? > 0, "command timed out"),
-        }
+        ready(&pipe, deadline)?;
         let count = pipe.read(&mut buf)?;
         if count == 0 {
             break;
@@ -43,15 +50,29 @@ fn read(
         remaining_bytes -= count;
         accept(&buf[..count])?;
     }
+    if let Some(status) = child.try_wait()? {
+        return Ok(status);
+    }
+    // A child can close stdout long before it exits. Arm the poll only
+    // when it is still running and keep the original absolute deadline.
+    #[cfg(target_os = "linux")]
+    if let Some(pid) = Pid::from_raw(child.id() as i32)
+        && let Ok(fd) = rustix::process::pidfd_open(pid, rustix::process::PidfdFlags::empty())
+    {
+        ready(&fd, deadline)?;
+        return child
+            .try_wait()?
+            .context("child did not exit after notification");
+    }
     loop {
-        if let Some(status) = child.try_wait()? {
-            return Ok(status);
-        }
         ensure!(
             Instant::now() < deadline,
             "command timed out after closing stdout"
         );
         std::thread::sleep(Duration::from_micros(250));
+        if let Some(status) = child.try_wait()? {
+            return Ok(status);
+        }
     }
 }
 
@@ -116,13 +137,15 @@ mod tests {
                 .to_string()
                 .contains("budget")
         );
-        let mut stalled = Command::new("sh");
-        stalled.args(["-c", "sleep 10 & wait"]);
-        assert!(
-            capture(&mut stalled, 32, Duration::from_millis(30))
-                .unwrap_err()
-                .to_string()
-                .contains("timed out")
-        );
+        for script in ["sleep 10 & wait", "exec >&-; sleep 10"] {
+            let mut stalled = Command::new("sh");
+            stalled.args(["-c", script]);
+            assert!(
+                capture(&mut stalled, 32, Duration::from_millis(30))
+                    .unwrap_err()
+                    .to_string()
+                    .contains("timed out")
+            );
+        }
     }
 }
