@@ -17,7 +17,7 @@
   <p id="login-message" role="status"></p>
   <form id="grant-form" autocomplete="off">
     <label for="access-code">One-time code</label>
-    <input id="access-code" type="password" maxlength="160" autocomplete="one-time-code" required>
+    <input id="access-code" type="password" maxlength="160" autocomplete="one-time-code" aria-describedby="login-message" required>
     <button class="primary">Connect</button>
   </form>
   <p class="subtle">SSH codes expire after 60 seconds. Keep your tunnel open while you work.</p>

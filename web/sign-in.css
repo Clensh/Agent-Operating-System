@@ -10,3 +10,4 @@
 #grant-form { margin: 28px 0 16px; display: grid; gap: 8px; font-weight: 600 }
 #grant-form input, #grant-form button { width:100%; min-height:44px }
 #grant-form button { margin-top: 8px }
+#access-code[aria-invalid] { border-color:var(--warn) }

@@ -1,0 +1,57 @@
+#!/bin/bash
+# Non-destructive commissioning checks on the actual native host. A T3 socket
+# probe opens a client, so skip it while the maintenance timer is draining.
+set -euo pipefail
+export PATH=/usr/local/sbin:/usr/sbin:/usr/bin:/sbin:/bin
+[[ $EUID = 0 ]] || { echo 'Run as the workstation administrator.' >&2; exit 1; }
+[[ $(systemctl get-default) == agent-os.target ]]
+grep -qx 'VARIANT_ID=agent-os' /etc/os-release
+for unit in agent-os.target agent-boot.service agent-egress.service agent-fabric.service \
+    agent-t3.service agent-worker.service agent-console.socket agent-t3-gateway.socket \
+    agent-desktop.path agent-update.timer agent-maintenance.timer; do
+    systemctl is-active --quiet "$unit" || { echo "Unavailable unit $unit" >&2; exit 1; }
+done
+for unit in agent-maintenance.timer agent-update.timer; do systemctl is-enabled --quiet "$unit"; done
+for path in /dev/pts /dev/shm /sys/fs/cgroup /proc /sys /home/agent /var/lib/agent-os-host/volume; do
+    mountpoint -q "$path" || { echo "Missing mount $path" >&2; exit 1; }
+done
+test "$(findmnt -rn -T /home/agent -o FSROOT)" = /workspace
+test "$(stat -c '%u' /home/agent)" = "$(id -u agent)"
+test "$(stat -c '%U:%G:%a' /etc/agent-os/access)" = root:aos-connect:640
+test "$(stat -c '%U:%a' /etc/agent-os/release-signers)" = root:644
+for service in agent-t3 agent-worker; do
+    pid=$(systemctl show "$service" --property=MainPID --value)
+    [[ $pid =~ ^[0-9]+$ && $pid -gt 1 ]]
+    [[ $(readlink "/proc/$pid/ns/net") != "$(readlink /proc/1/ns/net)" ]]
+    [[ $(stat -c '%u' "/proc/$pid") == "$(id -u agent)" ]]
+done
+sshd -t
+route=$(sshd -T -C user=aos-connect,addr=127.0.0.1,host=localhost)
+grep -qx 'forcecommand /usr/local/lib/agent-os/grant' <<<"$route"
+grep -Fxq 'permitopen [/run/agent-os-link/console.sock]:* [/run/agent-os-link/t3.sock]:*' <<<"$route"
+echo "Boot target, private network, SSH policy and workspace mounts passed."
+python3 -IB - <<'PY'
+import os
+import sys
+import json
+from pathlib import Path
+sys.path.insert(0,str(Path("/usr/local/sbin/agent-update").resolve().parent))
+import common as c
+import health
+a,b=os.openpty()
+os.close(a)
+os.close(b)
+meta=c.load(c.CURRENT / "metadata.json")
+state=c.load(c.DATA / "active.json")
+if state.get("current")!=meta.get("sequence") or c.CURRENT.resolve()!=c.RELEASES/str(state["current"]):
+    sys.exit("Inconsistent release selection")
+print(f"Agent OS {meta['version']} (release {state['current']}, commit {meta['commit'][:10]})")
+if c.DRAIN.exists() or c.PENDING.exists() or c.TRANSACTION.exists() or c.REBOOT.exists():
+    sys.exit("Maintenance pending. Retry health probes after activation.")
+health.healthy(meta["version"])
+summary=json.loads(c.run_agent("/usr/local/bin/aos","activity"))
+for label,count in summary.items():
+    print(label,count)
+print("Console, T3, tools and worker ready.")
+PY
+df -h /home/agent /
