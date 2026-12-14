@@ -13,6 +13,7 @@ import common
 import gate
 import idle
 import packages
+import roles
 import toolchain
 
 
@@ -61,6 +62,14 @@ class Packages(unittest.TestCase):
             packages.verify(self.base, plan)
 
     def test_daily_upgrades_require_idle_and_reopen_the_gate_on_failure(self):
+        self.check_upgrade_failure("both")
+
+    def test_failed_upgrade_in_ci_mode_keeps_agent_entry_points_closed(self):
+        self.check_upgrade_failure("ci")
+
+    def check_upgrade_failure(self, mode):
+        self.enterContext(patch.multiple(roles, CONFIG=self.base, LINK=self.base / "mode"))
+        roles.provision(mode)
         slot = self.base / "slot"
         native = slot / "os/native"
         native.mkdir(parents=True)
@@ -116,7 +125,11 @@ class Packages(unittest.TestCase):
             toolchain.maintain()
         self.assertFalse(marker.exists())
         self.assertFalse(pending.exists())
-        self.assertEqual(service.call_args.args[0], "start")
+        if mode == "both":
+            self.assertEqual(service.call_args.args[0], "start")
+        else:
+            self.assertTrue(service.called)
+            self.assertTrue(all(call.args[0] == "stop" for call in service.call_args_list))
         self.assertEqual(common.load(status)["status"], "Delayed")
         self.assertTrue(toolchain.due(500, {"checked": 600}))
         self.assertFalse(toolchain.due(500, {"checked": 400}))
