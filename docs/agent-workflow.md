@@ -28,7 +28,7 @@ JSON
 
 The same JSON works with the MCP `batch` tool. Up to 16 reads share one inventory. Identical calls reuse their result. Check each result in input order for errors and continuation tokens. Files can change between reads. For multiple identifiers, prefer `aos trace first,second` to scan the text once.
 
-Use `aos context PATH` for the file SHA-256, `aos outline PATH` for declarations and `aos read PATH LINE SHA256` for the original text. The outline labels the parser used. A lexical match can be a comment or string. Continue a large outline with `aos outline PATH OFFSET SHA256`.
+Keep the MCP connection open when navigating a project. For a known file at the terminal, `aos read PATH` returns the first page with its SHA-256. A single read, outline or guarded edit asks Git about just that literal path. `aos context PATH` builds an inventory to find related files and likely tests. Use `aos outline PATH` for declarations and `aos read PATH LINE SHA256` for the next page of the original text. The outline labels the parser used. A lexical match can be a comment or string. Continue a large outline with `aos outline PATH OFFSET SHA256`.
 
 For semantic results, run `aos inspect PATH LINE COLUMN SHA256` on a symbol in a trusted checkout. Lines and UTF-16 columns start at 1. This starts one language server on demand for Rust, Python, C, C++, Go, JavaScript, TypeScript or Swift. It returns project-local locations and hover text where available, checks the file hash again and stops the server. Check `reference_scope` before editing. A server with a cold index, particularly SourceKit, may only return highlights in this file. Those results say `file` and `partial: true`. An empty result says `unavailable`. Even a `workspace` result can miss references during indexing. Cross-check with `aos refs NAME` and run the relevant tests.
 
@@ -51,7 +51,7 @@ aos review
 git diff --check
 ```
 
-Review the preview before applying. Ambiguous, overlapping, stale or unsafe replacements fail. On a conflict, reread the file and inspect any recovery path in the error. This operation only changes one file. Use a separate Git worktree when tasks need independent checkouts. `aos worktree NAME` creates a sibling checkout. `aos pr` inspects GitHub’s current PR for the local revision with the signed-in GitHub CLI.
+Review the preview before applying. On Linux the file watcher can reuse its path list across a completed guarded replacement. Reads still reopen the file. Changes to ignore rules or Git metadata, ordinary moves and incomplete event sequences invalidate the list. Ambiguous, overlapping, stale or unsafe replacements fail. On a conflict, reread the file and inspect any recovery path in the error. This operation only changes one file. Use a separate Git worktree when tasks need independent checkouts. `aos worktree NAME` creates a sibling checkout. `aos pr` inspects GitHub’s current PR for the local revision with the signed-in GitHub CLI.
 
 ## Run independent commands and verify the result
 

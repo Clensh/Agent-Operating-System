@@ -15,7 +15,8 @@ import tempfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from qa.bench import SYMBOLS, fixture, request
+from qa.bench import SYMBOLS, executable, fixture, request
+from qa.edit_bench import benchmark_edits
 
 
 def bench(root, binary, n, materialize, *, trace):
@@ -108,12 +109,32 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--paths", type=int, default=100000)
     parser.add_argument("--materialize", action="store_true")
-    parser.add_argument("--binary", default="aos")
-    parser.add_argument("--baseline", help="also measure an older release on the same files")
+    parser.add_argument("--binary", type=executable, default="aos")
+    parser.add_argument(
+        "--baseline", type=executable, help="also measure an older release on the same files"
+    )
+    parser.add_argument(
+        "--guarded-edits",
+        type=int,
+        metavar="TRIALS",
+        help="only time read, atomic edit and connected lookup cycles on disk (3–100 trials)",
+    )
     args = parser.parse_args()
     if not 1 <= args.paths <= 250000:
         parser.error("path count must be between 1 and 250000")
     with tempfile.TemporaryDirectory() as folder:
+        if args.guarded_edits is not None:
+            if not 3 <= args.guarded_edits <= 100:
+                parser.error("use 3 to 100 trials")
+            fixture(Path(folder), args.paths, True)
+            results = benchmark_edits(Path(folder), args.guarded_edits, args.binary, args.baseline)
+            print(
+                json.dumps(
+                    {"files": args.paths, "trials": args.guarded_edits, "results": results},
+                    indent=2,
+                )
+            )
+            sys.exit(0)
         fixture(Path(folder), args.paths, args.materialize)
         if args.baseline:
             bench(Path(folder), args.baseline, args.paths, args.materialize, trace=False)

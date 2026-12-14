@@ -1,10 +1,21 @@
 """Create the same Git inventory for both benchmark suites."""
 
+import argparse
 import json
+import shutil
 import subprocess
 import time
+from pathlib import Path
 
 SYMBOLS = ["last_declaration", "verify_change", "open_workspace", "rebuild_map"]
+
+
+def executable(name):
+    """Resolve relative binary paths before entering a temporary checkout."""
+    command = shutil.which(name)
+    if not command:
+        raise argparse.ArgumentTypeError(f"cannot find executable {name}")
+    return str(Path(command).resolve())
 
 
 def fixture(root, count, materialize):
