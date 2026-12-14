@@ -6,6 +6,7 @@ Run with an absolute path to the aos executable on a host with Codex installed.
 
 import contextlib
 import errno
+import itertools
 import json
 import os
 import signal
@@ -14,6 +15,8 @@ import sys
 import tempfile
 import time
 from pathlib import Path
+
+from qa.codex_tools import exercise, fixture
 
 
 def ask(p, op, params, num):
@@ -88,16 +91,25 @@ with scratch_home() as tmp:
         "DO_NOT_TRACK": "1",
         "NO_COLOR": "1",
     }
-    root = home / "work"
-    root.mkdir()
     (home / ".codex").mkdir(mode=0o700)
-    subprocess.run(["git", "init", "-q"], env=env, cwd=root, check=True)
-    (root / "src").mkdir()
-    (root / "src/lib.rs").write_text(
-        "pub fn from_private_test_fixture(){}\nfn demo(){from_private_test_fixture()}\n"
-    )
+    root = fixture(home, env)
     subprocess.run(
-        ["codex", "mcp", "add", "agent-os", "--", sys.argv[1], "mcp"], env=env, cwd=root, check=True
+        [
+            "codex",
+            "mcp",
+            "add",
+            "agent-os",
+            "--env",
+            f"AOS_DATA={home}",
+            "--env",
+            f"HOME={home}",
+            "--",
+            sys.argv[1],
+            "mcp",
+        ],
+        env=env,
+        cwd=root,
+        check=True,
     )
     with subprocess.Popen(
         ["codex", "app-server"],
@@ -114,7 +126,11 @@ with scratch_home() as tmp:
                 p,
                 "initialize",
                 {
-                    "clientInfo": {"name": "agent_os_qa", "title": "Tests", "version": "1.0"},
+                    "clientInfo": {
+                        "name": "agent_os_qa",
+                        "title": "Tests",
+                        "version": "1.0",
+                    },
                     "capabilities": {"experimentalApi": True},
                 },
                 1,
@@ -135,14 +151,20 @@ with scratch_home() as tmp:
             tid = o["thread"]["id"]
             for number in range(10, 60):
                 reg = ask(
-                    p, "mcpServerStatus/list", {"threadId": tid, "serverName": "agent-os"}, number
+                    p,
+                    "mcpServerStatus/list",
+                    {"threadId": tid, "serverName": "agent-os"},
+                    number,
                 )
                 if any(
-                    item.get("runtimeStatus") in ("connected", "failed") for item in reg["data"]
+                    item.get("runtimeStatus") in ("connected", "failed")
+                    for item in reg["data"]
                 ):
                     break
                 time.sleep(0.1)
-            tools = next((it["tools"] for it in reg["data"] if it["name"] == "agent-os"), {})
+            tools = next(
+                (it["tools"] for it in reg["data"] if it["name"] == "agent-os"), {}
+            )
             print(
                 "Discovered tool count",
                 len(tools),
@@ -150,45 +172,29 @@ with scratch_home() as tmp:
                 "project_map" in tools,
                 flush=True,
             )
-            assert {
-                "project_map",
-                "find_symbols",
-                "find_references",
-                "trace_symbols",
-                "git_fingerprint",
-            } <= tools.keys()
+            called = set()
+            ids = itertools.count(100)
 
-            def call(number, name, **args):
+            def call(name, **args):
+                called.add(name)
+                number = next(ids)
                 response = ask(
                     p,
                     "mcpServer/tool/call",
-                    {"threadId": tid, "server": "agent-os", "tool": name, "arguments": args},
+                    {
+                        "threadId": tid,
+                        "server": "agent-os",
+                        "tool": name,
+                        "arguments": args,
+                    },
                     number,
                 )
                 if response.get("isError"):
                     sys.exit(f"Failed to call {name}")
                 return json.loads(response["content"][0]["text"])
 
-            assert call(100, "project_map")["files"] == 1
-            query = {"query": "from_private_test_fixture", "directory": "src", "limit": 1}
-            symbol = call(101, "find_symbols", **query)
-            assert symbol["results"][0]["path"] == "src/lib.rs"
-            refs = call(102, "find_references", **query)
-            assert refs["results"][0]["line"] == 1
-            more = call(103, "find_references", **query, cursor=refs["next"])
-            assert more["results"][0]["line"] == 2 and not more["truncated"]
-            trace = call(104, "trace_symbols", symbols=[query["query"], "demo"], directory="src")
-            (row,) = trace["results"]
-            assert row["symbols"]["demo"]["declarations"] == [2]
-            assert row["symbols"][query["query"]]["lines"] == [1, 2]
-            content = call(105, "read_excerpt", path=row["path"], expected_sha256=row["sha256"])
-            assert len(content["lines"]) == 2
-            before = call(106, "git_fingerprint")
-            assert before["changes"] == 1 and len(before["sha256"]) == 64
-            file = root / row["path"]
-            file.write_text(file.read_text().replace("demo()", "show()"))
-            after = call(107, "git_fingerprint")
-            assert after["unverified"] == 0 and before["sha256"] != after["sha256"]
-            print("Harness tool invocation verified. No hosted turn started.", flush=True)
+            exercise(root, call)
+            assert called == set(tools)
+            print("Invoked every advertised tool. No hosted turn started.", flush=True)
         finally:
             stop_group(p)
