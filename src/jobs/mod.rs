@@ -106,12 +106,28 @@ impl Store {
         ensure!(paths.mode().ci, "CI disabled, queue paused");
         ensure!(!paths.draining(), "maintenance pending, queue paused");
         let job = self.submit(req)?;
-        if job.state == "queued"
-            && let Ok(wake) = UnixDatagram::unbound()
-            && wake.set_nonblocking(true).is_ok()
-        {
-            let _ = wake.send_to(&[1], paths.run.join("wakeup.sock"));
+        if job.state == "queued" {
+            wake(paths, SUBMIT);
         }
         Ok(job)
+    }
+
+    pub(crate) fn request_cancel(&self, paths: &crate::system::Paths, id: &str) -> Result<bool> {
+        let changed = self.cancel(id)?;
+        if changed {
+            wake(paths, CANCEL);
+        }
+        Ok(changed)
+    }
+}
+
+const SUBMIT: u8 = 1;
+const CANCEL: u8 = 2;
+
+fn wake(paths: &crate::system::Paths, message: u8) {
+    if let Ok(wake) = UnixDatagram::unbound()
+        && wake.set_nonblocking(true).is_ok()
+    {
+        let _ = wake.send_to(&[message], paths.run.join("wakeup.sock"));
     }
 }

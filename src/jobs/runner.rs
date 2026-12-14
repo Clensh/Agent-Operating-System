@@ -68,10 +68,13 @@ async fn execute_slots(job: &Job, paths: &Paths, store: &Store, slots: usize) ->
 
 async fn cancellation(store: &Store, id: &str) {
     loop {
-        time::sleep(Duration::from_millis(200)).await;
+        // Subscribe first so a committed cancellation cannot land in a
+        // gap between reading the database and waiting for the wakeup.
+        let changed = store.cancellations.notified();
         if store.stopping(id).unwrap_or(true) {
             break;
         }
+        let _ = time::timeout(Duration::from_secs(2), changed).await;
     }
 }
 
@@ -186,7 +189,12 @@ pub async fn run_worker(paths: Paths) -> Result<()> {
                 store.finish(&id,&result)?;
                 store.compact()?;
             }
-            received=wake.recv(&mut buf)=> {received?;}
+            received=wake.recv(&mut buf)=> {
+                if received?==1 && buf[0]==super::CANCEL {
+                    // A datagram only prompts a read. SQLite owns the decision.
+                    status.cancellations.notify_waiters();
+                }
+            }
             _=time::sleep(Duration::from_secs(8))=>{}
         }
     }

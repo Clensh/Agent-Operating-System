@@ -6,7 +6,10 @@ use anyhow::{Result, ensure};
 use rusqlite::{Connection, OpenFlags, OptionalExtension, TransactionBehavior, params};
 use std::{path::Path, sync::LazyLock, time::Duration};
 
-pub struct Store(pub(super) Connection);
+pub struct Store {
+    pub(super) conn: Connection,
+    pub(super) cancellations: tokio::sync::Notify,
+}
 
 const CAPACITY: i64 = 32;
 const CLIENT_SETTINGS: &str = "PRAGMA trusted_schema = OFF; PRAGMA synchronous = FULL;";
@@ -31,7 +34,10 @@ impl Store {
             tx.execute_batch("ALTER TABLE job_steps ADD COLUMN usage TEXT;")?;
         }
         tx.commit()?;
-        Ok(Self(conn))
+        Ok(Self {
+            conn,
+            cancellations: tokio::sync::Notify::new(),
+        })
     }
 
     /// A client must never silently create an unserviced queue.
@@ -44,21 +50,24 @@ impl Store {
         let conn = Connection::open_with_flags(path, flags)?;
         conn.busy_timeout(Duration::from_secs(2))?;
         conn.execute_batch(CLIENT_SETTINGS)?;
-        Ok(Self(conn))
+        Ok(Self {
+            conn,
+            cancellations: tokio::sync::Notify::new(),
+        })
     }
 
     /// External worker writes bump data_version. The connection's own
     /// submissions and cancels are covered by total_changes.
     pub fn revision(&self) -> Result<u64> {
         let other: u32 = self
-            .0
+            .conn
             .query_row("PRAGMA data_version", [], |row| row.get(0))?;
-        Ok(self.0.total_changes().wrapping_add(other as u64))
+        Ok(self.conn.total_changes().wrapping_add(other as u64))
     }
 
     pub(crate) fn consume_grant(&mut self, digest: [u8; 32], expires: u64) -> Result<bool> {
         let tx = self
-            .0
+            .conn
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
         tx.execute(
             "DELETE FROM consumed_grants WHERE expires <= unixepoch()",
@@ -78,7 +87,7 @@ impl Store {
     pub fn submit(&mut self, req: &Submit) -> Result<Job> {
         req.validate()?;
         let tx = self
-            .0
+            .conn
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
         if let Some(job) = lookup(&tx, &req.id)? {
             ensure!(
@@ -110,7 +119,7 @@ impl Store {
     }
 
     pub(super) fn waiting(&self) -> Result<bool> {
-        Ok(self.0.query_row(
+        Ok(self.conn.query_row(
             "SELECT EXISTS(SELECT 1 FROM jobs WHERE state='queued')",
             [],
             |r| r.get(0),
@@ -171,25 +180,29 @@ impl Store {
             .into_iter()
             .chain(scripts.iter().map(|name| name as &dyn rusqlite::ToSql));
         Ok(self
-            .0
+            .conn
             .prepare(&CLAIM)?
             .query_row(rusqlite::params_from_iter(bindings), read)
             .optional()?)
     }
 
     pub fn cancel(&self, id: &str) -> Result<bool> {
-        Ok(self.0.execute(
+        let changed = self.conn.execute(
             "UPDATE jobs SET
             state=CASE state WHEN 'queued' THEN 'cancelled' ELSE 'stopping' END,
             ended=CASE state WHEN 'queued' THEN unixepoch() END
             WHERE id=? AND state IN ('queued','running')",
             [id],
-        )? == 1)
+        )? == 1;
+        if changed {
+            self.cancellations.notify_waiters();
+        }
+        Ok(changed)
     }
 
     pub fn stopping(&self, id: &str) -> Result<bool> {
         Ok(self
-            .0
+            .conn
             .query_row("SELECT state='stopping' FROM jobs WHERE id=?", [id], |r| {
                 r.get(0)
             })?)
@@ -197,7 +210,7 @@ impl Store {
 
     pub fn finish(&mut self, id: &str, result: &Report) -> Result<()> {
         let tx = self
-            .0
+            .conn
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
         let n = tx.execute(
             "UPDATE jobs SET ended=unixepoch(), output=?, elapsed_ms=?,
@@ -236,7 +249,7 @@ impl Store {
     /// Only call while holding the exclusive worker lease and after systemd
     /// has reaped the previous service cgroup. Never replay a claimed command.
     pub fn recover(&self) -> Result<usize> {
-        Ok(self.0.execute(
+        Ok(self.conn.execute(
             "UPDATE jobs SET ended=unixepoch(),state='interrupted',
         output='Worker stopped. Check the workspace before retrying.'
         WHERE state IN ('running','stopping')",
@@ -247,7 +260,7 @@ impl Store {
     pub fn compact(&self) -> Result<()> {
         // Keep IDs for idempotency. An unrestricted rowid-ordered scan walks
         // the complete history on every job. Sort only retained log entries.
-        self.0.execute(
+        self.conn.execute(
             "UPDATE jobs SET output=NULL WHERE rowid IN
           (SELECT rowid FROM jobs INDEXED BY jobs_log WHERE ended IS NOT NULL
           AND output IS NOT NULL ORDER BY rowid DESC LIMIT -1 OFFSET 200)",

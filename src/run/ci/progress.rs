@@ -139,8 +139,10 @@ impl<'a> Progress<'a> {
 
     pub async fn publish(&self) {
         let mut ticks = 0;
+        let mut delay = Duration::from_millis(40);
         loop {
-            tokio::time::sleep(Duration::from_millis(250)).await;
+            tokio::time::sleep(delay).await;
+            delay = Duration::from_millis(250);
             ticks += 1;
             if ticks == 4 {
                 ticks = 0;

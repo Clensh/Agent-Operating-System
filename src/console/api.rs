@@ -67,7 +67,8 @@ pub(super) async fn submit(State(app): State<App>, Json(req): Json<Submit>) -> A
 }
 
 pub(super) async fn cancel(State(app): State<App>, Path(id): Path<String>) -> Api {
-    if !app.database(move |s| s.cancel(&id)).await? {
+    let paths = app.paths.clone();
+    if !app.database(move |s| s.request_cancel(&paths, &id)).await? {
         return Err(Error(Code::CONFLICT, "This task is no longer cancellable."));
     }
     Ok(Json(json!({"ok":true})))

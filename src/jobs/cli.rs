@@ -72,7 +72,10 @@ pub fn run(action: &str, args: &[String]) -> Result<()> {
             let id = args[0].as_str();
             let mut job = lookup(&store, &name, id)?;
             if action == "cancel" {
-                ensure!(store.cancel(id)?, "job already finished or stopping");
+                ensure!(
+                    store.request_cancel(&paths, id)?,
+                    "job already finished or stopping"
+                );
                 job = lookup(&store, &name, id)?;
             }
             // Read-only, with no transaction held between samples. A client
