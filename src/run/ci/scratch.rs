@@ -112,16 +112,15 @@ impl Scratch<'_> {
         self.set_path(cmd, self.dir.path());
     }
 
-    pub fn for_case(&self, cmd: &mut Command) -> Result<TempDir> {
+    pub fn for_case(&self) -> Result<TempDir> {
         let dir = Builder::new()
             .prefix("group-")
             .permissions(Permissions::from_mode(0o700))
             .tempdir_in(self.dir.path())?;
-        self.set_path(cmd, dir.path());
         Ok(dir)
     }
 
-    fn set_path(&self, cmd: &mut Command, path: &Path) {
+    pub fn set_path(&self, cmd: &mut Command, path: &Path) {
         for name in ["TMPDIR", "TMP", "TEMP", "TEST_TMPDIR"] {
             cmd.env(name, path);
         }

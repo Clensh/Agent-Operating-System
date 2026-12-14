@@ -122,3 +122,44 @@ fn learned_order_only_follows_successful_exact_discovery_and_still_runs_every_gr
         "ABBAAAAC"
     );
 }
+
+#[test]
+fn native_groups_honor_nested_directories_and_empty_suite_checks() {
+    let owner = tempfile::tempdir().unwrap();
+    let root = owner.path();
+    let services = root.join("services");
+    fs::create_dir_all(services.join("shell/tests")).unwrap();
+    fs::create_dir(services.join("py")).unwrap();
+    fs::write(
+        services.join("shell/tests/run.sh"),
+        "test -f tests/run.sh && echo shell > ran",
+    )
+    .unwrap();
+    let unit = services.join("py/test_value.py");
+    fs::write(&unit,"import unittest\nclass Test(unittest.TestCase):\n def test_value(self): self.assertEqual('ok'.upper(), 'OK')\n").unwrap();
+    let mut config = json!({"version":1,"steps":[{
+    "id":"multi","cwd":"services","suite":{"case_memory_mib":40,"cases":[
+     {"id":"shell","cwd":"shell","runner":"bash"},
+     {"id":"py","cwd":"py","runner":"python","report":"unittest"}
+    ]}}]});
+    write(root, config.clone());
+    let result = invoke(root, &["run"], true);
+    assert_eq!(result["steps"][0]["suite"]["reported_tests"], 1);
+    assert_eq!(
+        fs::read_to_string(services.join("shell/ran")).unwrap(),
+        "shell\n"
+    );
+    fs::write(unit, "import unittest\n").unwrap();
+    let bad = invoke(root, &["run"], false);
+    assert!(
+        bad["steps"][0]["stderr"]
+            .as_str()
+            .unwrap()
+            .contains("No passing tests")
+    );
+    fs::remove_file(services.join("shell/ran")).unwrap();
+    config["steps"][0]["suite"]["cases"][1]["cwd"] = json!("..");
+    write(root, config);
+    invoke(root, &["run"], false);
+    assert!(!services.join("shell/ran").exists());
+}

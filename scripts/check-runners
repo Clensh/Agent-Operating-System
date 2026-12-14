@@ -78,13 +78,45 @@ def check(home, binary, names):
                 row["task"] == "ci" and row["matches_current"]
                 for row in aos("evidence")["tests"]
             )
+            # Same runner through the mixed-language group path. Use real
+            # processes and assert the guard sees the unchanged worktree.
+            config = project / ".aos/ci.json"
+            original = config.read_bytes()
+            group = {
+                "id": "test",
+                "memory_mib": 512,
+                "scratch_mib": 32,
+                "suite": {
+                    "case_memory_mib": 320,
+                    "cases": [{"id": name, "runner": name}],
+                },
+            }
+            config.write_text(json.dumps({"version": 1, "steps": [group]}))
+            try:
+                digest = aos("fingerprint")["sha256"]
+                page = aos("ci", "run", "--expect", digest)
+            except subprocess.CalledProcessError as error:
+                print(error.output[-1500:], file=sys.stderr)
+                raise
+            finally:
+                config.write_bytes(original)
+            assert page["checked_sha256"] == digest
+            step = page["steps"][0]
+            assert step["suite"]["passed"] == 1
+            assert step["suite"]["results"][0]["id"] == name
+            assert step["scratch"] in {"tmpfs", "system"}
+            if name == "go":
+                assert (home / "runtime/go-runs").read_bytes() == b"xxx"
             print(
                 name,
                 "passed",
                 result["elapsed_ms"],
                 "ms, pipeline",
                 checked["elapsed_ms"],
+                "ms, group",
+                step["suite"]["execution_ms"],
                 "ms",
+                step["scratch"],
                 flush=True,
             )
             if name in {"node", "go", "rust"}:

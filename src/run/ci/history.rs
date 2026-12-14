@@ -57,23 +57,13 @@ impl History {
         Some(this)
     }
 
-    pub fn case_key<'a>(
-        &self,
-        id: &str,
-        commands: impl Iterator<Item = (&'a str, &'a [String])>,
-    ) -> String {
+    pub fn case_key(&self, id: &str, cases: &impl Serialize) -> Result<String> {
         let mut hash = Sha256::new();
         hash.update(self.key.as_bytes());
         hash.update(id.as_bytes());
-        for (name, argv) in commands {
-            hash.update([0, 0xff]);
-            hash.update(name.as_bytes());
-            for arg in argv {
-                hash.update([0]);
-                hash.update(arg.as_bytes());
-            }
-        }
-        format!("{:x}", hash.finalize())
+        hash.update([0]);
+        serde_json::to_writer(&mut hash, cases)?;
+        Ok(format!("{:x}", hash.finalize()))
     }
 
     pub fn read(&self, key: &str, len: usize) -> Result<Vec<u64>> {

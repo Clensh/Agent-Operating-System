@@ -52,8 +52,8 @@ fn valid_argv(argv: &[String]) -> bool {
         && argv.iter().all(|arg| !arg.contains('\0'))
 }
 
-fn under(root: &Path, step: &Step) -> Result<PathBuf> {
-    let Some(cwd) = &step.cwd else {
+fn under(root: &Path, cwd: Option<&Path>) -> Result<PathBuf> {
+    let Some(cwd) = cwd else {
         return Ok(root.to_owned());
     };
     ensure!(cwd.is_relative(), "cwd must be a relative directory");
@@ -103,7 +103,7 @@ impl Plan {
                 (1..=max_ms).contains(&s.timeout_ms.unwrap_or(1)),
                 "invalid step timeout"
             );
-            under(root, s)?;
+            under(root, s.cwd.as_deref())?;
             deps.push(
                 s.after
                     .iter()
@@ -121,7 +121,7 @@ impl Plan {
 }
 
 async fn execute(root: &Path, s: &Step, deadline: Instant) -> Result<Value> {
-    let dir = under(root, s)?;
+    let dir = under(root, s.cwd.as_deref())?;
     let mut cmd = Command::new(&s.argv[0]);
     cmd.args(&s.argv[1..]);
     s.hint_threads(&mut cmd);

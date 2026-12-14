@@ -1,7 +1,7 @@
 use super::{manifest::Pipeline, prepare::Builds, progress::Progress, scratch};
 use crate::{
     command,
-    jobs::{commands, no_tests},
+    jobs::{Task, commands, no_tests},
     run::{Step, under},
 };
 use anyhow::{Context, Result};
@@ -36,7 +36,7 @@ impl Runner<'_> {
             }
         };
         let runner = pipeline.recipes[i].runner;
-        let dir = under(root, spec)?;
+        let dir = under(root, spec.cwd.as_deref())?;
         let deadline = spec
             .timeout_ms
             .map(|ms| started + Duration::from_millis(ms))
@@ -80,37 +80,20 @@ impl Runner<'_> {
             };
             vec![cmd]
         };
-        let mut stdout = String::new();
-        let mut stderr = String::new();
-        let mut clipped = false;
-        let mut last = None;
-        for mut cmd in commands {
-            cmd.env("CI", "true")
-                .env("AOS_THREADS", threads.to_string());
-            Step::thread_env(&mut cmd, threads);
-            if let Some(workspace) = &scratch {
-                workspace.apply(&mut cmd);
-            }
-            let remaining = deadline
-                .checked_duration_since(Instant::now())
-                .context("step deadline reached")?;
-            let mut page = command::step_observed(cmd, &dir, remaining, pending(), output).await?;
-            if let Some(task) = runner {
-                no_tests::validate(task, &mut page);
-            }
-            stdout.push_str(&page.stdout);
-            stderr.push_str(&page.stderr);
-            clipped |= page.clipped;
-            let ok = page.ok;
-            last = Some(page);
-            if !ok {
-                break;
-            }
-        }
-        let mut output = last.context("empty CI command list")?;
-        output.stdout = stdout;
-        output.stderr = stderr;
-        output.clipped = clipped;
+        let output = run_commands(
+            commands,
+            runner,
+            &dir,
+            deadline,
+            threads,
+            |cmd| {
+                if let Some(workspace) = &scratch {
+                    workspace.apply(cmd);
+                }
+            },
+            output,
+        )
+        .await?;
         let mut page = json!(output);
         page["elapsed_ms"] = json!(started.elapsed().as_millis());
         if let Some(workspace) = scratch {
@@ -118,4 +101,47 @@ impl Runner<'_> {
         }
         Ok(page)
     }
+}
+
+pub(super) fn configure(cmd: &mut Command, threads: usize) {
+    cmd.env("CI", "true")
+        .env("AOS_THREADS", threads.to_string());
+    Step::thread_env(cmd, threads);
+}
+
+/// Native checks can require multiple commands (configure, build, test).
+/// A case and an ordinary step share their deadlines and result checks.
+pub(super) async fn run_commands(
+    commands: Vec<Command>,
+    runner: Option<Task>,
+    dir: &Path,
+    deadline: Instant,
+    threads: usize,
+    setup: impl Fn(&mut Command),
+    observe: impl Fn(&[u8]),
+) -> Result<command::Output> {
+    let mut previous: Option<command::Output> = None;
+    for mut cmd in commands {
+        configure(&mut cmd, threads);
+        setup(&mut cmd);
+        let remaining = deadline
+            .checked_duration_since(Instant::now())
+            .context("step deadline reached")?;
+        let mut output = command::step_observed(cmd, dir, remaining, pending(), &observe).await?;
+        if let Some(task) = runner {
+            no_tests::validate(task, &mut output);
+        }
+        if let Some(mut log) = previous {
+            log.stdout.push_str(&output.stdout);
+            log.stderr.push_str(&output.stderr);
+            output.stdout = log.stdout;
+            output.stderr = log.stderr;
+            output.clipped |= log.clipped;
+        }
+        if !output.ok {
+            return Ok(output);
+        }
+        previous = Some(output);
+    }
+    previous.context("empty CI command list")
 }

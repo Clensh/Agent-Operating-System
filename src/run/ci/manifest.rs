@@ -138,6 +138,7 @@ impl Pipeline {
                     "suites need whole thread slots"
                 );
                 suite.validate(
+                    &crate::run::under(root, step.cwd.as_deref())?,
                     step.memory_mib.unwrap_or(128),
                     decl.scratch_mib.unwrap_or(0),
                 )?;

@@ -4,8 +4,11 @@ mod lanes;
 mod results;
 mod spec;
 
-use super::{execute::Runner, scratch::Scratch};
-use crate::{command, run::Step};
+use super::{
+    execute::{self, Runner},
+    scratch::Scratch,
+};
+use crate::{command, jobs::commands, run::under};
 use anyhow::{Context, Result, ensure};
 use futures_util::{StreamExt, stream::FuturesUnordered};
 use lanes::Lanes;
@@ -16,7 +19,6 @@ pub(super) use spec::Suite;
 use std::{
     borrow::Cow,
     cmp::Reverse,
-    future::pending,
     path::Path,
     time::{Duration, Instant},
 };
@@ -30,12 +32,9 @@ pub(super) struct Execution<'r, 'a> {
     pub threads: usize,
 }
 
-fn command_for(argv: &[String], threads: usize) -> Command {
+fn program(argv: &[String]) -> Command {
     let mut cmd = Command::new(&argv[0]);
-    cmd.args(&argv[1..])
-        .env("CI", "true")
-        .env("AOS_THREADS", threads.to_string());
-    Step::thread_env(&mut cmd, threads);
+    cmd.args(&argv[1..]);
     cmd
 }
 
@@ -55,38 +54,53 @@ impl Execution<'_, '_> {
             .as_deref()
             .context("missing discovery command")?;
         let id = &self.runner.pipeline.plan.steps[self.index].id;
-        let data = command::discover(
-            command_for(argv, self.threads),
-            self.dir,
-            self.remaining()?,
-            |chunk| {
-                if let Some(live) = self.runner.observer {
-                    live.log.append(id, chunk);
-                }
-            },
-        )
+        let mut cmd = program(argv);
+        execute::configure(&mut cmd, self.threads);
+        let data = command::discover(cmd, self.dir, self.remaining()?, |chunk| {
+            if let Some(live) = self.runner.observer {
+                live.log.append(id, chunk);
+            }
+        })
         .await?;
         let cases: Vec<Case> = serde_json::from_str(&data).context("invalid test group list")?;
-        spec::validate(&cases)?;
+        spec::validate(self.dir, &cases)?;
         Ok(Cow::Owned(cases))
     }
 
     async fn one(&self, case: &Case, scratch: Option<&Scratch<'_>>) -> Result<command::Output> {
-        let mut cmd = command_for(&case.argv, 1);
-        let _dir = scratch.map(|s| s.for_case(&mut cmd)).transpose()?;
-        let remaining = self.remaining()?;
-        let limit = case
+        let dir = under(self.dir, case.cwd.as_deref())?;
+        let commands = if let Some(task) = case.runner {
+            commands::plan(task, &dir, 1)?
+        } else {
+            vec![program(
+                case.argv.as_deref().context("missing case command")?,
+            )]
+        };
+        let temp = scratch.map(Scratch::for_case).transpose()?;
+        let deadline = case
             .timeout_ms
-            .map(Duration::from_millis)
-            .unwrap_or(remaining)
-            .min(remaining);
+            .map(|ms| Instant::now() + Duration::from_millis(ms))
+            .unwrap_or(self.deadline)
+            .min(self.deadline);
         let step = &self.runner.pipeline.plan.steps[self.index].id;
         let label = format!("{step}/{}", case.id);
-        command::step_observed(cmd, self.dir, limit, pending(), |chunk| {
-            if let Some(live) = self.runner.observer {
-                live.log.append(&label, chunk);
-            }
-        })
+        execute::run_commands(
+            commands,
+            case.runner,
+            &dir,
+            deadline,
+            1,
+            |cmd| {
+                if let (Some(space), Some(temp)) = (scratch, &temp) {
+                    space.set_path(cmd, temp.path());
+                }
+            },
+            |chunk| {
+                if let Some(live) = self.runner.observer {
+                    live.log.append(&label, chunk);
+                }
+            },
+        )
         .await
     }
 
@@ -99,13 +113,10 @@ impl Execution<'_, '_> {
         self.runner.case_count.set(total);
         let spec = &self.runner.pipeline.plan.steps[self.index];
         let recipe = &self.runner.pipeline.recipes[self.index];
-        let times = self.runner.history.map(|history| {
-            let key = history.case_key(
-                &spec.id,
-                cases.iter().map(|c| (c.id.as_str(), c.argv.as_slice())),
-            );
+        let times = self.runner.history.and_then(|history| {
+            let key = history.case_key(&spec.id, &cases).ok()?;
             let old = history.read(&key, count).unwrap_or_default();
-            (history, key, old)
+            Some((history, key, old))
         });
         let previous = |i: usize| {
             times
