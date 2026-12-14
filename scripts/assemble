@@ -5,11 +5,12 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 dest=.build/release
 rm -rf -- "$dest"
-mkdir -p "$dest/bin" "$dest/os" "$dest/web"
+mkdir -p "$dest/bin" "$dest/os/host" "$dest/web"
 for bin in aos aos-worker aosd; do
     install -m 0755 "target/x86_64-unknown-linux-musl/release/$bin" "$dest/bin/"
 done
 cp -R os/runtime os/native os/update os/trust "$dest/os/"
+cp os/host/create-volume os/host/volume.mount "$dest/os/host/"
 cp os/providers.json "$dest/os/"
 cp -R web/. "$dest/web/"
 find "$dest" -name __pycache__ -type d -prune -exec rm -r -- {} +

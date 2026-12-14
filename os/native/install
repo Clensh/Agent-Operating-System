@@ -9,7 +9,10 @@ cd "$(dirname "$0")"
 test -f "$bundle/agent-os.json.sig"
 test ! -e /opt/agent-os/current
 if [[ -e /var/lib/agent-os-host/volume/system/sbin/init ]]; then
-    systemctl is-active --quiet agent-os.service && { echo 'Stop staging before native install.' >&2; exit 1; }
+    if systemctl is-active --quiet agent-stage.service || systemctl is-active --quiet agent-os.service; then
+        echo 'Stop staging before native install.' >&2
+        exit 1
+    fi
 fi
 ./packages
 if [[ ! -e /var/lib/agent-os-host/disk.btrfs ]];then ../host/create-volume;fi

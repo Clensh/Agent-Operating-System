@@ -1,8 +1,8 @@
 [Unit]
 Description=Private Agent OS outbound network
-BindsTo=agent-os.service
-PartOf=agent-os.service
-After=agent-os.service network.target
+BindsTo=agent-stage.service
+PartOf=agent-stage.service
+After=agent-stage.service network.target
 
 [Service]
 PrivateMounts=yes

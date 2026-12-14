@@ -14,4 +14,5 @@ chmod 0755 "$dest/main.py"
 install -m 0644 system/* /etc/systemd/system/
 ln -sfn "$dest/main.py" /usr/local/sbin/agent-update
 systemctl daemon-reload
-systemd-analyze verify agent-update.timer agent-maintenance.timer
+systemd-analyze verify agent-update.timer agent-maintenance.timer agent-boot.service
+systemctl start agent-boot.service

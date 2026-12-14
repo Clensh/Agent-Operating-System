@@ -8,9 +8,10 @@ import time
 
 import health
 import idle
+import slots
 import stage
-from common import (BASE, BOOT, CURRENT, DATA, PENDING, REBOOT, RELEASES,
-                    TRANSACTION, clear, load, report, save, service, sync_dir)
+from common import (BASE, BOOT, CONFIG, CURRENT, DATA, PENDING, REBOOT, RELEASES,
+                    TRANSACTION, clear, load, report, run_agent, save, service, sync_dir)
 
 T3 = "agent-t3.service"
 PROXY = "agent-t3-gateway.socket"
@@ -30,7 +31,18 @@ def select(slot: Path) -> None:
 
 def configure(root: Path) -> None:
     stage.components(root, prepare=False)
+    if (CONFIG / "owner").is_file() and (root / "os/native/policy").exists():
+        for script in ("policy", "resources"):
+            subprocess.run([root / "os/native" / script], check=True, timeout=30)
     subprocess.run([root / "os/runtime/install"], check=True, timeout=90)
+
+
+def profile(tx: dict, action: str) -> None:
+    if tx.get("profile") and (action == "save" or tx.get("checkpointed")):
+        script = Path(__file__).with_name("t3state.py").resolve()
+        run_agent("/usr/bin/python3", "-I", str(script), str(tx["new"]), action, timeout=115)
+        if action != "discard":
+            os.sync()
 
 
 def start(root: Path, kind: str) -> None:
@@ -64,7 +76,7 @@ def open_gate() -> None:
     service("start", "agent-desktop.path", PROXY)
 
 
-def recover() -> None:
+def recover(*, booting: bool = False) -> None:
     tx = load(TRANSACTION)
     if not tx:
         return
@@ -73,12 +85,20 @@ def recover() -> None:
         return
     previous = RELEASES / str(tx["old"])
     kind = tx["kind"]
-    if kind == "runtime":
+    if not booting and kind == "runtime":
         service("stop", PROXY, "agent-t3-gateway.service", T3)
-    if kind != "live":
+    if not booting and kind != "live":
         service("stop", WORKER)
+    profile(tx, "restore")
     select(previous)
-    start(previous, kind)
+    if booting:
+        # The boot gate is a prerequisite of these services. No recursive
+        # starts, and no new runs on a partially installed release.
+        if kind == "runtime":
+            configure(previous)
+    else:
+        start(previous, kind)
+        open_gate()
     save(DATA / f"failed-{tx['new']}", {"at":int(time.time())})
     clear(PENDING)
     clear(TRANSACTION)
@@ -87,6 +107,7 @@ def recover() -> None:
 
 
 def finish(tx: dict) -> None:
+    subprocess.run([CURRENT / "os/update/promote"], check=True, timeout=60)
     if tx["reboot"]:
         save(REBOOT, {"boot":tx["boot"]})
     save(DATA / "active.json", {"current":tx["new"], "previous":tx.get("old")})
@@ -94,6 +115,12 @@ def finish(tx: dict) -> None:
     clear(TRANSACTION)
     idle.reset()
     report("Active", "Release passed console, worker and T3 health checks.")
+    try:
+        profile(tx, "discard")
+        slots.prune(tx["new"], tx.get("old"))
+    except (OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
+        # A retention failure is not an activation failure.
+        print(f"Release cleanup deferred ({type(error).__name__})")
 
 
 def apply(*, initial: bool = False) -> None:
@@ -108,7 +135,15 @@ def apply(*, initial: bool = False) -> None:
     if pending["expires"] <= time.time():
         idle.reset()
         raise ValueError("release expired before activation")
-    kind = stage.kind(target)
+    if not initial and (CONFIG / "hold").exists():
+        idle.reset()
+        report("On hold", "Release activation paused by the operator.")
+        return
+    kind = pending["activation"]
+    if not initial and kind != "live" and not idle.permitted(pending["reboot"]):
+        return
+    if pending["fingerprint"] != slots.fingerprint(target) or stage.kind(target) != kind:
+        raise ValueError("the staged release has changed")
     if initial:
         if CURRENT.exists() or kind != "runtime":
             raise ValueError("bootstrap requires an unprovisioned installation")
@@ -116,11 +151,10 @@ def apply(*, initial: bool = False) -> None:
         start(target, kind)
         finish({"new":pending["sequence"], "reboot":pending["reboot"], "boot":BOOT.read_text()})
         return
-    if kind != "live" and not idle.permitted(pending["reboot"]):
-        return
     previous = load(CURRENT / "metadata.json")
     tx = {"new":pending["sequence"], "old":previous["sequence"], "phase":"switching",
-          "reboot":pending["reboot"], "boot":BOOT.read_text(), "kind":kind}
+          "reboot":pending["reboot"], "boot":BOOT.read_text(), "kind":kind,
+          "profile":not stage.equal_files(CURRENT/"os/providers.json",target/"os/providers.json")}
     save(TRANSACTION, tx)
     try:
         if kind != "live":
@@ -134,6 +168,10 @@ def apply(*, initial: bool = False) -> None:
             service("stop", WORKER)
             if kind == "runtime":
                 service("stop", T3)
+                profile(tx, "save")
+                if tx["profile"]:
+                    tx["checkpointed"] = True
+                    save(TRANSACTION, tx)
         select(target)
         if kind == "worker":
             open_gate()

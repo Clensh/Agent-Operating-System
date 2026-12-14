@@ -1,0 +1,25 @@
+#!/bin/bash
+# Called only from the verified release transaction. Keep a separate bootstrap
+# manager for an operator repair. Never rotate the trust root from a download.
+set -euo pipefail
+umask 022
+cd "$(dirname "$0")"
+dir=$(pwd -P)
+[[ $dir =~ ^/opt/agent-os/releases/[0-9]+/os/update$ ]]
+cmp ../trust/release-signers /etc/agent-os/release-signers
+"$dir/main.py" --help >/dev/null
+changed=0
+for unit in system/*; do
+    dest=/etc/systemd/system/$(basename "$unit")
+    if ! cmp -s "$unit" "$dest"; then
+        install -m 0644 "$unit" "$dest.new"
+        mv -Tf "$dest.new" "$dest"
+        changed=1
+    fi
+done
+if ((changed)); then
+    systemctl daemon-reload
+    systemd-analyze verify agent-update.timer agent-maintenance.timer agent-boot.service
+fi
+ln -sfn "$dir/main.py" /usr/local/sbin/.agent-update.next
+mv -Tf /usr/local/sbin/.agent-update.next /usr/local/sbin/agent-update

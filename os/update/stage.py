@@ -9,6 +9,7 @@ import tempfile
 import time
 
 import artifact
+import slots
 from common import (CURRENT, DATA, PENDING, RELEASES, load, save, report, sync_dir)
 
 LEDGER = DATA / "highest.json"
@@ -81,7 +82,8 @@ def stage(directory: Path, *, remote: bool = False) -> dict | None:
     components(target, prepare=True)
     space()
     os.sync()
-    pending = dict(meta, activation=kind(target), staged=int(time.time()))
+    pending = dict(meta, activation=kind(target), staged=int(time.time()),
+                   fingerprint=slots.fingerprint(target))
     save(PENDING, pending)
     save(LEDGER, meta)
     report("Staged", "Verified and ready. Waiting for safe activation.", checked=True)

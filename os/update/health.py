@@ -38,6 +38,9 @@ def healthy(version: str) -> None:
                 raise ValueError("empty T3 response")
             if not run_agent("/usr/local/bin/aos", "--version").decode().strip().endswith(" "+version):
                 raise ValueError("agent tools version mismatch")
+            activity = json.loads(run_agent("/usr/local/bin/aos", "activity"))
+            if not all(type(activity[k]) is int for k in ("jobs", "sessions", "turns")):
+                raise ValueError("incompatible agent state")
             return
         except (OSError, ValueError, KeyError, subprocess.SubprocessError):
             time.sleep(1)

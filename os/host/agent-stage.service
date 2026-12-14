@@ -1,7 +1,8 @@
 [Unit]
 Description=Isolated Agent OS staging machine
+ConditionPathExists=!/etc/agent-os/owner
 After=network.target systemd-machined.service
-Wants=systemd-machined.service agent-os-network.service
+Wants=systemd-machined.service agent-stage-network.service
 RequiresMountsFor=/var/lib/agent-os-host/volume
 StartLimitIntervalSec=180
 StartLimitBurst=3
@@ -20,11 +21,11 @@ MemoryMax=1800M
 MemorySwapMax=768M
 TasksMax=1200
 Environment=SYSTEMD_NSPAWN_LOCK=1
-ExecStartPre=/usr/bin/install -d -m 0700 -o 524288 -g 524288 /run/agent-os-link
+ExecStartPre=/usr/bin/install -d -m 0700 -o 524288 -g 524288 /run/agent-os-stage
 ExecStart=/usr/bin/systemd-nspawn --quiet --boot --keep-unit --settings=no \
     --machine=agentos --hostname=agent-os --directory=/var/lib/agent-os-host/volume/system \
     --private-network --private-users=524288:65536 --private-users-ownership=map \
-    --bind=/run/agent-os-link:/run/agent-os-link:norbind \
+    --bind=/run/agent-os-stage:/run/agent-os-link:norbind \
     --resolv-conf=off --link-journal=no --timezone=off --console=passive
 KillMode=mixed
 Restart=on-failure

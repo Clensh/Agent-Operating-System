@@ -1,0 +1,13 @@
+[Unit]
+Description=Recover interrupted Agent OS releases before accepting work
+RequiresMountsFor=/home/agent /opt/agent-os /var/lib/agent-os-update
+After=systemd-tmpfiles-setup.service
+Before=agent-t3.service agent-console.service agent-worker.service agent-desktop.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/agent-update preflight
+RemainAfterExit=yes
+TimeoutStartSec=3min
+UMask=0022
+PrivateTmp=yes

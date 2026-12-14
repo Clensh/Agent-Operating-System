@@ -101,6 +101,7 @@ def unpack(file: Path, destination: Path) -> None:
             entry.mode = 0o755 if entry.mode & 0o111 else 0o644
             archive.extract(entry, destination, filter="data")
     for path in ["bin/aos", "bin/aosd", "bin/aos-worker", "web/index.html",
-                 "os/runtime/install", "os/runtime/providers.py", "os/providers.json"]:
+                 "os/runtime/install", "os/runtime/providers.py", "os/providers.json",
+                 "os/update/promote", "os/update/main.py", "os/trust/release-signers"]:
         if PurePosixPath(path) not in seen:
             raise ValueError(f"incomplete release, missing {path}")

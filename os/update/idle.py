@@ -7,7 +7,7 @@ import pwd
 import subprocess
 import time
 
-from common import BASE, BOOT, CONFIG, CURRENT, DATA, DRAIN, REBOOT, active, clear, load, report, run_agent, save
+from common import BASE, BOOT, CONFIG, DATA, DRAIN, REBOOT, RELEASES, active, clear, load, report, run_agent, save
 
 QUIET = DATA / "quiet.json"
 USER_RUN = Path("/run/agent-os-user")
@@ -15,21 +15,31 @@ SECONDS_QUIET = 120
 SECONDS_DRAIN = 60
 
 
+def managed_process(exe: Path, group: str, t3: Path) -> bool:
+    # Match the service as well as the executable. After a live upgrade the
+    # worker may still be using its original, immutable release directory.
+    prefix = "0::/agentos.slice/"
+    if group == prefix + "agent-t3.service" and t3.is_relative_to(BASE / "tools"):
+        monitor = t3.parent / "resource-monitor/linux-x64/t3-resource-monitor"
+        return exe in (t3, monitor)
+    if not exe.is_relative_to(RELEASES):
+        return False
+    rel = exe.relative_to(RELEASES).parts
+    if len(rel) != 3 or not rel[0].isdecimal() or rel[1] != "bin":
+        return False
+    units = {"aos-worker": "agent-worker.service", "aosd": "agent-console.service"}
+    return rel[2] in units and group == prefix + units[rel[2]]
+
+
 def other_work() -> bool:
     uid = pwd.getpwnam("agent").pw_uid
-    allowed = {
-        str((CURRENT / "bin/aos-worker").resolve()),
-        str((CURRENT / "bin/aosd").resolve()),
-        str(Path("/usr/local/bin/t3").resolve()),
-    }
-    monitor = Path("/usr/local/bin/t3").resolve().parent / "resource-monitor/linux-x64/t3-resource-monitor"
-    if monitor.is_relative_to(BASE / "tools"):
-        allowed.add(str(monitor))
+    t3 = Path("/usr/local/bin/t3").resolve()
     for file in Path("/proc").glob("[0-9]*/status"):
         try:
             if file.stat().st_uid != uid:
                 continue
-            if str((file.parent / "exe").readlink()) not in allowed:
+            group = (file.parent / "cgroup").read_text().strip()
+            if not managed_process((file.parent / "exe").readlink(), group, t3):
                 return True
         except (FileNotFoundError, ProcessLookupError):
             continue

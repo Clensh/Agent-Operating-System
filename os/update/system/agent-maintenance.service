@@ -9,7 +9,7 @@ ConditionPathExists=|/etc/agent-os/drain
 
 [Service]
 Type=oneshot
-ExecStart=/usr/local/lib/agent-os/update/main.py maintain
+ExecStart=/usr/local/sbin/agent-update maintain
 TimeoutStartSec=8min
 Nice=8
 IOSchedulingClass=idle

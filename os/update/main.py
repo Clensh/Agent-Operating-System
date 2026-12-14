@@ -9,14 +9,21 @@ from pathlib import Path
 import sys
 import tempfile
 
+sys.dont_write_bytecode = True
 sys.path.insert(0,str(Path(__file__).resolve().parent))
 import activate
 import idle
 import stage
-from common import DATA, DRAIN, PENDING, TRANSACTION, load, report
+from common import DATA, DRAIN, PENDING, STATUS, TRANSACTION, load, report
 
 
 def command(op: str, directory: Path | None) -> None:
+    if op == "preflight":
+        activate.recover(booting=True)
+        idle.reset()
+        if not idle.needs_reboot() and load(STATUS).get("status") == "Restarting":
+            report("Active", "Restart completed. Agent OS is starting.")
+        return
     if TRANSACTION.exists():
         activate.recover()
         return
@@ -47,7 +54,7 @@ def command(op: str, directory: Path | None) -> None:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("op", choices=("bootstrap","stage","check","maintain","recover"))
+    parser.add_argument("op", choices=("bootstrap","stage","check","maintain","recover","preflight"))
     parser.add_argument("directory", nargs="?", type=Path)
     args = parser.parse_args()
     if os.geteuid()!=0 or os.uname().machine!="x86_64":
@@ -58,6 +65,8 @@ def main() -> None:
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
+            if args.op == "preflight":
+                sys.exit("Another update is in progress. Cannot establish boot state.")
             return
         try:
             command(args.op,args.directory)

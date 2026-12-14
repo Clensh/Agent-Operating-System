@@ -6,7 +6,7 @@ ConditionPathExists=/etc/agent-os/release-signers
 
 [Service]
 Type=oneshot
-ExecStart=/usr/local/lib/agent-os/update/main.py check
+ExecStart=/usr/local/sbin/agent-update check
 TimeoutStartSec=45min
 Nice=10
 IOSchedulingClass=idle

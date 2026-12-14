@@ -1,6 +1,6 @@
 [Unit]
 Description=Agent OS bounded compressed storage
-Before=agent-os.service
+Before=agent-stage.service home-agent.mount
 
 [Mount]
 What=/var/lib/agent-os-host/disk.btrfs
