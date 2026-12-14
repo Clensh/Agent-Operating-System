@@ -41,6 +41,7 @@ import json
 from pathlib import Path
 sys.path.insert(0,str(Path("/usr/local/sbin/agent-update").resolve().parent))
 import common as c
+import gate
 import health
 a,b=os.openpty()
 os.close(a)
@@ -50,7 +51,7 @@ state=c.load(c.DATA / "active.json")
 if state.get("current")!=meta.get("sequence") or c.CURRENT.resolve()!=c.RELEASES/str(state["current"]):
     sys.exit("Inconsistent release selection")
 print(f"Agent OS {meta['version']} (release {state['current']}, commit {meta['commit'][:10]})")
-if c.DRAIN.exists() or c.PENDING.exists() or c.TRANSACTION.exists() or c.REBOOT.exists():
+if c.DRAIN.exists() or c.PENDING.exists() or c.TRANSACTION.exists() or c.REBOOT.exists() or gate.MARKER.exists():
     sys.exit("Maintenance pending. Retry health probes after activation.")
 health.healthy(meta["version"])
 health.validate_providers()

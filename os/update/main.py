@@ -13,14 +13,26 @@ from pathlib import Path
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import activate
+import gate
 import idle
 import stage
 from common import DATA, DRAIN, PENDING, STATUS, TRANSACTION, load, report
 
 
+def maintain() -> None:
+    if PENDING.exists():
+        activate.apply()
+    elif idle.needs_reboot():
+        gate.reboot()
+    elif DRAIN.exists():
+        idle.reset()
+        report("Active", "No further maintenance required.")
+
+
 def command(op: str, directory: Path | None) -> None:
     if op == "preflight":
         activate.recover(booting=True)
+        gate.recover(booting=True)
         idle.reset()
         if not idle.needs_reboot() and load(STATUS).get("status") == "Restarting":
             report("Active", "Restart completed. Agent OS is starting.")
@@ -28,9 +40,16 @@ def command(op: str, directory: Path | None) -> None:
     if TRANSACTION.exists():
         activate.recover()
         return
+    if gate.recover():
+        return
     if op == "recover":
         if DRAIN.exists():
             idle.reset()
+        return
+    # The update lock is exclusive. A slow remote fetch must not keep an
+    # already drained workstation closed to new work for its entire timeout.
+    if op == "check" and directory is None and DRAIN.exists():
+        maintain()
         return
     if op in ("check", "bootstrap", "stage"):
         if directory is not None:
@@ -44,19 +63,14 @@ def command(op: str, directory: Path | None) -> None:
             activate.apply(initial=True)
         if op != "check":
             return
-    if PENDING.exists():
-        activate.apply()
-    elif idle.needs_reboot():
-        activate.reboot()
-    elif DRAIN.exists():
-        idle.reset()
-        report("Active", "No further maintenance required.")
+    maintain()
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
-        "op", choices=("bootstrap", "stage", "check", "maintain", "recover", "preflight")
+        "op",
+        choices=("bootstrap", "stage", "check", "maintain", "recover", "preflight"),
     )
     parser.add_argument("directory", nargs="?", type=Path)
     args = parser.parse_args()

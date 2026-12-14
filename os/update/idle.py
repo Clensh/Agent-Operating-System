@@ -61,6 +61,10 @@ def other_work() -> bool:
     return False
 
 
+def shutdown_pending() -> bool:
+    return any(Path(p).exists() for p in ["/run/nologin", "/run/systemd/shutdown/scheduled"])
+
+
 def reason(reboot: bool) -> str | None:
     try:
         if active("agent-desktop.service") or (USER_RUN / "desktop.requested").exists():
@@ -77,7 +81,7 @@ def reason(reboot: bool) -> str | None:
         if activity["turns"] != 0 or activity["sessions"] != 0:
             return "T3 has unfinished work."
         if reboot:
-            if any(Path(p).exists() for p in ["/run/nologin", "/run/systemd/shutdown/scheduled"]):
+            if shutdown_pending():
                 return "System shutdown is already in progress."
             sessions = subprocess.run(
                 ["loginctl", "list-sessions", "--no-legend", "--no-pager"],

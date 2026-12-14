@@ -7,6 +7,7 @@ import subprocess
 import time
 from pathlib import Path
 
+import gate
 import health
 import idle
 import slots
@@ -31,7 +32,6 @@ from common import (
 )
 
 T3 = "agent-t3.service"
-PROXY = "agent-t3-gateway.socket"
 WORKER = "agent-worker.service"
 CONSOLE = "agent-console.service"
 
@@ -71,26 +71,23 @@ def start(root: Path, kind: str) -> None:
     if kind != "live":
         units.append(WORKER)
     if kind == "runtime":
-        units.extend([T3, PROXY, "agent-t3-gateway.service"])
+        units.extend([T3, gate.PROXY, "agent-t3-gateway.service"])
     service("reset-failed", *units)
     service("start", "agent-console.socket")
     if kind == "runtime":
-        service("start", "agent-os.target", "agent-console.socket", "agent-desktop.path", T3, PROXY)
+        service(
+            "start",
+            "agent-os.target",
+            "agent-console.socket",
+            "agent-desktop.path",
+            T3,
+            gate.PROXY,
+        )
         health.validate_providers()
     if kind != "live":
         service("start", WORKER)
     service("restart", CONSOLE)
     health.healthy(load(root / "metadata.json")["version"])
-
-
-def close_gate() -> None:
-    # First prevent new desktop and SSH-to-T3 requests, then recheck for a
-    # turn/terminal that started after the most recent quiet observation.
-    service("stop", PROXY, "agent-desktop.path")
-
-
-def open_gate() -> None:
-    service("start", "agent-desktop.path", PROXY)
 
 
 def recover(*, booting: bool = False) -> None:
@@ -103,7 +100,7 @@ def recover(*, booting: bool = False) -> None:
     previous = RELEASES / str(tx["old"])
     kind = tx["kind"]
     if not booting and kind == "runtime":
-        service("stop", PROXY, "agent-t3-gateway.service", T3)
+        service("stop", gate.PROXY, "agent-t3-gateway.service", T3)
     if not booting and kind != "live":
         service("stop", WORKER)
     profile(tx, "restore")
@@ -115,12 +112,15 @@ def recover(*, booting: bool = False) -> None:
             configure(previous)
     else:
         start(previous, kind)
-        open_gate()
+        gate.reopen()
     save(DATA / f"failed-{tx['new']}", {"at": int(time.time())})
     clear(PENDING)
     clear(TRANSACTION)
     idle.reset()
-    report("Rolled back", "The candidate did not pass health checks. The previous release is active.")
+    report(
+        "Rolled back",
+        "The candidate did not pass health checks. The previous release is active.",
+    )
 
 
 def finish(tx: dict) -> None:
@@ -146,11 +146,25 @@ def apply(*, initial: bool = False) -> None:
         return
     ledger = load(stage.LEDGER)
     target = RELEASES / str(pending["sequence"])
-    if load(target / "metadata.json") != ledger or any(pending.get(k) != v for k, v in ledger.items()):
+    if (
+        not ledger
+        or load(target / "metadata.json") != ledger
+        or any(pending.get(k) != v for k, v in ledger.items())
+    ):
         raise ValueError("uncommitted staging record")
     if pending["expires"] <= time.time():
+        if initial:
+            raise ValueError("release expired before installation")
+        # A signed but expired candidate is terminal. Preserve the highest
+        # accepted sequence and allow independent OS maintenance to proceed.
+        save(
+            DATA / f"failed-{pending['sequence']}",
+            {"reason": "expired", "at": int(time.time())},
+        )
+        clear(PENDING)
         idle.reset()
-        raise ValueError("release expired before activation")
+        report("Expired", "The staged release expired. Waiting for a newer signed release.")
+        return
     if not initial and (CONFIG / "hold").exists():
         idle.reset()
         report("On hold", "Release activation paused by the operator.")
@@ -165,7 +179,13 @@ def apply(*, initial: bool = False) -> None:
             raise ValueError("bootstrap requires an unprovisioned installation")
         select(target)
         start(target, kind)
-        finish({"new": pending["sequence"], "reboot": pending["reboot"], "boot": BOOT.read_text()})
+        finish(
+            {
+                "new": pending["sequence"],
+                "reboot": pending["reboot"],
+                "boot": BOOT.read_text(),
+            }
+        )
         return
     previous = load(CURRENT / "metadata.json")
     tx = {
@@ -175,14 +195,16 @@ def apply(*, initial: bool = False) -> None:
         "reboot": pending["reboot"],
         "boot": BOOT.read_text(),
         "kind": kind,
-        "profile": not stage.equal_files(CURRENT / "os/providers.json", target / "os/providers.json"),
+        "profile": not stage.equal_files(
+            CURRENT / "os/providers.json", target / "os/providers.json"
+        ),
     }
     save(TRANSACTION, tx)
     try:
         if kind != "live":
-            close_gate()
+            gate.close()
             if idle.reason(pending["reboot"]):
-                open_gate()
+                gate.reopen()
                 idle.reset()
                 clear(TRANSACTION)
                 report("Waiting for idle", "Work resumed during the final check.")
@@ -196,30 +218,11 @@ def apply(*, initial: bool = False) -> None:
                     save(TRANSACTION, tx)
         select(target)
         if kind == "worker":
-            open_gate()
+            gate.reopen()
         start(target, kind)
         tx["phase"] = "verified"
         save(TRANSACTION, tx)
         finish(tx)
     except Exception:
         recover()
-        raise
-
-
-def reboot() -> None:
-    if not idle.permitted(True):
-        return
-    close_gate()
-    try:
-        if idle.reason(True) or not idle.needs_reboot():
-            open_gate()
-            idle.reset()
-            report("Deferred", "Work resumed or the reboot is no longer needed.")
-            return
-        report("Restarting", "Applying pending system changes.")
-        os.sync()
-        service("reboot")
-    except Exception:
-        open_gate()
-        idle.reset()
         raise
