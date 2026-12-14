@@ -14,18 +14,20 @@ mod scan;
 mod search;
 mod trace;
 mod tree;
+mod vcs;
 pub(crate) mod watch;
 
 pub use checkout::{pull_request, worktree};
 pub use excerpt::Excerpt;
 pub use files::{read_text, visible_path};
 pub use fingerprint::Fingerprint;
+pub use git::Git;
 pub(crate) use git::inspection;
-pub use git::{Changes, Git, VersionControl};
 pub use index::{Index, ProjectMap};
 pub use search::{Hits, Line, Search};
 use std::path::{Path, PathBuf};
 pub use trace::{MAX_FILES as TRACE_FILES, MAX_SYMBOLS as TRACE_SYMBOLS, Trace};
+pub use vcs::{Changes, Inventory, VersionControl};
 
 use anyhow::{Result, ensure};
 

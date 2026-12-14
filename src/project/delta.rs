@@ -37,7 +37,7 @@ impl Git {
                 "--no-renames",
                 "--no-ext-diff",
                 "--no-textconv",
-                "--ignore-submodules=all",
+                "--ignore-submodules=none",
             ];
             if cached {
                 args.push("--cached");

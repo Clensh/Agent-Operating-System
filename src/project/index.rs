@@ -1,9 +1,8 @@
-use super::{Git, VersionControl, files};
+use super::{Git, Inventory, VersionControl, files};
 use anyhow::{Result, ensure};
 use serde::Serialize;
 use std::{collections::BTreeMap, fs::File, path::Path, time::Instant};
 
-const MAX_PATHS: usize = 250_000;
 const ENTRIES: &[&str] = &[
     "Cargo.toml",
     "package.json",
@@ -45,33 +44,35 @@ fn top(counts: BTreeMap<&str, usize>, cap: usize) -> Vec<(String, usize)> {
     items.into_iter().map(|(k, n)| (k.to_owned(), n)).collect()
 }
 
+// A path can be replaced while a cached descriptor still references the
+// renamed directory. Compare device and inode even without file watches.
+fn same_directory(dir: &File, root: &Path) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    matches!((dir.metadata(),root.symlink_metadata()),(Ok(a),Ok(b)) if b.is_dir() && a.dev()==b.dev() && a.ino()==b.ino())
+}
+
 impl Index {
+    pub(crate) fn matches_root(&self, path: &Path) -> bool {
+        same_directory(&self.root, path)
+    }
+
     pub fn load(root: &Path) -> Result<Self> {
         Self::from_backend(root, &Git)
     }
     pub fn from_backend(root: &Path, vcs: &dyn VersionControl) -> Result<Self> {
         let start = Instant::now();
         let dir = files::directory(root)?;
-        let bytes = vcs.inventory(root)?;
+        let mut inventory = Inventory::default();
+        vcs.inventory(root, &mut inventory)?;
         ensure!(
-            bytes.len() <= 32 * 1024 * 1024,
-            "inventory exceeds memory budget"
+            same_directory(&dir, root),
+            "checkout replaced while mapping"
         );
-        let mut paths = Vec::new();
-        let mut excluded = 0;
-        for raw in bytes.split(|&v| v == 0).filter(|v| !v.is_empty()) {
-            if let Ok(path) = std::str::from_utf8(raw)
-                && files::visible_path(path)
-            {
-                paths.push(path.to_owned());
-            } else {
-                excluded += 1;
-            }
-            ensure!(
-                paths.len() <= MAX_PATHS,
-                "project exceeds index budget, narrow the root"
-            );
-        }
+        let Inventory {
+            mut paths,
+            excluded,
+            ..
+        } = inventory;
         paths.sort_unstable();
         paths.dedup();
         let mut dirs = BTreeMap::new();

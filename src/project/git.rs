@@ -1,27 +1,6 @@
+use super::{Changes, Inventory, VersionControl};
 use anyhow::{Result, ensure};
-use serde::Serialize;
 use std::{path::Path, process::Command, time::Duration};
-
-#[derive(Default, Debug, Serialize)]
-pub struct Changes {
-    pub revision: Option<String>,
-    pub branch: Option<String>,
-    pub staged: usize,
-    pub modified: usize,
-    pub conflicts: usize,
-    pub untracked: usize,
-    pub ahead: u32,
-    pub behind: u32,
-    pub paths: Vec<String>,
-    pub omitted: usize,
-}
-
-/// The native backend owns repository semantics. No external service or forge
-/// account is required to provide a read-only workspace implementation.
-pub trait VersionControl {
-    fn inventory(&self, root: &Path) -> Result<Vec<u8>>;
-    fn changes(&self, root: &Path) -> Result<Changes>;
-}
 
 pub struct Git;
 
@@ -62,19 +41,33 @@ pub(super) fn git(root: &Path, args: &[&str], max: usize) -> Result<Vec<u8>> {
     Ok(data)
 }
 impl VersionControl for Git {
-    fn inventory(&self, root: &Path) -> Result<Vec<u8>> {
-        git(
+    fn inventory(&self, root: &Path, out: &mut Inventory) -> Result<()> {
+        let bytes = git(
             root,
             &[
                 "ls-files",
+                "-t",
                 "-z",
                 "--cached",
                 "--others",
                 "--exclude-standard",
                 "--",
             ],
-            32 * 1024 * 1024,
-        )
+            33 * 1024 * 1024,
+        )?;
+        for entry in bytes.split(|&v| v == 0).filter(|r| !r.is_empty()) {
+            ensure!(
+                entry.len() >= 3 && entry[1] == b' ',
+                "invalid inventory record"
+            );
+            // S is the skip-worktree bit, used by Git sparse checkouts.
+            if entry[0] == b'S' {
+                out.exclude()
+            } else {
+                out.add(&entry[2..])?
+            }
+        }
+        Ok(())
     }
     fn changes(&self, root: &Path) -> Result<Changes> {
         let data = git(
@@ -84,7 +77,7 @@ impl VersionControl for Git {
                 "--porcelain=v2",
                 "--branch",
                 "-z",
-                "--ignore-submodules=all",
+                "--ignore-submodules=none",
                 "--untracked-files=normal",
             ],
             8 * 1024 * 1024,
@@ -113,6 +106,9 @@ fn parse(bytes: &[u8]) -> Changes {
         } else {
             let fields = match raw.first() {
                 Some(b'1' | b'2') if raw.len() > 4 => {
+                    if raw.get(5) == Some(&b'S') {
+                        result.submodules += 1;
+                    }
                     if raw[2] != b'.' {
                         result.staged += 1;
                     }
@@ -137,7 +133,10 @@ fn parse(bytes: &[u8]) -> Changes {
                 _ => continue,
             };
             let name = line.splitn(fields, ' ').last().unwrap_or_default();
-            if result.paths.len() < 60 && super::visible_path(name.trim_end_matches('/')) {
+            if result.paths.len() < 60
+                && std::str::from_utf8(raw).is_ok()
+                && super::visible_path(name.trim_end_matches('/'))
+            {
                 result.paths.push(name.into());
             } else {
                 result.omitted += 1;

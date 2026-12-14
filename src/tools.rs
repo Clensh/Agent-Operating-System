@@ -32,7 +32,12 @@ impl Toolset {
     }
 
     fn snapshot(&mut self, refresh: bool) -> Result<&Index> {
-        if refresh || !self.index.as_ref().is_some_and(|x| self.monitor.fresh(x)) {
+        if refresh
+            || !self
+                .index
+                .as_ref()
+                .is_some_and(|x| x.matches_root(&self.root) && self.monitor.fresh(x))
+        {
             self.index = None;
             self.monitor = Monitor::default();
             let index = Index::load(&self.root)?;

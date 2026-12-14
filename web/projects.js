@@ -40,7 +40,7 @@ function details(map,git) {
   const changes = stats.length ? stats.map(v=>v.join(' ')).join(' · ') : 'Working tree clean';
   return `<div class="section-title"><h2>Project map</h2><span class="subtle">${map.build_ms.toFixed(1)} ms</span></div>
     <div class="git-state"><b>${icon('branch')}${esc(branch(git))}</b><code>${esc(git.revision?.slice(0,8))}</code></div>
-    <p>${esc(changes)}${git.ahead || git.behind ? ` · ${git.ahead} ahead · ${git.behind} behind` : ''}</p>
+    <p>${esc(changes)}${git.submodules ? ' · Includes submodule changes' : ''}${git.ahead || git.behind ? ` · ${git.ahead} ahead · ${git.behind} behind` : ''}</p>
     ${git.paths.length ? `<details id="changes"><summary>Changed paths</summary><pre>${esc(git.paths.join('\n'))}</pre><div class="delta">Reading line counts…</div></details>` : ''}
     <div class="section-title"><h3>${map.files.toLocaleString()} files</h3><span class="subtle">${map.excluded} excluded</span></div>
     <ul class="counts">${list(map.directories.slice(0,10))}</ul>
