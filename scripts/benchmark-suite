@@ -54,12 +54,15 @@ def case(group, logs, threads=1):
     return {"id": name, "argv": argv}
 
 
-def direct(commands, pool):
+def direct(commands, pool, env):
     def one(spec):
         start = time.monotonic_ns()
-        subprocess.run(
-            spec["argv"], check=True, timeout=600, env={**os.environ, "CI": "true"}
-        )
+        # A timed wait on older Python versions polls with exponential
+        # backoff. Block on the actual exit so short groups pay no such tax.
+        proc = subprocess.run(spec["argv"], check=False, env=env)
+        if proc.returncode:
+            log = Path(spec["argv"][5]).read_text()
+            raise RuntimeError(f"{spec['id']} exited {proc.returncode}\n{log[-1000:]}")
         return spec["id"], (time.monotonic_ns() - start) // 1000
 
     if pool == 1:
@@ -86,7 +89,7 @@ def compare(work, args):
     project = work / "project"
     config = project / ".aos/ci.json"
     config.parent.mkdir(parents=True)
-    env = {**os.environ, "XDG_CACHE_HOME": str(work / "cache")}
+    env = {**os.environ, "CI": "true", "XDG_CACHE_HOME": str(work / "cache")}
     commands = [case(group, logs) for group in groups]
     step = {
         "id": "test",
@@ -135,9 +138,9 @@ def compare(work, args):
             sample = {"trial": trial}
             if name in ("conventional", "fixed_pool"):
                 durations = (
-                    direct(conventional, 1)
+                    direct(conventional, 1, env)
                     if name == "conventional"
-                    else direct(commands, slots)
+                    else direct(commands, slots, env)
                 )
             else:
                 job = ci("run")["steps"][0]

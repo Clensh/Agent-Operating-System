@@ -17,7 +17,7 @@ use tokio::{
 #[derive(Serialize)]
 pub(crate) struct Output {
     pub ok: bool,
-    code: Option<i32>,
+    pub(crate) code: Option<i32>,
     pub reason: String,
     pub stdout: String,
     pub stderr: String,

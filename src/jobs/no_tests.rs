@@ -3,7 +3,9 @@
 use super::Task;
 
 pub(crate) fn validate(task: Task, output: &mut crate::command::Output) {
-    if !output.ok {
+    // Older unittest versions exit successfully on an empty discovery.
+    // Newer versions use status 5. Preserve every unrelated process error.
+    if !output.ok && !(task == Task::TestPython && output.code == Some(5)) {
         return;
     }
     let stdout = if matches!(task, Task::TestPython | Task::TestZig) {
