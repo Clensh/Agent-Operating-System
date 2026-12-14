@@ -55,6 +55,9 @@ pub(super) fn query<'a>(
             limit,
             optional("expected_sha256")?,
         )?,
+        "workspace_storage" => {
+            snapshot()?.storage(optional("directory")?.unwrap_or("."), optional("area")?)?
+        }
         "project_map" => json!(snapshot()?.summary()),
         "verification_plan" => snapshot()?.verification_plan(root, limit)?,
         "project_packages" => snapshot()?.packages(

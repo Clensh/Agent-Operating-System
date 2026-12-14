@@ -23,7 +23,7 @@ fn need(tool: &str) -> Need {
         "project_map" | "directory_tree" | "find_files" | "search_code" | "find_symbols"
         | "find_references" | "trace_symbols" | "file_context" | "file_dependencies"
         | "find_duplicates" | "change_impact" | "verification_plan" | "project_packages"
-        | "build_diagnostics" => Need::Project,
+        | "build_diagnostics" | "workspace_storage" => Need::Project,
         _ => Need::None,
     }
 }

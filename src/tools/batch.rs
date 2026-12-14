@@ -121,6 +121,7 @@ impl Toolset {
                     | "find_symbols"
                     | "trace_symbols"
                     | "verification_plan"
+                    | "workspace_storage"
                     | "change_impact"
                     | "find_duplicates"
             )

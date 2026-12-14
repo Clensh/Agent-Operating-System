@@ -83,6 +83,6 @@ pub fn capabilities(root: &Path) -> Value {
         "desktop":paths.desktop_state(), "queue":paths.run.join("wakeup.sock").exists(),
         "maintenance": paths.draining(),
         "updates": paths.update_details().ok(),
-        "usage":"aos guide for examples. Use batch for independent reads. Use the approved terminal for aos inspect (language server), run, edit, check, desktop and browser. Detected checks are file hints. Dependencies and test coverage still need verification."
+        "usage":"aos guide for examples. Discover schemas with aos tools TOOL. Pass JSON to aos call TOOL or batch independent reads. Use aos plan before aos run. Use the approved terminal for aos inspect (language server), run, edit, check, desktop and browser. Detected checks are file hints. Dependencies and test coverage still need verification."
     })
 }

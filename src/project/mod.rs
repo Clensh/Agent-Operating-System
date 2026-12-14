@@ -19,6 +19,7 @@ mod planning;
 mod process;
 mod scan;
 mod search;
+pub(crate) mod storage;
 mod trace;
 mod tree;
 mod vcs;

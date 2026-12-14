@@ -21,6 +21,10 @@ pub fn parse(
             "project_packages",
             json!({"directory":args.next(),"offset":args.next().map(number).transpose()?,"expected_inventory":args.next()}),
         ),
+        "storage" => (
+            "workspace_storage",
+            json!({"directory":args.next(),"area":args.next()}),
+        ),
         "test-plan" => ("verification_plan", json!({})),
         "map" => ("project_map", json!({})),
         "tree" => (

@@ -2,7 +2,7 @@ use super::{Git, Inventory, VersionControl, files};
 use anyhow::{Result, ensure};
 use serde::Serialize;
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BinaryHeap},
     fs::File,
     path::Path,
     sync::OnceLock,
@@ -72,10 +72,18 @@ pub struct Index {
 }
 
 fn top(counts: BTreeMap<&str, usize>, cap: usize) -> Vec<(String, usize)> {
-    let mut items: Vec<_> = counts.into_iter().collect();
-    items.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(b.0)));
-    items.truncate(cap);
-    items.into_iter().map(|(k, n)| (k.to_owned(), n)).collect()
+    use std::cmp::Reverse;
+    let mut top = BinaryHeap::with_capacity(cap + 1);
+    for (name, count) in counts {
+        top.push((Reverse(count), name));
+        if top.len() > cap {
+            top.pop();
+        }
+    }
+    top.into_sorted_vec()
+        .into_iter()
+        .map(|(Reverse(n), k)| (k.to_owned(), n))
+        .collect()
 }
 
 // A path can be replaced while a cached descriptor still references the
@@ -184,7 +192,8 @@ impl Index {
         let start = Instant::now();
         let mut dirs = BTreeMap::new();
         let mut exts = BTreeMap::new();
-        let mut entries = Vec::new();
+        let mut entries = BinaryHeap::with_capacity(33);
+        let mut truncated = false;
         for path in &self.paths {
             let folder = path.split_once('/').map_or(".", |p| p.0);
             *dirs.entry(folder).or_default() += 1;
@@ -196,17 +205,29 @@ impl Index {
                 .unwrap_or("other");
             *exts.entry(ext).or_default() += 1;
             if ENTRIES.contains(&name) || super::packages::marker(name) {
-                entries.push(path.clone());
+                // Match the stable inventory ordering without copying or
+                // sorting every manifest path in a large monorepo.
+                entries.push((
+                    memchr::memchr_iter(b'/', path.as_bytes()).count(),
+                    path.len(),
+                    path,
+                ));
+                if entries.len() > 32 {
+                    entries.pop();
+                    truncated = true;
+                }
             }
         }
-        entries.sort_by_key(|s| (s.matches('/').count(), s.len()));
-        let truncated = entries.len() > 32 || dirs.len() > 48 || exts.len() > 16;
-        entries.truncate(32);
+        truncated |= dirs.len() > 48 || exts.len() > 16;
         ProjectMap {
             files: self.paths.len(),
             directories: top(dirs, 48),
             extensions: top(exts, 16),
-            entrypoints: entries,
+            entrypoints: entries
+                .into_sorted_vec()
+                .into_iter()
+                .map(|(_, _, p)| p.clone())
+                .collect(),
             excluded: self.excluded,
             truncated,
             build_ms: (self.inventory_time + start.elapsed()).as_secs_f64() * 1000.,

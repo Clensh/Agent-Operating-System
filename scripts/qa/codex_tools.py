@@ -56,6 +56,7 @@ def exercise(root, call):
     assert pack["unique_calls"] == 3 and m == repeated and m["result"]["files"] == 1
     assert "error" in err and files["result"]["results"] == ["src/lib.rs"]
     assert call("project_map")["files"] == 1
+    assert call("workspace_storage", area=".git")["areas"][0]["files"] > 0
     assert call("directory_tree")["entries"][0]["path"] == "src"
     path = "src/lib.rs"
     outline = call("file_outline", path=path)

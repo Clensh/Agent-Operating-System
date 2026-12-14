@@ -37,7 +37,49 @@ fn main() -> Result<()> {
     let (name, params) = match command.as_str() {
         "resources" => ("host_resources", json!({})),
         "capabilities" => ("workspace_capabilities", json!({})),
+        "tools" => {
+            let schemas = agent_os::tools::definitions();
+            let list = if let Some(name) = args.next() {
+                ensure!(args.next().is_none(), "expected aos tools [TOOL]");
+                schemas
+                    .into_iter()
+                    .find(|row| row["name"] == name)
+                    .context("unknown tool, see aos tools")?
+            } else {
+                serde_json::Value::Object(
+                    schemas
+                        .into_iter()
+                        .map(|mut row| {
+                            (
+                                row["name"].as_str().expect("tool name").into(),
+                                row["description"].take(),
+                            )
+                        })
+                        .collect(),
+                )
+            };
+            println!("{}", serde_json::to_string_pretty(&list)?);
+            return Ok(());
+        }
+        "call" => {
+            let name = args
+                .next()
+                .context("expected aos call TOOL < arguments.json")?;
+            ensure!(
+                args.next().is_none(),
+                "expected aos call TOOL < arguments.json"
+            );
+            let params = input()?;
+            ensure!(params.is_object(), "expected an argument object on stdin");
+            let value = tools.call(&name, &params)?;
+            println!("{}", serde_json::to_string_pretty(&value)?);
+            return Ok(());
+        }
         "batch" => ("batch", input()?),
+        "plan" => {
+            ensure!(args.next().is_none(), "expected aos plan < plan.json");
+            return agent_os::run::terminal(input()?, true);
+        }
         "diagnose" => {
             let input = match args.next() {
                 Some(id) if args.next().is_none() => json!({"job_id":id}),
@@ -124,10 +166,10 @@ fn main() -> Result<()> {
         }
         "-h" | "--help" | "help" => {
             println!(
-                "Agent OS {VERSION} · terminal tools\n  aos guide\n  aos capabilities\n  aos resources\n  aos batch < request.json\n  aos run [--plan] < plan.json\n  aos edit [--apply] < edit.json\n  aos inspect PATH LINE COLUMN [SHA256]\n  aos desktop --help\n  aos browser --help\n  aos update status | check"
+                "Agent OS {VERSION} · terminal tools\n  aos guide\n  aos capabilities\n  aos tools [TOOL]\n  aos call TOOL < arguments.json\n  aos resources\n  aos batch < request.json\n  aos plan < plan.json\n  aos run [--plan] < plan.json\n  aos edit [--apply] < edit.json\n  aos inspect PATH LINE COLUMN [SHA256]\n  aos desktop --help\n  aos browser --help\n  aos update status | check"
             );
             println!(
-                "Agent OS {VERSION} · run from a Git working directory\n  aos map\n  aos packages [DIRECTORY [OFFSET INVENTORY_SHA256]]\n  aos test-plan\n  aos diagnose [JOB_ID]  (or pipe a log on stdin)\n  aos tree [DIRECTORY] [CURSOR]\n  aos find TEXT\n  aos grep TEXT [DIRECTORY] [CURSOR]\n  aos read PATH [FIRST_LINE [SHA256]]\n  aos symbols NAME [DIRECTORY] [CURSOR]\n  aos refs NAME [DIRECTORY] [CURSOR]\n  aos trace NAME[,NAME...] [DIRECTORY] [CURSOR]\n  aos context PATH\n  aos deps PATH [SHA256]\n  aos impact PATH [DEPTH [DIRECTORY [SHA256]]]\n  aos outline PATH [OFFSET SHA256]\n  aos duplicates PATH START END [DIRECTORY [CURSOR [SHA256]]]\n  aos lines PATH 1-3,9 [SHA256]\n  aos history [PATH]\n  aos blame PATH [LINE [COUNT [SHA256]]]\n  aos hunks PATH [staged|unstaged [OFFSET PATCH_SHA256]]\n  aos git\n  aos fingerprint\n  aos evidence\n  aos review\n  aos worktree NAME\n  aos pr\n  aos mcp\n{}",
+                "Agent OS {VERSION} · run from a Git working directory\n  aos map\n  aos storage [DIRECTORY [AREA]]\n  aos packages [DIRECTORY [OFFSET INVENTORY_SHA256]]\n  aos test-plan\n  aos diagnose [JOB_ID]  (or pipe a log on stdin)\n  aos tree [DIRECTORY] [CURSOR]\n  aos find TEXT\n  aos grep TEXT [DIRECTORY] [CURSOR]\n  aos read PATH [FIRST_LINE [SHA256]]\n  aos symbols NAME [DIRECTORY] [CURSOR]\n  aos refs NAME [DIRECTORY] [CURSOR]\n  aos trace NAME[,NAME...] [DIRECTORY] [CURSOR]\n  aos context PATH\n  aos deps PATH [SHA256]\n  aos impact PATH [DEPTH [DIRECTORY [SHA256]]]\n  aos outline PATH [OFFSET SHA256]\n  aos duplicates PATH START END [DIRECTORY [CURSOR [SHA256]]]\n  aos lines PATH 1-3,9 [SHA256]\n  aos history [PATH]\n  aos blame PATH [LINE [COUNT [SHA256]]]\n  aos hunks PATH [staged|unstaged [OFFSET PATCH_SHA256]]\n  aos git\n  aos fingerprint\n  aos evidence\n  aos review\n  aos worktree NAME\n  aos pr\n  aos mcp\n{}",
                 agent_os::jobs::cli::HELP
             );
             return Ok(());

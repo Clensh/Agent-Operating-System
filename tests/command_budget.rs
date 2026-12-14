@@ -6,9 +6,13 @@ use std::{
 };
 
 fn run(cwd: &Path, args: &[&str], plan: Value) -> Output {
+    command(cwd, "run", args, plan)
+}
+
+fn command(cwd: &Path, name: &str, args: &[&str], plan: Value) -> Output {
     let mut child = Command::new(env!("CARGO_BIN_EXE_aos"))
         .current_dir(cwd)
-        .arg("run")
+        .arg(name)
         .args(args)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -25,6 +29,28 @@ fn run(cwd: &Path, args: &[&str], plan: Value) -> Output {
 }
 
 #[test]
+fn discovery_and_generic_calls_expose_read_only_tools_only() {
+    let dir = tempfile::tempdir().unwrap();
+    let schema = Command::new(env!("CARGO_BIN_EXE_aos"))
+        .args(["tools", "host_resources"])
+        .output()
+        .unwrap();
+    let result: Value = serde_json::from_slice(&schema.stdout).unwrap();
+    assert_eq!(result["annotations"]["readOnlyHint"], true);
+    let read = command(dir.path(), "call", &["host_resources"], json!({}));
+    let answer: Value = serde_json::from_slice(&read.stdout).unwrap();
+    assert!(answer["cpu_cores"].as_u64().unwrap() >= 1);
+    let attempted = command(
+        dir.path(),
+        "call",
+        &["run"],
+        json!({"steps":[{"id":"a","argv":["touch","actual"]}]}),
+    );
+    assert!(!attempted.status.success());
+    assert!(!dir.path().join("actual").exists());
+}
+
+#[test]
 fn preview_never_runs_commands_and_execution_respects_restrictions() {
     let tmp = tempfile::tempdir().unwrap();
     let dir = tmp.path();
@@ -33,6 +59,8 @@ fn preview_never_runs_commands_and_execution_respects_restrictions() {
         {"id":"b","argv":["sh","-c","printf %s \"$GOMAXPROCS\""],"threads":1,"exclusive":"build-output"},
         {"id":"c","argv":["test","-f","actual"],"after":["a","b"]}
     ]});
+    let separate = command(dir, "plan", &[], plan.clone());
+    assert!(separate.status.success());
     let preview = run(dir, &["--plan"], plan.clone());
     assert!(preview.status.success());
     let result: Value = serde_json::from_slice(&preview.stdout).unwrap();
