@@ -1,12 +1,15 @@
 //! Workspace operations always start at a single canonical project root.
 mod checkout;
 mod context;
+mod delta;
 mod files;
 mod git;
 mod history;
 mod index;
 mod names;
+mod process;
 mod search;
+mod tree;
 
 pub use checkout::{pull_request, worktree};
 pub use files::{read_text, visible_path};

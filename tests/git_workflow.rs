@@ -80,6 +80,43 @@ fn code_context_discards_usages_and_comments_and_finds_nearest_instructions() {
     assert_eq!(ctx.instructions, ["src/AGENTS.md", "AGENTS.md"]);
     assert_eq!(ctx.manifests, ["Cargo.toml"]);
     assert_eq!(ctx.test_candidates, ["tests/parse.rs"]);
+    assert_eq!(
+        index
+            .checked_excerpt("src/parse.rs", 3, 1, Some(&ctx.sha256))
+            .unwrap(),
+        ["parse(x);"]
+    );
     fs::write(&file, "pub fn new(){}").unwrap();
     assert_ne!(ctx.sha256, index.context("src/parse.rs").unwrap().sha256);
+    assert!(
+        index
+            .checked_excerpt("src/parse.rs", 1, 1, Some(&ctx.sha256))
+            .is_err()
+    );
+}
+
+#[test]
+fn review_distinguishes_index_worktree_binary_and_private_changes() {
+    let tmp = tempfile::tempdir().unwrap();
+    let p = tmp.path();
+    git(p, &["init", "-b", "main"]);
+    fs::write(p.join("two words.txt"), "base\n").unwrap();
+    git(p, &["add", "."]);
+    git(p, &["commit", "-m", "initial"]);
+    fs::write(p.join("two words.txt"), "base\nstaged\n").unwrap();
+    fs::write(p.join(".env"), "excluded").unwrap();
+    fs::write(p.join("blob"), b"\x00\x01").unwrap();
+    git(p, &["add", "-f", "two words.txt", ".env", "blob"]);
+    fs::write(p.join("two words.txt"), "staged\n").unwrap();
+    fs::write(p.join("untracked"), "new").unwrap();
+    let result = Git.review(p, 10).unwrap();
+    assert_eq!((result.staged.omitted, result.staged.files.len()), (1, 2));
+    assert!(result.staged.files[0].binary && result.staged.files[0].added.is_none());
+    assert_eq!(result.staged.files[1].added, Some(1));
+    assert_eq!(result.unstaged.files.len(), 1);
+    let item = &result.unstaged.files[0];
+    assert_eq!(
+        (&*item.path, item.added, item.removed),
+        ("two words.txt", Some(0), Some(1))
+    );
 }

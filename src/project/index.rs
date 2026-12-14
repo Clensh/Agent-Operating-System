@@ -1,6 +1,7 @@
 use super::{Git, VersionControl, files};
 use anyhow::{Result, ensure};
 use serde::Serialize;
+use sha2::{Digest, Sha256};
 use std::{collections::BTreeMap, fs::File, path::Path, time::Instant};
 
 const MAX_PATHS: usize = 250_000;
@@ -116,8 +117,24 @@ impl Index {
         &self.map
     }
     pub fn excerpt(&self, path: &str, first: usize, count: usize) -> Result<Vec<String>> {
+        self.checked_excerpt(path, first, count, None)
+    }
+
+    pub fn checked_excerpt(
+        &self,
+        path: &str,
+        first: usize,
+        count: usize,
+        expected: Option<&str>,
+    ) -> Result<Vec<String>> {
         ensure!(self.contains(path), "file is not in project inventory");
         let text = files::read_text(&self.root, path)?;
+        if let Some(expected) = expected {
+            ensure!(
+                format!("{:x}", Sha256::digest(text.as_bytes())) == expected,
+                "file changed, refresh file_context before editing"
+            );
+        }
         Ok(text
             .lines()
             .skip(first.saturating_sub(1))

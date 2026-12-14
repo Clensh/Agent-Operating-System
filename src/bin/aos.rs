@@ -9,6 +9,11 @@ fn main() -> Result<()> {
     let mut tools = Toolset::new(env::current_dir()?);
     let (name, params) = match command.as_str() {
         "map" => ("project_map", json!({})),
+        "tree" => (
+            "directory_tree",
+            json!({"path":args.next(),"cursor":args.next()}),
+        ),
+        "review" => ("git_review", json!({})),
         "find" => ("find_files", json!({"query":args.next()})),
         "grep" => ("search_code", json!({"query":args.next()})),
         "symbols" => ("find_symbols", json!({"query":args.next()})),
@@ -55,7 +60,7 @@ fn main() -> Result<()> {
         }
         "-h" | "--help" | "help" => {
             println!(
-                "Agent OS {VERSION} · run from a Git working directory\n  aos map\n  aos find TEXT\n  aos grep TEXT\n  aos read PATH [FIRST_LINE]\n  aos symbols NAME\n  aos context PATH\n  aos history [PATH]\n  aos git\n  aos worktree NAME\n  aos pr\n  aos mcp"
+                "Agent OS {VERSION} · run from a Git working directory\n  aos map\n  aos tree [DIRECTORY] [CURSOR]\n  aos find TEXT\n  aos grep TEXT\n  aos read PATH [FIRST_LINE]\n  aos symbols NAME\n  aos context PATH\n  aos history [PATH]\n  aos git\n  aos review\n  aos worktree NAME\n  aos pr\n  aos mcp"
             );
             return Ok(());
         }

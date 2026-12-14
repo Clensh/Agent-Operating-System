@@ -73,7 +73,8 @@ pub fn worktree(root: &Path, label: &str) -> Result<Value> {
 /// of HEAD and the forge head SHA agree. Status entries can still be pending.
 pub fn pull_request(root: &Path) -> Result<Value> {
     let before = head(root)?;
-    let result = Command::new("gh")
+    let mut command = Command::new("gh");
+    command
         .current_dir(root)
         .env("GH_PROMPT_DISABLED", "1")
         .env("GH_NO_UPDATE_NOTIFIER", "1")
@@ -82,15 +83,18 @@ pub fn pull_request(root: &Path) -> Result<Value> {
             "view",
             "--json",
             "number,url,headRefOid,reviewDecision,mergeStateStatus,statusCheckRollup",
-        ])
-        .stdin(Stdio::null())
-        .output()
-        .context("install and sign in to GitHub CLI")?;
+        ]);
+    let (status, data) = super::process::capture(
+        &mut command,
+        4 * 1024 * 1024,
+        std::time::Duration::from_secs(20),
+    )
+    .context("check the installation and sign-in for GitHub CLI")?;
     ensure!(
-        result.status.success(),
+        status.success(),
         "no accessible pull request. Check gh auth status and branch tracking."
     );
-    let mut data: Value = serde_json::from_slice(&result.stdout)?;
+    let mut data: Value = serde_json::from_slice(&data)?;
     let after = head(root)?;
     data["matches_local_head"] = json!(before == after && data["headRefOid"] == after);
     data["local_head"] = json!(after);

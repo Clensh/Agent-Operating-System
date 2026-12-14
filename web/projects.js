@@ -1,6 +1,7 @@
 import { $, icon, escape as esc, failure } from './ui.js';
 import { api } from './client.js';
 import { submit, jobForm } from './jobs.js';
+import { browse } from './tree.js';
 
 let current = '';
 let revision = 0;
@@ -39,9 +40,10 @@ function details(map,git) {
   return `<div class="section-title"><h2>Project map</h2><span class="subtle">${map.build_ms.toFixed(1)} ms</span></div>
     <div class="git-state"><b>${icon('branch')}${esc(branch(git))}</b><code>${esc(git.revision?.slice(0,8))}</code></div>
     <p>${esc(changes)}${git.ahead || git.behind ? ` · ${git.ahead} ahead · ${git.behind} behind` : ''}</p>
-    ${git.paths.length ? `<details><summary>Changed paths</summary><pre>${esc(git.paths.join('\n'))}</pre></details>` : ''}
+    ${git.paths.length ? `<details id="changes"><summary>Changed paths</summary><pre>${esc(git.paths.join('\n'))}</pre><div class="delta">Reading line counts…</div></details>` : ''}
     <div class="section-title"><h3>${map.files.toLocaleString()} files</h3><span class="subtle">${map.excluded} excluded</span></div>
     <ul class="counts">${list(map.directories.slice(0,10))}</ul>
+    <details id="browse"><summary>Browse files</summary><div id="children" class="file-list"></div></details>
     <details><summary>File types and entry points</summary>
       <ul class="counts">${list(map.extensions)}</ul>
       <div class="file-list">${map.entrypoints.map(pathButton).join('')}</div>
@@ -83,6 +85,8 @@ export async function projectsPage(pick,openJob) {
   const [map,git] = await Promise.all([tool(current,'project_map',{refresh:true}),tool(current,'git_state')]);
   if (id!==revision || !$('#map')) return;
   $('#map').innerHTML = details(map,git);
+  const project=current;
+  browse($('#map'),(name,args)=>tool(project,name,args));
   $('#submit-job').onsubmit = async event => {
     event.preventDefault();
     const button = $('button',event.currentTarget);

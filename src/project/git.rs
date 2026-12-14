@@ -1,10 +1,6 @@
-use anyhow::{Context, Result, ensure};
+use anyhow::{Result, ensure};
 use serde::Serialize;
-use std::{
-    io::Read,
-    path::Path,
-    process::{Command, Stdio},
-};
+use std::{path::Path, process::Command, time::Duration};
 
 #[derive(Default, Debug, Serialize)]
 pub struct Changes {
@@ -39,8 +35,7 @@ pub(super) fn git(root: &Path, args: &[&str], max: usize) -> Result<Vec<u8>> {
     ] {
         cmd.env_remove(var);
     }
-    let mut child = cmd
-        .current_dir(root)
+    cmd.current_dir(root)
         .env("GIT_OPTIONAL_LOCKS", "0")
         .env("GIT_TERMINAL_PROMPT", "0")
         .env("GIT_NO_LAZY_FETCH", "1")
@@ -53,25 +48,8 @@ pub(super) fn git(root: &Path, args: &[&str], max: usize) -> Result<Vec<u8>> {
             "-c",
             "core.untrackedCache=false",
         ])
-        .args(args)
-        .stdin(Stdio::null())
-        .stderr(Stdio::null())
-        .stdout(Stdio::piped())
-        .spawn()
-        .context("cannot start Git")?;
-    let mut data = Vec::new();
-    let result = child
-        .stdout
-        .take()
-        .unwrap()
-        .take(max as u64 + 1)
-        .read_to_end(&mut data);
-    if result.is_err() || data.len() > max {
-        let _ = child.kill();
-    }
-    let status = child.wait()?;
-    result?;
-    ensure!(data.len() <= max, "Git output exceeded its safety budget");
+        .args(args);
+    let (status, data) = super::process::capture(&mut cmd, max, Duration::from_secs(8))?;
     ensure!(status.success(), "Git could not inspect this working tree");
     Ok(data)
 }

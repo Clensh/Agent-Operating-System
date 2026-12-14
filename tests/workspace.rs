@@ -82,3 +82,47 @@ broken
             .all(|t| t["annotations"]["readOnlyHint"] == true)
     );
 }
+
+#[test]
+fn directory_pages_skip_entire_subtrees_and_reject_invalid_cursors() {
+    let tmp = tempdir().unwrap();
+    let root = tmp.path();
+    git(root, &["init", "-q"]);
+    fs::create_dir_all(root.join("pkg/a")).unwrap();
+    fs::create_dir_all(root.join("pkg/aa")).unwrap();
+    for path in [
+        "pkg/a.rs", "pkg/a/1", "pkg/a/2", "pkg/aa/3", "pkg/main", ".env",
+    ] {
+        fs::write(root.join(path), "data").unwrap();
+    }
+    let mut tools = Toolset::new(root.to_owned());
+    let page = tools
+        .call(
+            "directory_tree",
+            &serde_json::json!({"path":"pkg","limit":2}),
+        )
+        .unwrap();
+    assert_eq!(page["files"], 5);
+    assert_eq!(page["entries"][0]["path"], "pkg/a.rs");
+    assert_eq!(page["entries"][1]["files"], 2);
+    assert_eq!(page["next"], "pkg/aa/3");
+    let next = tools
+        .call(
+            "directory_tree",
+            &serde_json::json!({"path":"pkg","cursor":page["next"]}),
+        )
+        .unwrap();
+    assert_eq!(next["entries"][0]["path"], "pkg/aa");
+    assert_eq!(next["entries"][1]["path"], "pkg/main");
+    assert!(next["next"].is_null());
+    for key in ["pkg/a/2", "pkg/absent", "../outside", ".env"] {
+        assert!(
+            tools
+                .call(
+                    "directory_tree",
+                    &serde_json::json!({"path":"pkg","cursor":key})
+                )
+                .is_err()
+        );
+    }
+}
