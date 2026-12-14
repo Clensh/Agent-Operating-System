@@ -232,7 +232,7 @@ fn successful_graph_learns_costs_but_never_skips_work_or_owns_the_checkout() {
         json!({"version":1,"parallelism":1,"steps":[
             {"id":"fixed","argv":["true"],"estimate_ms":1},
             {"id":"short","argv":["sh","-c","echo short >> ran"]},
-            {"id":"long","argv":["sh","-c","echo long >> ran; sleep 0.05"]}
+            {"id":"long","argv":["sh","-ec","echo long >> ran; if ! test -f timed; then sleep 0.05; : > timed; fi"]}
         ]}),
     );
     let invoke = |args: &[&str]| {
@@ -274,6 +274,10 @@ fn successful_graph_learns_costs_but_never_skips_work_or_owns_the_checkout() {
     assert_eq!(invoke(&["plan"])["priority"], cold["priority"]);
     let fresh = invoke(&["run", "--fresh"]);
     assert_eq!(fresh["priority"], cold["priority"]);
+    assert_eq!(
+        fs::read_to_string(root.join("ran")).unwrap(),
+        "short\nlong\nlong\nshort\nshort\nlong\n"
+    );
     assert_eq!(fs::read_to_string(path).unwrap(), "{");
 }
 

@@ -108,7 +108,8 @@ fn learned_order_only_follows_successful_exact_discovery_and_still_runs_every_gr
         let p = ci::with_cache(&project, &root.join("private"), &["run"], ok);
         p["steps"][0]["suite"]["learned"].as_bool().unwrap()
     };
-    list("sleep .06; printf B >> trace");
+    // Only the first observation needs to establish the long group.
+    list("if ! test -f timed; then sleep .06; : > timed; fi; printf B >> trace");
     assert!(!run(true));
     assert!(run(true));
     assert_eq!(fs::read_to_string(project.join("trace")).unwrap(), "ABBA");

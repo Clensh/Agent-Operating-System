@@ -25,9 +25,15 @@ fn fixture_generation_runs_once_per_invocation_and_each_group_writes_an_independ
     ci::write(
         &root,
         pipeline(
-            r#"echo built >> builds; printf '%s\n' "$AOS_FIXTURE" >> paths; cat builds > "$AOS_FIXTURE"; dd if=/dev/zero bs=16384 count=17 >> "$AOS_FIXTURE" 2>/dev/null"#,
-            r#"p=$AOS_FIXTURE; printf '%s\n' "$p" >> paths; test "$(head -n "$(wc -l < builds)" "$p")" = "$(cat builds)"
-           test "$(wc -c < "$p")" -eq "$((278528 + $(wc -c < builds)))"; echo "$1" > "$p"; test "$(cat "$p")" = "$1"; echo "$1" >> ran"#,
+            r#"echo built >> builds
+               printf '%s\n' "$AOS_FIXTURE" >> paths
+               cp expected "$AOS_FIXTURE""#,
+            r#"printf '%s\n' "$AOS_FIXTURE" >> paths
+               cmp expected "$AOS_FIXTURE"
+               echo "$1" > "$AOS_FIXTURE"
+               read -r value < "$AOS_FIXTURE"
+               test "$value" = "$1"
+               echo "$1" >> ran"#,
         ),
     );
     let plan = ci::invoke(&root, &["plan"], true);
@@ -37,11 +43,17 @@ fn fixture_generation_runs_once_per_invocation_and_each_group_writes_an_independ
         .iter()
         .enumerate()
     {
+        // Check every byte on either side of the copy buffer boundary,
+        // including a different prefix on each invocation.
+        let mut bytes = "built\n".repeat(i + 1).into_bytes();
+        bytes.extend((0..278528).map(|offset| (offset % 251) as u8));
+        fs::write(root.join("expected"), &bytes).unwrap();
         let v = ci::with_cache(&root, &cache, args, true);
         let fixture = &v["steps"][0]["suite"]["fixture"];
         assert_eq!(fixture["copies"], 5);
         assert!(fixture["reflinks"].as_u64().unwrap() <= 5);
-        assert_eq!(fixture["bytes"], 278528 + 6 * (i + 1));
+        assert_eq!(fixture["bytes"], bytes.len());
+        assert_eq!(fs::read(root.join("expected")).unwrap(), bytes);
         assert!(root.join("complete").is_file());
         assert_eq!(
             fs::read_to_string(root.join("builds")).unwrap(),
@@ -73,7 +85,7 @@ fn ram_fixtures_charge_the_source_and_every_concurrent_copy() {
     let cache = home.path().join("cache");
     let mut recipe = pipeline(
         r#"echo clean > "$AOS_FIXTURE""#,
-        r#"test "$(cat "$AOS_FIXTURE")" = clean;echo "$1" > "$AOS_FIXTURE""#,
+        r#"read -r value < "$AOS_FIXTURE"; test "$value" = clean; echo "$1" > "$AOS_FIXTURE""#,
     );
     recipe["steps"][0]["suite"]["fixture"]["scratch"] = json!(true);
     recipe["steps"][0]["scratch_mib"] = json!(1);
