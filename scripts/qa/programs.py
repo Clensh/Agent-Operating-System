@@ -38,6 +38,7 @@ pub fn build(b: *std.Build) void {
         .target = b.standardTargetOptions(.{}),
     }) });
     const run = b.addRunArtifact(tests);
+    run.has_side_effects = true;
     b.step("test", "Run tests").dependOn(&run.step);
 }
 """,

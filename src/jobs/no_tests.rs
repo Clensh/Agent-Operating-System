@@ -6,7 +6,7 @@ pub(crate) fn validate(task: Task, output: &mut crate::command::Output) {
     if !output.ok {
         return;
     }
-    let stdout = if task == Task::TestPython {
+    let stdout = if matches!(task, Task::TestPython | Task::TestZig) {
         &output.stderr
     } else {
         &output.stdout
@@ -19,6 +19,35 @@ pub(crate) fn validate(task: Task, output: &mut crate::command::Output) {
 
 fn rejection(task: Task, stdout: &str, clipped: bool) -> Option<&'static str> {
     let empty = match task {
+        // Zig can reuse the execution result separately from compilation.
+        // Its successful cached-only build has no fresh test count.
+        Task::TestZig => {
+            if stdout.lines().any(|line| {
+                line.contains("run test ") && line.split_ascii_whitespace().any(|s| s == "cached")
+            }) {
+                return Some(
+                    "Zig reused a test result. Set run.has_side_effects = true on addRunArtifact in build.zig to execute every run.",
+                );
+            }
+            let passed = stdout
+                .lines()
+                .rev()
+                .find(|line| line.starts_with("Build Summary: "))
+                .and_then(|line| {
+                    line.split(';').find_map(|field| {
+                        let n = field.trim().strip_suffix(" tests passed")?;
+                        n.split_once('/')?.0.parse::<u64>().ok()
+                    })
+                });
+            match passed {
+                Some(n) => n == 0,
+                None => {
+                    return Some(
+                        "Zig did not report a fresh test count. Use addRunArtifact with has_side_effects = true or configure a custom argv.",
+                    );
+                }
+            }
+        }
         Task::TestPerl => stdout
             .lines()
             .rev()
@@ -70,6 +99,27 @@ fn rejection(task: Task, stdout: &str, clipped: bool) -> Option<&'static str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn zig_requires_a_fresh_execution_even_with_a_cached_compiler() {
+        let header = "Build Summary: 3/3 steps succeeded; 1/1 tests passed\n";
+        let compiler = "   +- compile test debug native cached 38ms MaxRSS:39M\n";
+        assert!(
+            rejection(
+                Task::TestZig,
+                &format!("{header}+- run test 1 pass (1 total) 11ms\n{compiler}"),
+                false
+            )
+            .is_none()
+        );
+        for text in [
+            "Build Summary: 3/3 steps succeeded\ntest success\n+- run test cached\n",
+            "Build Summary: 3/3 steps succeeded; 0/1 tests passed; 1 skipped\n",
+            &format!("{header}+- run test cached\n{compiler}"),
+        ] {
+            assert!(rejection(Task::TestZig, text, false).is_some());
+        }
+    }
+
     #[test]
     fn no_tests_in_one_package_does_not_invalidate_other_suites() {
         let rust = "running 0 tests\ntest result: ok. 0 passed; 0 failed; 0 ignored;\n";

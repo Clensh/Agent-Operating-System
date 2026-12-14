@@ -21,7 +21,7 @@ In **Projects**, choose a trusted checkout, pick a check and press **Run**. Use 
 | `aos check ruby` | Run `rake test` from the project’s Rakefile. |
 | `aos check php` | Use project PHPUnit or the packaged version with an existing configuration. |
 | `aos check swift` | Run package tests with automatic dependency resolution disabled. |
-| `aos check zig` | Run the build file’s `test` step with bounded parallelism. |
+| `aos check zig` | Run the build file’s `test` step and check for a fresh test count. Set `run.has_side_effects = true;` on the result of `b.addRunArtifact(tests)` to retain compiled objects and execute every time. For custom reporters use a CI `argv` step. |
 | `aos check elixir` | Run Mix tests in the test environment with Hex offline and bounded schedulers. |
 | `aos check make` | Run a literal `test` target in the root Makefile with a bounded job count. |
 | `aos check perl` | Run TAP tests under `t/` with `prove`. |

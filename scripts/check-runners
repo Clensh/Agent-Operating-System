@@ -51,6 +51,8 @@ def check(home, binary, names):
             assert aos("evidence")["tests"][0]["matches_current"]
             if name == "go":
                 assert (home / "runtime/go-runs").read_bytes() == b"x"
+            if name == "zig":
+                assert "1/1 tests passed" in result["output"]
             if name == "swift":
                 assert "testComposed" in result["output"], "no XCTest executed"
             if name == "elixir":
@@ -107,6 +109,28 @@ def check(home, binary, names):
             assert step["scratch"] in {"tmpfs", "system"}
             if name == "go":
                 assert (home / "runtime/go-runs").read_bytes() == b"xxx"
+            if name == "zig":
+                assert "1/1 tests passed" in checked["output"]
+                assert "1/1 tests passed" in step["stdout"]
+                build = project / "build.zig"
+                build.write_text(
+                    build.read_text().replace("run.has_side_effects = true;", "")
+                )
+                first = aos("ci", "run")
+                assert "1/1 tests passed" in first["steps"][0]["stderr"]
+                cached = subprocess.run(
+                    [binary, "ci", "run"],
+                    check=False,
+                    cwd=project,
+                    env=env,
+                    capture_output=True,
+                    timeout=timeout,
+                )
+                assert cached.returncode != 0
+                assert (
+                    "Zig reused a test result"
+                    in json.loads(cached.stdout)["steps"][0]["reason"]
+                )
             print(
                 name,
                 "passed",

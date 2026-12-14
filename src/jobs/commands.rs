@@ -158,7 +158,15 @@ pub(crate) fn plan(task: Task, root: &Path, slots: usize) -> Result<Vec<Command>
             "--jobs",
             &slots,
         ])?],
-        Task::TestZig => vec![check(&["build", "test", &format!("-j{slots}")])?],
+        Task::TestZig => vec![check(&[
+            "build",
+            "test",
+            &format!("-j{slots}"),
+            "--summary",
+            "all",
+            "--color",
+            "off",
+        ])?],
         Task::TestElixir => {
             let mut cmd = check(&["test", "--max-cases", &slots])?;
             cmd.env("MIX_ENV", "test")
