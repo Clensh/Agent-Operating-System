@@ -2,6 +2,7 @@
 mod batch;
 mod catalog;
 use catalog::Need;
+mod output;
 mod query;
 mod schema;
 use crate::project::Index;
@@ -86,6 +87,14 @@ impl Toolset {
     }
 
     pub fn call(&mut self, name: &str, args: &Value) -> Result<Value> {
+        self.invoke(name, args)
+    }
+
+    pub(crate) fn call_text(&mut self, name: &str, args: &Value) -> Result<String> {
+        self.invoke(name, args)
+    }
+
+    fn invoke<R: output::Destination>(&mut self, name: &str, args: &Value) -> Result<R> {
         if name == "batch" {
             return self.batch(args);
         }

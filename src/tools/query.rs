@@ -1,6 +1,7 @@
+use super::output::Output;
 use crate::project::{Git, Index, Search, VersionControl};
 use anyhow::{Context, Result, bail};
-use serde_json::{Value, json};
+use serde_json::Value;
 use std::path::Path;
 pub(super) fn lines<'a>(
     tool: &str,
@@ -30,12 +31,12 @@ pub(super) fn lines<'a>(
 }
 
 /// A batch shares its inventory. Compatible searches also share a scan.
-pub(super) fn query<'a>(
+pub(super) fn query<'a, R: Output>(
     root: &Path,
     name: &str,
     args: &Value,
     snapshot: impl FnOnce() -> Result<&'a Index>,
-) -> Result<Value> {
+) -> Result<R> {
     let default = if name == "trace_symbols" { 12 } else { 25 };
     let limit = args["limit"].as_u64().unwrap_or(default).clamp(1, 80) as usize;
     let query = || args["query"].as_str().context("query is required");
@@ -46,7 +47,7 @@ pub(super) fn query<'a>(
             .map(|value| value.as_str().context("expected a string"))
             .transpose()
     };
-    Ok(match name {
+    R::ready(match name {
         "ci_plan" => crate::run::ci::preview(
             root,
             optional("base")?,
@@ -68,7 +69,7 @@ pub(super) fn query<'a>(
         "workspace_storage" => {
             snapshot()?.storage(optional("directory")?.unwrap_or("."), optional("area")?)?
         }
-        "project_map" => json!(snapshot()?.summary()),
+        "project_map" => return R::encode(snapshot()?.summary()),
         "verification_plan" => snapshot()?.verification_plan(root, limit)?,
         "project_packages" => snapshot()?.packages(
             optional("directory")?.unwrap_or("."),
@@ -76,19 +77,21 @@ pub(super) fn query<'a>(
             limit,
             optional("expected_inventory")?,
         )?,
-        "directory_tree" => json!(snapshot()?.tree(
-            args["path"].as_str().unwrap_or("."),
-            args["cursor"].as_str(),
-            limit
-        )?),
+        "directory_tree" => {
+            return R::encode(snapshot()?.tree(
+                args["path"].as_str().unwrap_or("."),
+                args["cursor"].as_str(),
+                limit,
+            )?);
+        }
         "find_duplicates" => snapshot()?.duplicates(
             serde_json::from_value(args.clone()).context("expected path, start and end")?,
             limit,
         )?,
-        "find_files" => json!(snapshot()?.find(query()?, limit)?),
+        "find_files" => return R::encode(snapshot()?.find(query()?, limit)?),
         "search_code" | "find_symbols" | "find_references" => {
             let (dir, q) = lines(name, args)?;
-            json!(snapshot()?.search(q.kind, q.text, dir, q.cursor, q.limit)?)
+            return R::encode(snapshot()?.search(q.kind, q.text, dir, q.cursor, q.limit)?);
         }
         "trace_symbols" => {
             let names = args["symbols"]
@@ -97,12 +100,12 @@ pub(super) fn query<'a>(
                 .iter()
                 .map(|name| name.as_str().context("expected a symbol name"))
                 .collect::<Result<Vec<_>>>()?;
-            json!(snapshot()?.trace(
+            return R::encode(snapshot()?.trace(
                 &names,
                 optional("directory")?.unwrap_or("."),
                 optional("cursor")?,
-                limit
-            )?)
+                limit,
+            )?);
         }
         "file_dependencies" => snapshot()?.dependencies(
             args["path"].as_str().context("path is required")?,
@@ -117,7 +120,9 @@ pub(super) fn query<'a>(
             optional("expected_sha256")?,
         )?,
         "file_context" => {
-            json!(snapshot()?.context(args["path"].as_str().context("path is required")?)?)
+            return R::encode(
+                snapshot()?.context(args["path"].as_str().context("path is required")?)?,
+            );
         }
         "read_ranges" => snapshot()?.ranges(
             args["path"].as_str().context("path is required")?,
@@ -146,8 +151,8 @@ pub(super) fn query<'a>(
             optional("tip")?.unwrap_or("HEAD"),
             limit,
         )?,
-        "git_history" => json!(Git.history(root, args["path"].as_str(), limit)?),
-        "git_review" => json!(Git.review(root, limit)?),
+        "git_history" => return R::encode(Git.history(root, args["path"].as_str(), limit)?),
+        "git_review" => return R::encode(Git.review(root, limit)?),
         "read_excerpt" => {
             let path = args["path"].as_str().context("path is required")?;
             let start = args["start"].as_u64().unwrap_or(1).clamp(1, 1_000_000) as usize;
@@ -155,7 +160,7 @@ pub(super) fn query<'a>(
                 Some(value) => Some(value.as_str().context("expected_sha256 must be a string")?),
                 None => None,
             };
-            json!(snapshot()?.page(path, start, limit, expected)?)
+            return R::encode(snapshot()?.page(path, start, limit, expected)?);
         }
         "build_diagnostics" => match (optional("job_id")?, optional("log")?) {
             (Some(id), None) => crate::jobs::diagnostics(root, snapshot()?, id, limit)?,
@@ -163,8 +168,8 @@ pub(super) fn query<'a>(
             _ => bail!("supply exactly one of job_id or log"),
         },
         "verification_status" => crate::jobs::evidence(&crate::system::Paths::from_env(), root)?,
-        "git_fingerprint" => json!(Git.fingerprint(root)?),
-        "git_state" => json!(Git.changes(root)?),
+        "git_fingerprint" => return R::encode(Git.fingerprint(root)?),
+        "git_state" => return R::encode(Git.changes(root)?),
         _ => bail!("unknown tool"),
     })
 }

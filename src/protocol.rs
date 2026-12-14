@@ -12,15 +12,15 @@ const CURRENT: &str = "2026-07-28";
 const LEGACY: [&str; 4] = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
 
 fn dispatch(tools: &mut Toolset, message: Value) -> Option<Value> {
-    let id = message.get("id")?.clone();
+    let id = message.get("id")?;
     let error =
         |code, msg: &str| json!({"jsonrpc":"2.0","id":id,"error":{"code":code,"message":msg}});
     if message["jsonrpc"] != "2.0" {
         return Some(error(-32600, "Invalid request"));
     }
     let params = &message["params"];
-    let server = json!({"name":"agent-os","version":VERSION});
-    let caps = json!({"tools":{}});
+    let server = || json!({"name":"agent-os","version":VERSION});
+    let caps = || json!({"tools":{}});
     let modern = params["_meta"]["io.modelcontextprotocol/protocolVersion"].as_str();
     if let Some(v) = modern
         && v != CURRENT
@@ -38,34 +38,39 @@ fn dispatch(tools: &mut Toolset, message: Value) -> Option<Value> {
             } else {
                 LEGACY[0]
             };
-            json!({"protocolVersion":version,"capabilities":caps,"serverInfo":server,
+            json!({"protocolVersion":version,"capabilities":caps(),"serverInfo":server(),
                 "instructions":"Start with workspace_capabilities. Use batch for independent reads, trace_symbols for related names, change_impact and verification_plan for tests, build_diagnostics for failures. plan_commands and preview_edits only preview work. See aos guide for authorized terminal actions."})
         }
-        "server/discover" => json!({"supportedVersions":[CURRENT],"capabilities":caps}),
+        "server/discover" => json!({"supportedVersions":[CURRENT],"capabilities":caps()}),
         "ping" => json!({}),
-        "tools/list" => json!({"tools":tools::definitions()}),
+        "tools/list" => {
+            let mut list = json!({});
+            list["tools"] = Value::Array(tools::definitions());
+            list
+        }
         "tools/call" => {
             let Some(name) = params["name"].as_str() else {
                 return Some(error(-32602, "Missing tool name"));
             };
-            let mut input = params["arguments"].clone();
-            if input.is_null() {
-                input = json!({});
-            }
-            if !input.is_object() {
-                return Some(error(-32602, "Invalid arguments"));
-            }
-            let (failed, text) = match tools.call(name, &input) {
-                Ok(data) => (false, data.to_string()),
+            let empty = json!({});
+            let input = match &params["arguments"] {
+                Value::Null => &empty,
+                args @ Value::Object(_) => args,
+                _ => return Some(error(-32602, "Invalid arguments")),
+            };
+            let (failed, text) = match tools.call_text(name, input) {
+                Ok(text) => (false, text),
                 Err(e) => (true, e.to_string()),
             };
-            json!({"content":[{"type":"text","text":text}],"isError":failed})
+            let mut answer = json!({"content":[{"type":"text"}],"isError":failed});
+            answer["content"][0]["text"] = Value::String(text);
+            answer
         }
         _ => return Some(error(-32601, "Method not found")),
     };
     if modern.is_some() || method == "server/discover" {
         result["resultType"] = json!("complete");
-        result["_meta"]["io.modelcontextprotocol/serverInfo"] = server;
+        result["_meta"]["io.modelcontextprotocol/serverInfo"] = server();
         // Both discovery and paginated lists must implement CacheableResult.
         // Never invite a client to cache a working-tree query response.
         if matches!(method, "server/discover" | "tools/list") {
@@ -73,7 +78,9 @@ fn dispatch(tools: &mut Toolset, message: Value) -> Option<Value> {
             result["cacheScope"] = json!("private");
         }
     }
-    Some(json!({"jsonrpc":"2.0","id":id,"result":result}))
+    let mut reply = json!({"jsonrpc":"2.0","id":id});
+    reply["result"] = result;
+    Some(reply)
 }
 
 pub fn serve(input: impl BufRead, output: impl Write, tools: &mut Toolset) -> Result<()> {
@@ -135,9 +142,60 @@ fn transport<R: BufRead>(
             ),
         };
         if let Some(msg) = reply {
-            serde_json::to_writer(&mut output, &msg)?;
-            output.write_all(b"\n")?;
+            // Assemble the complete frame in the request's allocation. Avoid
+            // thousands of tiny writes to the line-buffered terminal.
+            buf.clear();
+            serde_json::to_writer(&mut buf, &msg)?;
+            buf.push(b'\n');
+            output.write_all(&buf)?;
             output.flush()?;
+            // A large response should not pin a large buffer between calls.
+            if buf.capacity() > MAX_REQUEST as usize {
+                buf = Vec::new();
+            }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn replies_are_framed_before_writing() {
+        #[derive(Default)]
+        struct Frames {
+            data: Vec<Vec<u8>>,
+            flushes: usize,
+        }
+        impl Write for Frames {
+            fn write(&mut self, data: &[u8]) -> std::io::Result<usize> {
+                self.data.push(data.to_vec());
+                Ok(data.len())
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                self.flushes += 1;
+                Ok(())
+            }
+        }
+        let input = br#"{"jsonrpc":"2.0","id":"hello\n\"world","method":"ping"}
+{broken}
+{"jsonrpc":"2.0","method":"ping"}
+{"jsonrpc":"2.0","id":9,"method":"tools/list"}
+"#;
+        let mut frames = Frames::default();
+        serve(&input[..], &mut frames, &mut Toolset::default()).unwrap();
+        assert_eq!(frames.flushes, 3);
+        assert_eq!(frames.data.len(), 3);
+        let mut result = Vec::new();
+        for frame in frames.data {
+            assert_eq!(frame.last(), Some(&b'\n'));
+            assert!(!frame[..frame.len() - 1].contains(&b'\n'));
+            result.push(serde_json::from_slice::<Value>(&frame).unwrap());
+        }
+        assert_eq!(result[0]["id"], "hello\n\"world");
+        assert_eq!(result[1]["error"]["code"], -32700);
+        assert_eq!(result[2]["id"], 9);
+        assert!(result[2]["result"]["tools"].as_array().unwrap().len() > 1);
     }
 }

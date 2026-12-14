@@ -1,11 +1,15 @@
 //! Share file reads only when calls start in the same folder and at the
 //! same file. Each still validates its own cursor against the full query.
-use super::{Call, page};
+use super::{Call, Destination, Page};
 use crate::project::{Index, LineQuery};
-use serde_json::Value;
+use crate::tools::output::Output;
 use std::collections::BTreeMap;
 
-pub(super) fn combine(index: &Index, calls: &[&Call], pages: &mut [Value]) -> usize {
+pub(super) fn combine<D: Destination>(
+    index: &Index,
+    calls: &[&Call],
+    pages: &mut [Option<Page<D>>],
+) -> usize {
     let mut groups = BTreeMap::<_, Vec<(usize, LineQuery<'_>)>>::new();
     for (i, c) in calls.iter().enumerate() {
         let Ok((dir, query)) = crate::tools::lines(&c.tool, &c.arguments) else {
@@ -30,7 +34,7 @@ pub(super) fn combine(index: &Index, calls: &[&Call], pages: &mut [Value]) -> us
         };
         saved += hits.len() - 1;
         for (i, hit) in indices.into_iter().zip(hits) {
-            pages[i] = page(serde_json::to_value(hit).map_err(Into::into));
+            pages[i] = Some(Page::encode(hit).unwrap_or_else(Page::error));
         }
     }
     saved

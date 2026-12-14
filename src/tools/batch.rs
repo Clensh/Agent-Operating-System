@@ -3,18 +3,20 @@
 use super::{
     Need, Toolset,
     catalog::{self, Work},
-    need, query,
+    need,
+    output::Destination,
+    query,
 };
+mod reply;
 mod search;
 use crate::project::Index;
 use anyhow::{Result, bail, ensure};
+use reply::{Page, finish};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::thread;
 
 pub(super) const MAX_CALLS: usize = 16;
-const PAGE_BYTES: usize = 48 * 1024;
-const BATCH_BYTES: usize = 128 * 1024;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -39,18 +41,8 @@ fn work(tool: &str) -> Work {
     catalog::lookup(tool).map_or(Work::Normal, |t| t.work)
 }
 
-fn page(result: Result<Value>) -> Value {
-    match result {
-        Ok(data) if data.to_string().len() <= PAGE_BYTES => json!({"result":data}),
-        Ok(_) => {
-            json!({"error":"Result too large. Reduce the limit or call this tool separately."})
-        }
-        Err(e) => json!({"error":e.to_string()}),
-    }
-}
-
 impl Toolset {
-    pub(super) fn batch(&mut self, args: &Value) -> Result<Value> {
+    pub(super) fn batch<R: Destination>(&mut self, args: &Value) -> Result<R> {
         let Batch { calls, refresh } = serde_json::from_value(args.clone())?;
         ensure!(
             (1..=MAX_CALLS).contains(&calls.len()),
@@ -96,7 +88,7 @@ impl Toolset {
                     None => bail!("inventory unavailable"),
                 }
             });
-            page(result)
+            Some(result.unwrap_or_else(Page::error))
         };
         // Coalesce identical requests. Repeated calls report the very same observation.
         let mut unique = Vec::<&Call>::new();
@@ -111,12 +103,12 @@ impl Toolset {
                 });
             order.push(pos);
         }
-        let mut pages = vec![Value::Null; unique.len()];
+        let mut pages: Vec<Option<Page<R>>> = (0..unique.len()).map(|_| None).collect();
         let shared = match index.as_ref() {
             Some(Ok(i)) if unique.len() > 1 => search::combine(i, &unique, &mut pages),
             _ => 0,
         };
-        let remaining: Vec<_> = (0..pages.len()).filter(|&i| pages[i].is_null()).collect();
+        let remaining: Vec<_> = (0..pages.len()).filter(|&i| pages[i].is_none()).collect();
         let simple = |&i: &usize| work(&unique[i].tool) == Work::Inline;
         // Large scans parallelize their own file reads. Never multiply
         // their reader pools by the number of simultaneous tool calls.
@@ -145,26 +137,12 @@ impl Toolset {
                     pages[i] = match task {
                         Ok(handle) => handle
                             .join()
-                            .unwrap_or_else(|_| json!({"error":"Read interrupted"})),
+                            .unwrap_or_else(|_| Some(Page::error("Read interrupted"))),
                         Err(_) => read(unique[i]),
                     };
                 }
             });
         }
-        let mut bytes = BATCH_BYTES;
-        let mut results = Vec::new();
-        for pos in order {
-            let page = &pages[pos];
-            match bytes.checked_sub(page.to_string().len()) {
-                Some(remaining) => {
-                    bytes = remaining;
-                    results.push(page.clone());
-                }
-                None => results.push(
-                    json!({"error":"Batch response budget reached. Request this item separately."}),
-                ),
-            }
-        }
-        Ok(json!({"results":results, "unique_calls":unique.len(),"scans_saved":shared}))
+        finish(&pages, &order, shared)
     }
 }

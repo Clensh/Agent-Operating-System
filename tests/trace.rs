@@ -65,6 +65,17 @@ fn trace_agrees_with_individual_references_across_skips_and_unicode_boundaries()
     let result = tools
         .call("trace_symbols", &json!({"symbols":symbols}))
         .unwrap();
+    let request = json!({"jsonrpc":"2.0","id":9,"method":"tools/call",
+        "params":{"name":"trace_symbols","arguments":{"symbols":symbols}}});
+    let mut buffer = Vec::new();
+    agent_os::protocol::serve(request.to_string().as_bytes(), &mut buffer, &mut tools).unwrap();
+    let reply: serde_json::Value = serde_json::from_slice(&buffer).unwrap();
+    assert_eq!(reply["result"]["isError"], false);
+    let mut content: serde_json::Value =
+        serde_json::from_str(reply["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
+    assert!(content["elapsed_ms"].is_number());
+    content["elapsed_ms"] = result["elapsed_ms"].clone();
+    assert_eq!(content, result);
     assert_eq!(result["scanned"], 3);
     assert_eq!(result["skipped"], 2);
     for name in symbols {
