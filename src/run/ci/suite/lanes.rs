@@ -22,7 +22,7 @@ pub(super) struct Lanes {
     interval: Duration,
     sample: Option<crate::system::CpuSample>,
     stalls: IoWindow,
-    started_under_io_pressure: bool,
+    solo: bool,
     io_constrained: bool,
     pub recoveries: usize,
     pub increases: usize,
@@ -65,7 +65,7 @@ impl Lanes {
             interval: if sample.is_some() { QUICK } else { STEADY },
             sample,
             stalls,
-            started_under_io_pressure: budget.io_pressure_10s > 5.,
+            solo: false,
             io_constrained: budget.io_pressure_10s > 5.,
             recoveries: 0,
             increases: 0,
@@ -82,10 +82,24 @@ impl Lanes {
         self.allowed.max((self.base + pairs).min(self.pair_cap))
     }
 
-    pub fn refresh(&mut self, active: usize, running_before_wake: usize) -> Result<()> {
+    pub fn refresh(&mut self, active: usize, running_before_wake: usize, solo: bool) -> Result<()> {
+        if solo && !self.solo && self.sample.is_some() {
+            self.solo = true;
+            if running_before_wake > 0 {
+                // Start a clean sample on the last peer's exit. Including
+                // its CPU time could hide the spare core for another 250 ms.
+                self.sample = crate::system::CpuSample::start();
+                self.previous = Instant::now();
+            }
+            self.interval = QUICK;
+        }
         if self.previous.elapsed() >= self.interval || (active == 0 && self.allowed == 0) {
             let (budget, recovered) = Budget::tests(&mut self.stalls);
-            let capacity = if self.started_under_io_pressure {
+            // While another step owns CPU, measure against our reservation.
+            // Once it finishes, a busy group using one of two available
+            // cores is only at half capacity. Expansion still needs measured
+            // slack, a command permit and memory for every additional group.
+            let capacity = if solo {
                 self.ceiling.min(budget.command_parallelism).max(self.base)
             } else {
                 self.base

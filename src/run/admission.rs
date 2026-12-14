@@ -83,6 +83,13 @@ impl Step {
 }
 
 impl Plan {
+    fn launch_limit(&self, budget: Budget) -> usize {
+        self.parallelism
+            .unwrap_or(2)
+            .min(self.concurrency(budget))
+            .min(self.steps.len())
+    }
+
     fn concurrency(&self, budget: Budget) -> usize {
         if self
             .steps
@@ -143,11 +150,7 @@ impl Reservation {
 
 impl<'a> Pool<'a> {
     pub fn new(plan: &'a Plan, initial: Budget) -> Result<Self> {
-        let limit = plan
-            .parallelism
-            .unwrap_or(2)
-            .min(plan.concurrency(initial))
-            .min(plan.steps.len());
+        let limit = plan.launch_limit(initial);
         let pool = Self {
             plan,
             initial,
@@ -176,6 +179,10 @@ impl<'a> Pool<'a> {
 
     pub fn refresh(&mut self, budget: Budget) {
         self.current = budget;
+        // A transient stall at launch must not serialize later steps for
+        // the lifetime of the graph. Every admission still charges both
+        // the original resource envelope and the latest spare capacity.
+        self.limit = self.limit.max(self.plan.launch_limit(budget));
         self.active_at_sample.clone_from(&self.active);
     }
 
@@ -259,9 +266,9 @@ impl<'a> Pool<'a> {
                 fresh.add(cost);
             }
         }
-        let max = budget
-            .command_parallelism
-            .min(self.initial.command_parallelism);
+        // CPU, memory and tasks above are still capped by the first
+        // sample. Only the pressure-based thread count may recover.
+        let max = budget.command_parallelism;
         let extra = Reservation {
             memory_mib: EXTRA_MIB,
             tasks: 1,

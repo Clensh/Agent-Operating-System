@@ -66,9 +66,18 @@ def compare(root, options):
     manifest = project / ".aos/ci.json"
     manifest.parent.mkdir(parents=True)
     env = {**os.environ, "CI": "true"}
-    go = options.workload == "go"
+    learn = options.workload == "go"
+    split = options.workload == "go-split"
+    go = learn or split
+    sibling = []
     if go:
-        variants = {"go": go_mix.compile_groups(root, env)}
+        group = go_mix.compile_groups(root, env, timers=learn)
+        if split:
+            # Run the template package as a separate graph step. The suite
+            # initially shares the CPUs, then keeps running after it exits.
+            cases = group["suite"]["cases"]
+            sibling = [cases.pop(go_mix.PACKAGES.index("text/template"))]
+        variants = {options.workload: group}
     else:
         subprocess.run(
             [
@@ -95,21 +104,24 @@ def compare(root, options):
     samples = []
     reference = None
     slots = 2 if go else 1
-    # Go needs one full execution to learn timings before the measured pairs.
-    # Record that initial run separately. File layouts always use --fresh.
-    for trial in range(-int(go), options.trials):
+    # Only the timer mix needs a full execution to learn timings.
+    for trial in range(-int(learn), options.trials):
         for name in reversed(variants) if trial % 2 else variants:
             order = list(versions)
             offset = trial % len(order)
             for version in order[offset:] + order[:offset]:
                 workspace = version == "workspace"
-                step = variants[name] if go else records(root, variants[name], workspace)
+                step = (
+                    variants[name] if go else records(root, variants[name], workspace)
+                )
                 manifest.write_text(
-                    json.dumps({"version": 1, "parallelism": slots, "steps": [step]})
+                    json.dumps(
+                        {"version": 1, "parallelism": slots, "steps": [step, *sibling]}
+                    )
                 )
                 env["XDG_CACHE_HOME"] = str(root / version)
                 command = [versions[version], "ci", "run"]
-                if not go:
+                if not learn:
                     command.append("--fresh")
                 start = time.perf_counter_ns()
                 before = cpu()
@@ -127,21 +139,28 @@ def compare(root, options):
                     raise RuntimeError(
                         (proc.stderr + proc.stdout)[-1400:].decode(errors="replace")
                     )
-                job = json.loads(proc.stdout)["steps"][0]
+                page = json.loads(proc.stdout)
+                job = page["steps"][0]
                 suite = job["suite"]
                 if (
                     not job["ok"]
                     or suite["passed"] != len(step["suite"]["cases"])
                     or suite["peak_parallelism"] > slots
-                    or suite["learned"] != (go and trial >= 0)
+                    or suite["learned"] != (learn and trial >= 0)
                 ):
                     raise RuntimeError("incomplete or incomparable execution")
                 if go:
-                    identity = go_mix.verify(root, step)
+                    identity = go_mix.verify(root, [*step["suite"]["cases"], *sibling])
                     if reference is not None and reference != identity:
                         raise RuntimeError("Go test identities changed")
                     reference = identity
                     details = {"paired": suite.get("paired", 0)}
+                    if split:
+                        details.update(
+                            initial_threads=job["threads"],
+                            other_ms=page["steps"][1]["elapsed_ms"],
+                            concurrent=page["peak_parallelism"] == 2,
+                        )
                 else:
                     details = storage(job, workspace)
                 samples.append(
@@ -169,7 +188,9 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("binary", nargs="?", type=executable, default="aos")
     parser.add_argument("--previous", type=executable)
-    parser.add_argument("--workload", choices=["records", "go", "inputs"], required=True)
+    parser.add_argument(
+        "--workload", choices=["records", "go", "go-split", "inputs"], required=True
+    )
     parser.add_argument("--trials", type=int, default=8)
     parser.add_argument(
         "--with-workspace",

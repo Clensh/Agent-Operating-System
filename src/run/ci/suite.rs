@@ -155,6 +155,12 @@ impl Execution<'_, '_> {
         } else {
             None
         };
+        let limit = self
+            .runner
+            .pipeline
+            .plan
+            .parallelism
+            .unwrap_or(super::manifest::MAX_LANES);
         let mut lanes = Lanes::new(
             suite,
             self.threads,
@@ -164,16 +170,11 @@ impl Execution<'_, '_> {
             seed.as_ref()
                 .and_then(Seed::max_copies)
                 .unwrap_or(count)
-                .min(count),
+                .min(count)
+                .min(limit),
         )?;
         let waits = times.as_ref().map_or(&[][..], |(_, _, old)| &old.waits);
         let width = lanes.pairing_width();
-        let limit = self
-            .runner
-            .pipeline
-            .plan
-            .parallelism
-            .unwrap_or(super::manifest::MAX_LANES);
         let mut ready = Ready::new(order, waits, if limit > width { width } else { 0 });
         let start = Instant::now();
         let mut outcomes = self
@@ -225,7 +226,7 @@ impl Execution<'_, '_> {
         seed: Option<&Seed>,
     ) -> Result<Outcomes> {
         let mut active = FuturesUnordered::new();
-        let mut slots = slots::Slots::new(&self.runner.commands);
+        let mut slots = slots::Slots::new(&self.runner.commands, self.runner.sole_step.subscribe());
         let mut results = Outcomes::new(cases.len());
         let mut running = 0;
         if let Some(live) = self.runner.observer {
@@ -236,7 +237,7 @@ impl Execution<'_, '_> {
             if waiting {
                 // A completion can coincide with a sampling deadline. The
                 // just-finished process occupied its slot during that sample.
-                lanes.refresh(active.len(), running)?;
+                lanes.refresh(active.len(), running, slots.solo())?;
                 let limit = ready.limit(active.len(), lanes);
                 while active.len() < limit && ready.len() > 0 {
                     if !slots.reserve(active.len()) {

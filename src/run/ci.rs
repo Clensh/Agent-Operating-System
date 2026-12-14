@@ -172,6 +172,7 @@ pub(crate) async fn run(root: &Path, paths: &Paths, options: Options<'_>) -> Res
         ),
         history: request.history.as_ref(),
         case_count: std::cell::Cell::new(0),
+        sole_step: tokio::sync::watch::Sender::new(false),
     };
     let mut result = schedule
         .run_observed(
@@ -181,7 +182,11 @@ pub(crate) async fn run(root: &Path, paths: &Paths, options: Options<'_>) -> Res
                 }
                 runner.step(index, deadline, threads)
             },
-            |out| {
+            |out, active| {
+                let solo = active == 1;
+                if *runner.sole_step.borrow() != solo {
+                    runner.sole_step.send_replace(solo);
+                }
                 if let Some(live) = observer {
                     live.observe(pipeline, out)
                 }

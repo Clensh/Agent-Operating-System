@@ -26,7 +26,7 @@ TIMERS = [
 ]
 
 
-def compile_groups(root, env):
+def compile_groups(root, env, timers=True):
     env.update(
         GOMAXPROCS="1",
         CGO_ENABLED="0",
@@ -42,7 +42,16 @@ def compile_groups(root, env):
     binaries = root / "bin"
     binaries.mkdir()
     subprocess.run(
-        ["go", "test", "-c", "-p=1", "-o", str(binaries) + "/", *PACKAGES, "time"],
+        [
+            "go",
+            "test",
+            "-c",
+            "-p=1",
+            "-o",
+            str(binaries) + "/",
+            *PACKAGES,
+            *(["time"] if timers else []),
+        ],
         cwd=root,
         env=env,
         timeout=1200,
@@ -70,7 +79,8 @@ def compile_groups(root, env):
 
     (root / "logs").mkdir()
     cases = [case(Path(pkg).name, pkg) for pkg in PACKAGES]
-    cases += [case(name, "time", "^Test" + name + "$") for name in TIMERS]
+    if timers:
+        cases += [case(name, "time", "^Test" + name + "$") for name in TIMERS]
     return {
         "id": "go",
         "memory_mib": 400,
@@ -78,9 +88,9 @@ def compile_groups(root, env):
     }
 
 
-def verify(root, step):
+def verify(root, cases):
     outcomes = {}
-    for case in step["suite"]["cases"]:
+    for case in cases:
         path = root / "logs" / case["id"]
         text = path.read_text()
         path.unlink()

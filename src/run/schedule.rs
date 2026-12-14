@@ -39,13 +39,13 @@ impl<'a> Scheduler<'a> {
         self,
         start: impl Fn(usize, Instant, usize) -> F,
     ) -> Result<Value> {
-        self.run_observed(start, |_| {}).await
+        self.run_observed(start, |_, _| {}).await
     }
 
     pub async fn run_observed<F: Future<Output = Result<Value>>>(
         self,
         start: impl Fn(usize, Instant, usize) -> F,
-        mut observe: impl FnMut(&[Value]),
+        mut observe: impl FnMut(&[Value], usize),
     ) -> Result<Value> {
         let Self {
             plan,
@@ -112,7 +112,9 @@ impl<'a> Scheduler<'a> {
             }
             peak = peak.max(running.len());
             if !running.is_empty() {
-                observe(&out);
+                // All launches for this wave have been admitted. A single
+                // remaining step cannot gain a sibling until it completes.
+                observe(&out, running.len());
             }
             let Some((index, page)) = running.next().await else {
                 break;

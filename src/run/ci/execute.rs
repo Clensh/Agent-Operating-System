@@ -23,6 +23,7 @@ pub(super) struct Runner<'a> {
     pub commands: tokio::sync::Semaphore,
     pub history: Option<&'a super::history::History>,
     pub case_count: std::cell::Cell<usize>,
+    pub sole_step: tokio::sync::watch::Sender<bool>,
 }
 
 impl Runner<'_> {
