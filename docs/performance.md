@@ -1,6 +1,51 @@
 # How fast is Agent OS compared with ordinary Linux commands?
 
-Agent OS 0.5.0 runs on Ubuntu 24.04 LTS. The largest gains on this two-vCPU VPS came from sharing file reads and reusing a live project inventory. A fresh Git command can still be faster for a single question. These timings cover local tools and exclude model latency. Both builds use the same Linux kernel.
+Agent OS runs on Ubuntu 24.04 LTS. The useful comparison is how quickly a specific job finishes on the same machine. Agent OS can schedule independent work, shorten a dependency chain's idle time, share file reads and move a build into review time. It cannot change a provider's response time or the CPU's peak throughput.
+
+## Agent OS 0.6.0 CI
+
+On a two-vCPU AMD EPYC VPS, four equal SHA-256 jobs took **302 ms** through CI and **300 ms** with two direct workers. CI used an average of **1.905 CPU cores** out of two available. That is CPU time divided by wall time, about 95% of the quota on this workload. It does not measure the percentage of peak processor instructions, memory bandwidth or disk throughput. The direct workers had lower p95 latency.
+
+Each row below gives the median and 95th percentile of 24 measured trials in milliseconds. One warm-up is excluded. Cases rotate within each round. The [raw observations](benchmarks/0.6.0.json) include individual CI timings, the measured binary digests and limits. [Run the same benchmark](ci.md#measure-your-own-machine) with `--slots 2 --trials 24 --mib 160`. Repeat the CPU case with `--workload cpu` under a 150% CPU quota. Each run had 1 GiB of RAM, no swap, 144 tasks and a private cache on Btrfs.
+
+| Workload | Method | Median | p95 | Mean cores |
+| --- | --- | ---: | ---: | ---: |
+| Even, 2 CPUs | Direct serial | 595.04 | 730.27 | 0.992 |
+| Even, 2 CPUs | Direct parallel | 299.83 | 328.05 | 1.930 |
+| Even, 2 CPUs | `aos run` | 305.67 | 399.93 | 1.897 |
+| Even, 2 CPUs | `aos ci run` | 301.82 | 395.41 | 1.905 |
+| Even, 1.5 CPUs | Direct serial | 561.65 | 858.06 | 0.991 |
+| Even, 1.5 CPUs | Direct parallel | 409.65 | 605.34 | 1.475 |
+| Even, 1.5 CPUs | `aos run` | 567.82 | 834.79 | 0.997 |
+| Even, 1.5 CPUs | `aos ci run` | 425.12 | 601.29 | 1.472 |
+| Uneven, 2 CPUs | Manifest order | 410.45 | 428.31 | 1.369 |
+| Uneven, 2 CPUs | Learned order | 299.45 | 362.46 | 1.837 |
+| Make + header check | Direct parallel | 374.62 | 451.87 | 1.837 |
+| Make + header check | CI, unknown check cost | 796.82 | 956.94 | 0.993 |
+| Make + header check | CI, explicit estimates | 392.18 | 470.62 | 1.817 |
+
+**Where scheduling helps.** Each even case hashes four 160 MiB streams. The uneven case hashes 160, 160 and 320 MiB, with the largest job last in the manifest. Learning to launch it first reduced median elapsed time by 27%. The 1.5-CPU case shows what happens when two runnable jobs share a fractional allowance. The ordinary command runner reserves whole cores for unannotated commands. CI can use the fraction when there is headroom. Every case verifies all digests.
+
+**Where estimates help.** A Make fixture compiles and executes eight independent programs alongside a short header check. Without an estimate or history, an early check can leave the compiler stuck with one thread for the entire build. Specifying a 750 ms compile and a 5 ms check gave Make two threads on all 24 trials. The scheduler ran the cheap check afterwards. The direct comparison runs `make -j2` and the same check. Both variants of this scheduling experiment disable learned history.
+
+### Prepare a build while an edit is under review
+
+The fixture changes a C header on every trial. Preparation compiles the proposed bytes in a separate directory. After the edit lands, the job verifies the artifact and executes it against the new expected output. All 24 hits restored a distinct inode using a Btrfs reflink.
+
+| Work performed | Median ms | p95 ms |
+| --- | ---: | ---: |
+| Make rebuild and execute | 114.27 | 147.41 |
+| CI fresh build and execute | 116.58 | 176.15 |
+| Prepare the proposed change | 111.16 | 167.78 |
+| Verify the prepared artifact and execute | 8.56 | 13.00 |
+| Preparation plus verification and execution, paired by trial | 118.51 | 178.92 |
+| Make with an unchanged source and existing target | 4.56 | 5.89 |
+
+The 8.56 ms result is the **remaining wait** when preparation completes during review. Doing both parts sequentially cost slightly more than a fresh build. Applying the patch is outside all build timings. An unchanged Make target was cheaper still. Use preparation when overlap is likely and avoid speculative builds during contention.
+
+### Agent responsiveness under load
+
+With the private worker running two CPU-intensive commands, an existing MCP connection looked up 120 filenames in a 10,000-file Git project. Median lookup latency was 0.26 ms and p95 was 1.15 ms. Initial mapping took 17.3 ms before the job started. This short [coexistence test](../scripts/check-coexistence) measures the workspace index, excluding SSH, browser and model time. A busy VM can have different tail latency from run to run.
 
 ## Changes since 0.4.3
 

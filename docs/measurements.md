@@ -2,6 +2,19 @@
 
 Measured on 14 December 2026 on a small VPS shared with existing applications. These are engineering measurements for a particular build. They do not predict model latency, hosted token throughput or performance on another machine.
 
+## CI and agent checks in 0.6.0
+
+The Mac ran its own [four-step CI graph](../.aos/ci.json) using the GitHub Actions entry point. Formatting, strict Clippy, syntax checks, 100 Rust tests and 41 Python tests passed. Linux passed 103 Rust tests and 41 Python tests with a local copy of the locked dependencies. The release executables also ran these checks in disposable workspaces on the VPS.
+
+- The [runner fixtures](../scripts/check-runners) exercised all 19 runners through both the queue and the CI graph. The Rust, Go and Node fixtures also had to reject an empty or fully skipped suite.
+- The [Mac CLI test](../scripts/check-ci-client) followed a passing job, rejected an outdated revision before submission and propagated a failed job. The GitHub CLI reached a real device prompt in a temporary home. Cancelling it left no credentials or user session bus. The success path uses a fake provider in [automated tests](../src/system/github_tests.rs) so no human authorization is needed for the test suite.
+- A signed-out [Codex app server](../scripts/check-codex) discovered and invoked all 32 MCP tools locally. The [repair workflow](../scripts/check-agent-flow) verified an actual failing test, a guarded two-file repair and a passing test tied to the new inputs.
+- The [small-machine test](../scripts/check-capacity) used Linux quotas of 0.25, 0.5 and 1.5 CPUs with 128, 448 and 512 MiB respectively. Eight 50 ms waits ran in both schedulers. The CI peak with default estimates was one, one and two. With 100 millicores and 16 MiB per wait the peak was two, five and eight. The 1.5-CPU test also exercised a 250,001-entry index. Direct reads kept working after a full inventory was refused.
+- The [language server checks](../scripts/check-inspect) verified definitions, hover text, references and stale input rejection in eight languages. Swift reported file-only results. The [isolated browser check](../scripts/check-browser) exercised a form and a private screenshot without opening a shared desktop.
+- The console fixtures covered a live job, a failed dependency, CI-only mode, phone and desktop layouts, and light and dark themes in Chromium, WebKit and Firefox.
+
+See the [workload measurements](performance.md) for timings and the difference between CPU utilization, time saved by reordering and work moved earlier. To repeat the private client test, run `python3 -B scripts/check-ci-client /path/to/bin/aos` on Linux with `aosd` and `aos-worker` beside the executable. The client test starts an isolated console and worker. The [coexistence test](../scripts/check-coexistence) uses a private worker unless you explicitly add `--installed`.
+
 ## Agent tools and workload limits in 0.5.0
 
 The fast suites passed 80 Rust and 37 Python tests on the Mac and 83 Rust and 37 Python tests on Linux. They include conflicting edits and rollback, paged Git diffs, stale cursors, import cycles, diagnostic path filtering, and resource changes between launches. The [paired performance report](performance.md) measures local command and MCP latency separately.
