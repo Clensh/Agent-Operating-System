@@ -4,6 +4,7 @@ pub mod cli;
 mod commands;
 mod evidence;
 mod history;
+pub(crate) use evidence::diagnostics;
 pub use evidence::evidence;
 mod runner;
 mod store;

@@ -90,3 +90,33 @@ fn sharing_preserves_limits_hashes_and_independent_continuations() {
     );
     assert_eq!(stale["results"][2]["result"]["skipped"], 1);
 }
+
+#[test]
+fn copied_blocks_exclude_the_source_and_bind_pages_to_both_documents() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    support::git(root, &["init", "-q"]);
+    let block = "let x = lookup();\n    emit(x);\n";
+    fs::write(root.join("a.rs"), block).unwrap();
+    fs::write(
+        root.join("b.rs"),
+        "  let x = lookup();\nemit(x);\nlet x = lookup();\nemit(x);",
+    )
+    .unwrap();
+    fs::write(root.join("c.rs"), "let x = lookup();\nemit(y);").unwrap();
+    let mut t = Toolset::new(root.to_owned());
+    let mut query = json!({"path":"a.rs","start":1,"end":2,"limit":1});
+    let first = t.call("find_duplicates", &query).unwrap();
+    assert_eq!(first["results"], json!([{"path":"b.rs","start":1,"end":2}]));
+    assert!(first["file_hashes"]["b.rs"].is_string());
+    query["cursor"] = first["next"].clone();
+    let next = t.call("find_duplicates", &query).unwrap();
+    assert_eq!(next["results"][0]["start"], 3);
+    assert_eq!(next["truncated"], false);
+    fs::write(root.join("b.rs"), block).unwrap();
+    assert!(t.call("find_duplicates", &query).is_err());
+    query["expected_sha256"] = first["source_sha256"].clone();
+    query["cursor"] = Value::Null;
+    fs::write(root.join("a.rs"), "changed\n").unwrap();
+    assert!(t.call("find_duplicates", &query).is_err());
+}

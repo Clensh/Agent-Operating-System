@@ -84,6 +84,11 @@ pub fn parse(
             ("read_excerpt", params)
         }
 
+        "duplicates" => (
+            "find_duplicates",
+            json!({"path":args.next(),"start":args.next().map(number).transpose()?,
+            "end":args.next().map(number).transpose()?,"directory":args.next(),"cursor":args.next(),"expected_sha256":args.next()}),
+        ),
         "lines" => {
             let path = args.next().context("expected a file path")?;
             let ranges = spans(&args.next().context("expected line ranges like 1-4,9")?)?;

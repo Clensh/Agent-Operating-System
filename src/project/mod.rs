@@ -3,6 +3,8 @@ mod checkout;
 mod context;
 mod delta;
 mod dependencies;
+mod diagnostics;
+mod duplicates;
 mod edit;
 mod excerpt;
 mod files;

@@ -122,6 +122,7 @@ impl Toolset {
                     | "trace_symbols"
                     | "verification_plan"
                     | "change_impact"
+                    | "find_duplicates"
             )
         };
         let parallel =

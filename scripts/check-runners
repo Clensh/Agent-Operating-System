@@ -6,39 +6,14 @@ import os
 import subprocess
 import sys
 import tempfile
-import time
 from pathlib import Path
 
 from qa.programs import FIXTURES
+from qa.worker import isolated_worker
 
 
 def check(home, binary, names):
-    runtime = home / "runtime"
-    runtime.mkdir()
-    env = {
-        "PATH": os.environ["PATH"],
-        "LANG": "C.UTF-8",
-        "HOME": str(home),
-        "CARGO_BUILD_JOBS": "1",
-        "AOS_DATA": str(runtime),
-        "AOS_RUNTIME": str(runtime),
-        "AOS_CONFIG": str(runtime),
-        "DOTNET_GENERATE_ASPNET_CERTIFICATE": "false",
-        "DOTNET_NOLOGO": "1",
-        "GIT_CONFIG_GLOBAL": "/dev/null",
-        "GIT_CONFIG_NOSYSTEM": "1",
-        "DOTNET_CLI_TELEMETRY_OPTOUT": "1",
-        "DOTNET_CLI_USE_MSBUILD_SERVER": "0",
-        "UseSharedCompilation": "false",
-        "GOMAXPROCS": "1",
-    }
-    worker = subprocess.Popen([binary.with_name("aos-worker")], env=env, cwd=home)
-    try:
-        until = time.monotonic() + 8
-        while not (runtime / "wakeup.sock").is_socket():
-            if time.monotonic() > until or worker.poll() is not None:
-                raise RuntimeError("worker unavailable")
-            time.sleep(0.025)
+    with isolated_worker(home, binary) as env:
         for name in names:
             project = home / "Projects" / name
             project.mkdir(parents=True)
@@ -53,8 +28,8 @@ def check(home, binary, names):
             # Zig can compile its build runner from scratch on the first invocation.
             timeout = 360 if name == "zig" else 145
 
-            def command(*args, cwd=project):
-                return subprocess.check_output(args, cwd=cwd, env=env, timeout=timeout + 15)
+            def command(*args, cwd=project, limit=timeout + 15):
+                return subprocess.check_output(args, cwd=cwd, env=env, timeout=limit)
 
             def aos(*args):
                 return json.loads(command(binary, *args))
@@ -77,13 +52,12 @@ def check(home, binary, names):
             if name == "swift":
                 assert "testComposed" in result["output"], "no XCTest executed"
             if name == "elixir":
-                assert "1 test, 0 failures" in result["output"], "no ExUnit test executed"
+                assert "1 test, 0 failures" in result["output"], (
+                    "no ExUnit test executed"
+                )
             if name == "dotnet":
                 assert "C# probe passed" in result["output"], "no .NET test executed"
             print(name, "passed", result["elapsed_ms"], "ms", flush=True)
-    finally:
-        worker.terminate()
-        worker.wait(timeout=5)
 
 
 if __name__ == "__main__":

@@ -1,0 +1,113 @@
+#!/usr/bin/env python3
+"""Exercise a real failure, location extraction, guarded repair and pinned rerun."""
+
+import json
+import os
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+from qa.worker import isolated_worker
+
+
+def check(home, binary, env):
+    root = home / "Projects/pricing"
+    test = "tests/test_checkout.py"
+    source = "total.py"
+    (root / "tests").mkdir(parents=True)
+    (root / test).write_text(
+        "from unittest import TestCase\nfrom total import square\n\n"
+        "class Checkout(TestCase):\n    def test_quantity(self):\n"
+        "        self.assertEqual(square(4), 16)\n"
+    )
+    correct = "def square(n):\n    return n * n\n"
+    (root / source).write_text(correct)
+
+    def git(*args, cwd=root):
+        subprocess.run(
+            [
+                "git",
+                "-c",
+                "user.name=Agent QA",
+                "-c",
+                "user.email=qa@example.invalid",
+                *args,
+            ],
+            env=env,
+            cwd=cwd,
+            check=True,
+            timeout=10,
+        )
+
+    git("init", "-q")
+    git("add", ".")
+    git("commit", "-qm", "fixture")
+    (root / source).write_text(correct.replace("*", "+"))
+
+    def aos(*args, data=None, ok=True, cwd=root):
+        result = subprocess.run(
+            [binary, *args],
+            check=False,
+            input=json.dumps(data).encode(),
+            capture_output=True,
+            cwd=cwd,
+            env=env,
+            timeout=40,
+        )
+        if (result.returncode == 0) != ok:
+            raise RuntimeError(
+                f"unexpected status for {args[0]}: {result.stderr[:250]}"
+            )
+        return json.loads(result.stdout) if result.stdout else None
+
+    plan = aos("test-plan")
+    assert plan["test_candidates"][0] == {"path": test, "reason": "import chain"}
+    command = next(c["argv"] for c in plan["checks"] if c["runner"] == "python")
+    failed = aos(*command[1:])
+    report = aos("wait", failed["id"], "30", ok=False)
+    assert report["state"] == "failed" and "AssertionError" in report["output"]
+    logs = aos("diagnose", failed["id"])
+    assert logs["job"]["matches_requested_inputs"]
+    assert any(
+        r["path"] == test and r["line"] == 6 and "assertEqual" in r["source"]
+        for r in logs["locations"]
+    )
+    other = home / "Projects/elsewhere"
+    other.mkdir()
+    git("init", "-q", cwd=other)
+    assert aos("diagnose", failed["id"], cwd=other, ok=False) is None
+    (hunk,) = aos("hunks", source)["hunks"]
+    assert hunk["after"] == ["    return n + n"]
+    line = aos("lines", source, "2")
+    edit = {
+        "path": source,
+        "expected_sha256": line["sha256"],
+        "changes": [{"old": "n + n", "new": "n * n"}],
+    }
+    assert (
+        aos("edit", data=edit)["after_sha256"]
+        == aos("edit", "--apply", data=edit)["after_sha256"]
+    )
+    assert (root / source).read_text() == correct
+    assert aos("diagnose", failed["id"])["job"]["matches_requested_inputs"] is False
+    stale = aos(*command[1:])
+    assert "fingerprint changed" in aos("wait", stale["id"], "30", ok=False)["output"]
+    current = aos("test-plan")["current"]["sha256"]
+    job = aos("check", "python", "--expect", current)
+    assert aos("wait", job["id"])["verified_sha256"] == current
+    assert aos("evidence")["tests"][0]["matches_current"]
+    print(
+        "Failure located, cross-project and stale access rejected, guarded repair verified."
+    )
+
+
+if __name__ == "__main__":
+    if os.getuid() == 0:
+        sys.exit("Run as the workstation user.")
+    binary = Path(sys.argv[1]).resolve()
+    with (
+        tempfile.TemporaryDirectory(prefix=".aos-flow-", dir=Path.home()) as tmp,
+        isolated_worker(Path(tmp), binary) as env,
+    ):
+        check(Path(tmp), binary, env)

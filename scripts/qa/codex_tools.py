@@ -77,11 +77,28 @@ def exercise(root, call):
     assert call("file_context", path=path)["sha256"] == digest
     content = call("read_excerpt", path=path, expected_sha256=digest)
     assert len(content["lines"]) == 2 and content["sha256"] == digest
+    lines = call(
+        "read_ranges",
+        path=path,
+        ranges=[{"start": 1}, {"start": 2}],
+        expected_sha256=digest,
+    )
+    assert [row["line"] for row in lines["lines"]] == [1, 2]
+    assert not call("find_duplicates", path=path, start=1, end=2)["results"]
+    assert call("project_packages")["unassigned_files"] == 1
+    assert call("file_dependencies", path=path)["supported"]
+    assert call("change_impact", path=path)["scanned"] == 1
+    found = call("build_diagnostics", log="src/lib.rs:2:5: error: type mismatch")
+    assert found["locations"][0]["sha256"] == digest
     assert call("git_state")["modified"] == 1
+    assert call("git_hunks", path=path)["hunks"][0]["new_start"] == 2
+    old, new = call("git_line_history", path=path, expected_sha256=digest)["lines"]
+    assert old["revision"] and new["revision"] is None
     assert call("git_history", path=path)[0]["subject"] == "base"
     assert call("git_review")["unstaged"]["files"][0]["added"] == 1
     before = call("git_fingerprint")
     assert before["changes"] == 1 and len(before["sha256"]) == 64
+    assert call("verification_plan")["current"] == before
     status = call("verification_status")
     assert status["current"] == before and not status["tests"]
     file = root / path

@@ -41,7 +41,7 @@ fn request(project: String, args: &[String]) -> Result<Submit> {
     })
 }
 
-fn lookup(store: &Store, project: &str, id: &str) -> Result<Job> {
+pub(super) fn lookup(store: &Store, project: &str, id: &str) -> Result<Job> {
     store
         .get(id)?
         .filter(|job| job.project == project)
