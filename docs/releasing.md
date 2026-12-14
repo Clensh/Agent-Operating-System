@@ -40,7 +40,16 @@ The signing script defaults to `~/.config/agent-os/release`. Add `--reboot` for 
 4. Verify these exact assets on a separate machine with the pinned public key. Test installation, active work deferral, cancellation, recovery, T3 pairing, harness discovery, project searches, a real check, and the desktop lifecycle. Use synthetic work for failure injection. Test a host restart for a reboot-required build.
 5. After checks pass, publish `agent-os.json`, `agent-os.json.sig` and `agent-os-linux-x86_64.tar.gz` together on the GitHub release for tag `vX.Y.Z` at the reviewed commit. Do not attach private files. Test `sudo systemctl start agent-update.service` against the resulting feed.
 
-The [GitHub workflow](../.github/workflows/check.yml) builds this commit and runs [the same project pipeline](../.aos/ci.json) that users run on a workstation. Exercise the Mac client on a disposable Linux workspace with `./scripts/check-ci-client /path/to/bin/aos`. Keep `aosd` and `aos-worker` next to it. Run `./scripts/check-runners` separately to test the actual SDK. A release supporting operating modes must also pass `scripts/check-host` in the enabled mode. Verify the default signed action download after publishing.
+The [GitHub workflow](../.github/workflows/check.yml) builds this commit and runs [the same project pipeline](../.aos/ci.json) that users run on a workstation. Exercise the Mac client on a disposable Linux workspace with `./scripts/check-ci-client /path/to/bin/aos`. Keep `aosd` and `aos-worker` next to it. Run `./scripts/check-runners` separately to test the actual SDK. For a release that changes operating modes, run the [mode checks](#check-mode-switches) on an idle commissioning host. Verify the default signed action download after publishing.
+
+## Check mode switches
+
+Use a test host with an independent administrator connection. Record the initial mode and the process IDs of the console, T3 and worker. Finish editing, save desktop work and close clients before switching.
+
+1. In combined mode, start a disposable check and confirm that `sudo agent-mode agents` refuses to interrupt it. Wait for the result.
+2. Run `sudo agent-mode ci` and `sudo ./scripts/check-host`. Confirm that T3 and its gateway are inactive and the worker kept its process ID. Follow a job through the Mac client. A stopped T3 process may return 130. The unit must end inactive without entering failed state or restarting.
+3. Switch to `agents` and repeat the host check. Confirm the worker and queue socket are gone, `aos check ci` rejects work, and the private T3 endpoint responds. Each T3 probe opens a client connection. Allow the gateway to go idle before the next switch.
+4. Switch to `both`, verify the host and run a complete job. Confirm T3 stayed up, the console survived the switches and the desktop stayed off. Restore the initial mode if different. Check the selection again after a signed runtime update.
 
 ## What changes automatically
 
