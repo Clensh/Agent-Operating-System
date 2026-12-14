@@ -49,6 +49,9 @@ summary { color:var(--green); font-weight:550; cursor:pointer; padding:10px 0; f
 #submit-job { margin-top:24px; border-top:1px solid var(--line); padding-top:20px }
 #submit-job label { font-size:16px; font-weight:600; display:block; margin-bottom:12px }
 #submit-job small { margin-top:10px }
+#submit-job #guard:not([hidden]) { display:flex; align-items:center; gap:8px; margin:12px 0 0; font-size:14px; font-weight:500; cursor:pointer }
+#guard input { accent-color:var(--green); width:17px; height:17px; padding:0 }
+#comparison { margin:10px 0; overflow-wrap:anywhere }
 .inline,.search { display:flex; align-items:center; gap:8px }
 .inline select { flex:1 }
 .search { margin:20px 0 10px }

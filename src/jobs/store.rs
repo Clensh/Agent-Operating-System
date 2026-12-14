@@ -1,42 +1,33 @@
-use super::{Job, Submit, Task};
+use super::{
+    Job, Report, Submit, Task,
+    history::{SUMMARY, lookup, read},
+};
 use anyhow::{Result, ensure};
-use rusqlite::{Connection, OptionalExtension, Row, TransactionBehavior, params};
+use rusqlite::{Connection, OpenFlags, OptionalExtension, TransactionBehavior, params};
 use std::{path::Path, time::Duration};
 
-pub struct Store(Connection);
+pub struct Store(pub(super) Connection);
 
-const SUMMARY: &str = "id, project, task, state, created, started, ended";
 const CAPACITY: i64 = 32;
-
-fn read(row: &Row) -> rusqlite::Result<Job> {
-    let kind: String = row.get(2)?;
-    Ok(Job {
-        id: row.get(0)?,
-        project: row.get(1)?,
-        task: kind.parse().map_err(|_| rusqlite::Error::InvalidQuery)?,
-        state: row.get(3)?,
-        created: row.get(4)?,
-        started: row.get(5)?,
-        ended: row.get(6)?,
-        output: row.get(7)?,
-    })
-}
-
-fn lookup(conn: &Connection, id: &str) -> Result<Option<Job>> {
-    Ok(conn
-        .query_row(
-            &format!("SELECT {SUMMARY}, output FROM jobs WHERE id=?"),
-            [id],
-            read,
-        )
-        .optional()?)
-}
 
 impl Store {
     pub fn open(path: &Path) -> Result<Self> {
         let conn = Connection::open(path)?;
         conn.busy_timeout(Duration::from_secs(2))?;
         conn.execute_batch(include_str!("schema.sql"))?;
+        Ok(Self(conn))
+    }
+
+    /// A client must never silently create an unserviced queue.
+    pub(super) fn attach(path: &Path, write: bool) -> Result<Self> {
+        let flags = if write {
+            OpenFlags::SQLITE_OPEN_READ_WRITE
+        } else {
+            OpenFlags::SQLITE_OPEN_READ_ONLY
+        };
+        let conn = Connection::open_with_flags(path, flags)?;
+        conn.busy_timeout(Duration::from_secs(2))?;
+        conn.execute_batch("PRAGMA trusted_schema = OFF; PRAGMA synchronous = FULL;")?;
         Ok(Self(conn))
     }
 
@@ -69,13 +60,15 @@ impl Store {
     /// The request ID and its immutable intent are checked under the same write
     /// lock as admission. Losing an HTTP response cannot double-submit a test.
     pub fn submit(&mut self, req: &Submit) -> Result<Job> {
-        ensure!(uuid::Uuid::try_parse(&req.id).is_ok(), "invalid request id");
+        req.validate()?;
         let tx = self
             .0
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
         if let Some(job) = lookup(&tx, &req.id)? {
             ensure!(
-                job.task == req.task && job.project == req.project,
+                job.task == req.task
+                    && job.project == req.project
+                    && job.expected_sha256 == req.expected_sha256,
                 "request id conflict"
             );
             return Ok(job);
@@ -89,20 +82,15 @@ impl Store {
             "INSERT INTO jobs(id, project, task) VALUES(?, ?, ?)",
             params![req.id, req.project, req.task.name()],
         )?;
+        if let Some(hash) = &req.expected_sha256 {
+            tx.execute(
+                "INSERT INTO job_inputs(job_id,expected) VALUES(?,?)",
+                params![req.id, hash],
+            )?;
+        }
         let job = lookup(&tx, &req.id)?.expect("just inserted");
         tx.commit()?;
         Ok(job)
-    }
-
-    pub fn recent(&self) -> Result<Vec<Job>> {
-        let mut stmt = self.0.prepare(&format!(
-            "SELECT {SUMMARY}, NULL FROM jobs ORDER BY rowid DESC LIMIT 40"
-        ))?;
-        Ok(stmt.query_map([], read)?.collect::<rusqlite::Result<_>>()?)
-    }
-
-    pub fn get(&self, id: &str) -> Result<Option<Job>> {
-        lookup(&self.0, id)
     }
 
     pub fn claim(&mut self, heavy: bool) -> Result<Option<Job>> {
@@ -138,14 +126,30 @@ impl Store {
             })?)
     }
 
-    pub fn finish(&self, id: &str, success: bool, output: &str) -> Result<()> {
-        let n = self.0.execute(
+    pub fn finish(&mut self, id: &str, result: &Report) -> Result<()> {
+        let tx = self
+            .0
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let n = tx.execute(
             "UPDATE jobs SET ended=unixepoch(), output=?,
             state=CASE state WHEN 'stopping' THEN 'cancelled' WHEN 'running' THEN ? END
             WHERE id=? AND state IN ('running','stopping')",
-            params![output, if success { "passed" } else { "failed" }, id],
+            params![
+                result.output,
+                if result.ok { "passed" } else { "failed" },
+                id
+            ],
         )?;
         ensure!(n == 1, "job no longer running");
+        if let Some(hash) = &result.verified {
+            tx.execute(
+                "INSERT INTO job_inputs(job_id, verified)
+                SELECT id, ? FROM jobs WHERE id=? AND state='passed'
+                ON CONFLICT(job_id) DO UPDATE SET verified=excluded.verified",
+                params![hash, id],
+            )?;
+        }
+        tx.commit()?;
         Ok(())
     }
 

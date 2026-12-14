@@ -24,3 +24,17 @@ CREATE TABLE IF NOT EXISTS consumed_grants (
     digest BLOB PRIMARY KEY CHECK(length(digest) = 32),
     expires INTEGER NOT NULL
 ) STRICT, WITHOUT ROWID;
+
+-- Additive, so existing queues need no table copy or rewritten history.
+CREATE TABLE IF NOT EXISTS job_inputs (
+    job_id TEXT PRIMARY KEY REFERENCES jobs(id),
+    expected TEXT,
+    verified TEXT
+) STRICT, WITHOUT ROWID;
+-- Keep blocked work visible after any number of newer light jobs.
+CREATE INDEX IF NOT EXISTS jobs_active_first ON jobs((ended IS NULL));
+CREATE INDEX IF NOT EXISTS jobs_project ON jobs(project, (ended IS NULL));
+CREATE INDEX IF NOT EXISTS jobs_checks ON jobs(project, task);
+-- Compaction scans retained logs rather than all historical request IDs.
+CREATE INDEX IF NOT EXISTS jobs_log ON jobs(ended)
+    WHERE ended IS NOT NULL AND output IS NOT NULL;

@@ -6,7 +6,7 @@ use axum::{
 };
 use serde_json::{Value, json};
 use std::{process::Stdio, time::Duration};
-use tokio::{net::UnixDatagram, process::Command, time};
+use tokio::{process::Command, time};
 
 pub(super) async fn jobs(State(app): State<App>) -> Api {
     Ok(Json(json!(app.database(|s| s.recent()).await?)))
@@ -29,21 +29,16 @@ pub(super) async fn submit(State(app): State<App>, Json(req): Json<Submit>) -> A
     if uuid::Uuid::try_parse(&req.id).is_err() {
         return Err(Error::invalid());
     }
-    let job = app.database(move |s| s.submit(&req)).await.map_err(|_| {
-        Error(
-            Code::CONFLICT,
-            "Could not queue work. Check capacity and request ID.",
-        )
-    })?;
-    if let Ok(wake) = UnixDatagram::unbound() {
-        // A newly registered Tokio socket may not be marked writable yet.
-        // A dropped hint would otherwise delay this job until the fallback scan.
-        let _ = time::timeout(
-            Duration::from_millis(50),
-            wake.send_to(&[1], app.paths.run.join("wakeup.sock")),
-        )
-        .await;
-    }
+    let paths = app.paths.clone();
+    let job = app
+        .database(move |s| s.enqueue(&paths, &req))
+        .await
+        .map_err(|_| {
+            Error(
+                Code::CONFLICT,
+                "Could not queue work. Check capacity and request ID.",
+            )
+        })?;
     Ok(Json(json!(job)))
 }
 

@@ -1,6 +1,6 @@
 import { $, icon, escape as esc, failure } from './ui.js';
 import { api } from './client.js';
-import { submit, jobForm } from './jobs.js';
+import { bindCheck, jobForm } from './checks.js';
 import { browse } from './tree.js';
 
 let current = '';
@@ -87,21 +87,7 @@ export async function projectsPage(pick,openJob) {
   $('#map').innerHTML = details(map,git);
   const project=current;
   browse($('#map'),(name,args)=>tool(project,name,args));
-  $('#submit-job').onsubmit = async event => {
-    event.preventDefault();
-    const button = $('button',event.currentTarget);
-    button.disabled = true;
-    try {
-      const job = await submit(current,$('#job-type').value);
-      if (job) openJob(job);
-    } catch(error) {failure(error);}
-    finally {button.disabled = false;}
-  };
-  $('#job-type').onchange = event => {
-    $('#task-help').textContent = event.target.value==='test_rust'
-      ? 'Cargo runs project code. Use only a repository you trust.'
-      : 'Checks run on the server, even after you disconnect.';
-  };
+  bindCheck(project,openJob);
   $('#hits').innerHTML = map.entrypoints.slice(0,6).map(pathButton).join('');
 }
 

@@ -108,6 +108,9 @@ impl Toolset {
                 };
                 json!({"path":path,"start":start,"lines":self.snapshot(refresh)?.checked_excerpt(path,start,limit,expected)?})
             }
+            "verification_status" => {
+                crate::jobs::evidence(&crate::system::Paths::from_env(), &self.root)?
+            }
             "git_fingerprint" => json!(Git.fingerprint(&self.root)?),
             "git_state" => json!(Git.changes(&self.root)?),
             _ => bail!("unknown tool"),

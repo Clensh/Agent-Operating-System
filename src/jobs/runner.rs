@@ -1,4 +1,4 @@
-use super::{Job, Store, Task, commands, verification};
+use super::{Job, Report, Store, commands, verification};
 use crate::{
     project::resolve,
     system::{Metrics, Paths, Sampler},
@@ -89,39 +89,33 @@ async fn step(
     Ok((ok, format!("{reason}\n{a}{b}")))
 }
 
-pub async fn execute(
-    job: &Job,
-    paths: &Paths,
-    store: &Store,
-    metrics: &Metrics,
-) -> Result<(bool, String)> {
+pub async fn execute(job: &Job, paths: &Paths, store: &Store, metrics: &Metrics) -> Result<Report> {
     let root = resolve(&paths.projects, &job.project)?;
-    let limit = Duration::from_secs(if job.task == Task::TestRust {
-        1200
-    } else {
-        120
-    });
+    let limit = Duration::from_secs(if job.task.is_test() { 1200 } else { 120 });
     let mut log = String::new();
     let steps = commands::plan(job.task, &root, metrics.parallelism())?;
-    let before = (job.task == Task::TestRust).then(|| verification::observe(&root));
+    let testing = job.task.is_test();
+    let before = testing.then(|| verification::observe(&root)).flatten();
+    verification::validate(job.expected_sha256.as_deref(), before.as_ref())?;
     for cmd in steps {
         if store.stopping(&job.id)? {
-            return Ok((false, "Cancelled before start".into()));
+            return Ok(Report::new(false, "Cancelled before start"));
         }
         let (ok, output) = step(cmd, &root, store, &job.id, limit).await?;
         log.push_str(&output);
         if !ok {
-            return Ok((false, log));
+            return Ok(Report::new(false, log));
         }
     }
-    if let Some(before) = before {
+    if testing {
         return Ok(verification::compare(
             before,
             verification::observe(&root),
+            job.expected_sha256.is_some(),
             log,
         ));
     }
-    Ok((true, log))
+    Ok(Report::new(true, log))
 }
 
 pub async fn run_worker(paths: Paths) -> Result<()> {
@@ -141,10 +135,10 @@ pub async fn run_worker(paths: Paths) -> Result<()> {
         if !paths.draining()
             && let Some(job) = store.claim(metrics.restriction().is_none())?
         {
-            let (ok, output) = execute(&job, &paths, &store, &metrics)
+            let result = execute(&job, &paths, &store, &metrics)
                 .await
-                .unwrap_or_else(|e| (false, format!("{e:#}")));
-            store.finish(&job.id, ok, &output)?;
+                .unwrap_or_else(|e| Report::new(false, format!("{e:#}")));
+            store.finish(&job.id, &result)?;
             store.compact()?;
             continue;
         }

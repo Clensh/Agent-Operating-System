@@ -1,4 +1,4 @@
-use agent_os::jobs::{Store, Submit, Task};
+use agent_os::jobs::{Report, Store, Submit, Task};
 use tempfile::tempdir;
 use uuid::Uuid;
 
@@ -7,6 +7,7 @@ fn request() -> Submit {
         id: Uuid::new_v4().to_string(),
         project: "engine".into(),
         task: Task::TestRust,
+        expected_sha256: None,
     }
 }
 
@@ -30,7 +31,10 @@ fn crash_recovery_preserves_backlog_and_does_not_repeat_an_uncertain_action() {
     assert_eq!(q.submit(&first).unwrap().state, "interrupted");
     first.project = "different".into();
     assert!(q.submit(&first).is_err());
-    assert!(q.finish(&first.id, true, "stale worker").is_err());
+    assert!(
+        q.finish(&first.id, &Report::new(true, "stale worker"))
+            .is_err()
+    );
     assert_eq!(q.claim(true).unwrap().unwrap().id, next.id);
 }
 
@@ -48,10 +52,41 @@ fn under_pressure_small_tasks_advance_and_cancellation_wins_completion_races() {
     assert_eq!(q.claim(false).unwrap().unwrap().id, small.id);
     assert!(q.cancel(&small.id).unwrap());
     assert!(q.stopping(&small.id).unwrap());
-    q.finish(&small.id, true, "just finished").unwrap();
+    q.finish(&small.id, &Report::new(true, "just finished"))
+        .unwrap();
     assert_eq!(q.get(&small.id).unwrap().unwrap().state, "cancelled");
     assert!(q.claim(false).unwrap().is_none());
     assert!(q.cancel(&large.id).unwrap());
     assert!(!q.cancel(&large.id).unwrap());
     assert!(q.claim(true).unwrap().is_none());
+}
+
+#[test]
+fn an_old_blocked_job_stays_visible_as_light_work_and_log_retention_advance() {
+    let dir = tempdir().unwrap();
+    let db = dir.path().join("jobs.db");
+    let mut store = Store::open(&db).unwrap();
+    let blocked = request();
+    store.submit(&blocked).unwrap();
+    // Import a long history at once, including a task from a future release.
+    let conn = rusqlite::Connection::open(&db).unwrap();
+    conn.execute_batch(
+        "WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<225)
+        INSERT INTO jobs(id,project,task,ended,state,output) SELECT 'old-'||i,'engine',
+        CASE WHEN i=225 THEN 'future_check' ELSE 'map' END,unixepoch(),'passed','output' FROM n",
+    )
+    .unwrap();
+    store.compact().unwrap();
+    assert_eq!(store.recent().unwrap()[0].id, blocked.id);
+    let recent = store.project_jobs("engine").unwrap();
+    assert_eq!(recent.len(), 40);
+    assert_eq!(recent[0].id, blocked.id);
+    assert_eq!(recent[1].task, Task::Unsupported);
+    assert!(store.get("old-25").unwrap().unwrap().output.is_none());
+    assert_eq!(
+        store.get("old-26").unwrap().unwrap().output.as_deref(),
+        Some("output")
+    );
+    assert!(store.cancel(&blocked.id).unwrap());
+    assert!(store.claim(true).unwrap().is_none());
 }

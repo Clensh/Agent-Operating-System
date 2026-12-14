@@ -1,0 +1,101 @@
+//! Explicit terminal operations. Never start, cancel or replay project code
+//! through read-only model tools. A client can operate only in its project.
+use super::{Job, Store, Submit, Task};
+use crate::system::Paths;
+use anyhow::{Context, Result, bail, ensure};
+use std::{thread, time::Duration};
+
+pub const HELP: &str = "  aos check <map|diff|git|rust|python|npm> [--id UUID] [--expect SHA256]
+  aos jobs
+  aos job UUID
+  aos wait UUID [SECONDS]
+  aos cancel UUID";
+
+fn request(project: String, args: &[String]) -> Result<Submit> {
+    let task = match args.first().map(String::as_str) {
+        Some("rust") => Task::TestRust,
+        Some("python") => Task::TestPython,
+        Some("npm") => Task::TestNpm,
+        Some("git") => Task::VerifyGit,
+        Some("diff") => Task::CheckDiff,
+        Some("map") => Task::Map,
+        _ => bail!("choose rust, python, npm, git, diff or map"),
+    };
+    let (mut id, mut expected_sha256) = (None, None);
+    for pair in args[1..].chunks(2) {
+        let [key, value] = pair else {
+            bail!("missing option value")
+        };
+        match key.as_str() {
+            "--id" if id.is_none() => id = Some(value.clone()),
+            "--expect" if expected_sha256.is_none() => expected_sha256 = Some(value.clone()),
+            _ => bail!("unknown or duplicate check option"),
+        }
+    }
+    Ok(Submit {
+        id: id.unwrap_or_else(|| uuid::Uuid::new_v4().to_string()),
+        task,
+        project,
+        expected_sha256,
+    })
+}
+
+fn lookup(store: &Store, project: &str, id: &str) -> Result<Job> {
+    store
+        .get(id)?
+        .filter(|job| job.project == project)
+        .context("unknown job for this project")
+}
+
+pub fn run(action: &str, args: &[String]) -> Result<()> {
+    let paths = Paths::from_env();
+    let name = super::workspace(&paths, &std::env::current_dir()?)?;
+    let mut store = Store::attach(&paths.database(), matches!(action, "check" | "cancel"))
+        .context("cannot open the Agent OS workstation queue")?;
+    let job = match action {
+        "check" => store.enqueue(&paths, &request(name, args)?)?,
+        "jobs" if args.is_empty() => {
+            println!("{}", serde_json::to_string(&store.project_jobs(&name)?)?);
+            return Ok(());
+        }
+        "job" | "wait" | "cancel" if args.len() == 1 || (action == "wait" && args.len() == 2) => {
+            let id = args[0].as_str();
+            let mut job = lookup(&store, &name, id)?;
+            if action == "cancel" {
+                ensure!(store.cancel(id)?, "job already finished or stopping");
+                job = lookup(&store, &name, id)?;
+            }
+            // Read-only, with no transaction held between samples. A client
+            // disconnect leaves the single server-side operation untouched.
+            let seconds = args
+                .get(1)
+                .map(|arg| arg.parse::<u64>())
+                .transpose()?
+                .unwrap_or(30);
+            ensure!(
+                (1..=3600).contains(&seconds),
+                "wait time must be 1–3600 seconds"
+            );
+            let deadline = std::time::Instant::now() + Duration::from_secs(seconds);
+            let mut pause = Duration::from_millis(25);
+            while action == "wait" && job.ended.is_none() {
+                let Some(remaining) = deadline.checked_duration_since(std::time::Instant::now())
+                else {
+                    break;
+                };
+                thread::sleep(pause.min(remaining));
+                pause = (pause * 2).min(Duration::from_secs(1));
+                job = lookup(&store, &name, id)?;
+            }
+            job
+        }
+        _ => bail!("usage:\n{HELP}"),
+    };
+    println!("{}", serde_json::to_string(&job)?);
+    ensure!(
+        action != "wait" || job.state == "passed",
+        "job {}",
+        job.state
+    );
+    Ok(())
+}
