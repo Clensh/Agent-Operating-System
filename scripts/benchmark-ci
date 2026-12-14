@@ -1,0 +1,69 @@
+#!/usr/bin/env python3
+"""Compare equal, verified work under the caller’s CPU, memory and storage limits."""
+
+import argparse
+import json
+import os
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from qa import build_latency
+from qa.bench import executable
+from qa.ceiling import cpu_work
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("binary", nargs="?", type=executable, default="aos")
+    parser.add_argument(
+        "--previous", type=executable, help="another CI-capable aos for CPU trials"
+    )
+    parser.add_argument(
+        "--workload", choices=["all", "cpu", "order", "build"], default="all"
+    )
+    parser.add_argument("--slots", type=int, default=2)
+    parser.add_argument(
+        "--mib", type=int, default=128, help="SHA-256 input size per shard"
+    )
+    parser.add_argument("--trials", type=int, default=10)
+    args = parser.parse_args()
+    if not (
+        1 <= args.slots <= 64 and 1 <= args.mib <= 2048 and 1 <= args.trials <= 500
+    ):
+        parser.error("use 1–64 slots, 1–2048 MiB per shard, and 1–500 trials")
+    report = {
+        "version": subprocess.check_output(
+            [args.binary, "--version"], text=True
+        ).strip(),
+        "trials": args.trials,
+        "slots": args.slots,
+        "mib": args.mib,
+    }
+    os.environ.update(GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull)
+    with tempfile.TemporaryDirectory(prefix="ci-bench-") as work:
+        os.environ["XDG_CACHE_HOME"] = str(Path(work).resolve() / "cache")
+        for task in ("cpu", "order", "build"):
+            if args.workload not in ("all", task):
+                continue
+            root = Path(work) / task
+            root.mkdir()
+            if task == "build":
+                report[task] = build_latency.benchmark(root, args.binary, args.trials)
+            else:
+                report[task] = cpu_work(
+                    root,
+                    args.binary,
+                    args.slots,
+                    args.trials,
+                    args.mib,
+                    args.previous,
+                    uneven=task == "order",
+                )
+    print(json.dumps(report, indent=2))
+
+
+if __name__ == "__main__":
+    main()
