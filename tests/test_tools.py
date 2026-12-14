@@ -16,24 +16,28 @@ import sdk_bundle
 
 
 class WorkspaceTools(unittest.TestCase):
-    def setUp(self):
-        cache = tempfile.TemporaryDirectory()
-        self.addCleanup(cache.cleanup)
-        self.cache = Path(cache.name)
-        self.root = self.cache / "host"
-        self.sdk = self.root / "opt/agent-os/sdk"
-        self.manifest = self.cache / "providers.json"
-        self.support = self.cache / "runtime/tools.json"
-        self.trees = self.support.with_name("trees.json")
+    @classmethod
+    def setUpClass(cls):
+        # Share only immutable bytes. Every test gets fresh files and still
+        # exercises the real installer, integrity checks and rollback paths.
+        with tempfile.TemporaryDirectory() as work:
+            seeds = Path(work)
+            cls.make_fixtures(seeds)
+            cls.fixtures = tuple(
+                (path.relative_to(seeds), path.read_bytes())
+                for path in seeds.rglob("*")
+                if path.is_file()
+            )
+
+    @staticmethod
+    def make_fixtures(seeds):
         trees = {}
-        for folder in ("usr/local/bin", "etc/agent-os"):
-            (self.root / folder).mkdir(parents=True)
-        self.support.parent.mkdir()
-        for file in (self.manifest, self.support):
-            pins = json.loads((OS / file.relative_to(self.cache)).read_bytes())
+        (seeds / "runtime").mkdir()
+        for file in (seeds / "providers.json", seeds / "runtime/tools.json"):
+            pins = json.loads((OS / file.relative_to(seeds)).read_bytes())
             for name, spec in pins.items():
                 suffix, mode = ("tar.xz", "w:xz") if name in sdk_bundle.XZ else ("tgz", "w:gz")
-                archive = self.cache / f"{name}.{suffix}"
+                archive = seeds / f"{name}.{suffix}"
                 entries = [spec["entry"], *sdk_bundle.COMPANIONS.get(name, {}).values()]
                 with tarfile.open(archive, mode) as tgz:
                     for entry in entries:
@@ -49,11 +53,26 @@ class WorkspaceTools(unittest.TestCase):
                 with tempfile.TemporaryDirectory() as work:
                     trees[name] = {
                         "version": "1.0.0",
-                        "tree_sha256": sdk_bundle.extract(name, pins[name], Path(work), self.cache),
+                        "tree_sha256": sdk_bundle.extract(name, pins[name], Path(work), seeds),
                         "staging_bytes": 4096,
                     }
             file.write_text(json.dumps(pins))
-        self.trees.write_text(json.dumps(trees))
+        (seeds / "runtime/trees.json").write_text(json.dumps(trees))
+
+    def setUp(self):
+        cache = tempfile.TemporaryDirectory()
+        self.addCleanup(cache.cleanup)
+        self.cache = Path(cache.name)
+        self.root = self.cache / "host"
+        self.sdk = self.root / "opt/agent-os/sdk"
+        self.manifest = self.cache / "providers.json"
+        self.support = self.cache / "runtime/tools.json"
+        self.trees = self.support.with_name("trees.json")
+        for folder in ("usr/local/bin", "etc/agent-os"):
+            (self.root / folder).mkdir(parents=True)
+        self.support.parent.mkdir()
+        for path, data in self.fixtures:
+            (self.cache / path).write_bytes(data)
 
     def test_node_archive_never_extracts_links_into_the_installation(self):
         archive = self.cache / "node.tar.xz"
