@@ -46,7 +46,9 @@ function versionControl(git) {
 }
 
 function details(map,git,capabilities) {
-  const form=jobForm(capabilities?.checks || []);
+  const form=capabilities?.roles?.ci===false
+    ? '<p class="subtle">The check queue is disabled in this operating mode.</p>'
+    : jobForm(capabilities?.checks || []);
   const title=`<div class="section-title"><h2>${icon('map')}Project map</h2>`;
   if (!map) return title+'</div>'+versionControl(git)+'<p class="empty">File inventory unavailable.</p>'+form;
   return `${title}<span class="subtle">${map.build_ms.toFixed(1)} ms</span></div>
@@ -98,6 +100,6 @@ export async function projectsPage(pick,openJob) {
   $('#map',root).innerHTML = details(map,git,capabilities);
   if (map) browse($('#map',root),call);
   if (!capabilities) failure(new Error('Language checks are unavailable. Refresh to try again.'));
-  bindCheck(project,openJob);
+  if (capabilities?.roles?.ci!==false) bindCheck(project,openJob);
   if (map && !$('#search input').value) $('#hits').innerHTML = map.entrypoints.slice(0,6).map(path=>pathButton(path)).join('');
 }

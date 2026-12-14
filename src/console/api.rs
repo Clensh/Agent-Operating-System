@@ -34,6 +34,9 @@ pub(super) async fn details(State(app): State<App>, Path(id): Path<String>) -> A
 
 pub(super) async fn submit(State(app): State<App>, Json(req): Json<Submit>) -> Api {
     let _guard = app.actions.lock().await;
+    if !app.paths.mode().ci {
+        return Err(Error(Code::CONFLICT, "CI is disabled on this host."));
+    }
     if app.paths.draining() {
         return Err(Error(Code::CONFLICT, "Maintenance pending. Queue paused."));
     }
@@ -77,6 +80,9 @@ async fn output(binary: &str, args: &[&str]) -> Option<std::process::Output> {
 }
 
 pub(super) async fn pair(State(app): State<App>) -> Api {
+    if !app.paths.mode().agents {
+        return Err(Error(Code::CONFLICT, "T3 is disabled on this host."));
+    }
     if app.paths.draining() {
         return Err(Error(Code::CONFLICT, "Maintenance pending."));
     }
@@ -123,6 +129,14 @@ pub(super) async fn providers(State(app): State<App>) -> Api {
     // This is an explicit user action. Do not fork two large harnesses for
     // every live sample on a memory-constrained server.
     let _permit = app.pairing.try_acquire().map_err(|_| Error::busy())?;
+    let github = output("gh", &["auth", "status", "--hostname", "github.com"])
+        .await
+        .map(|r| r.status.success());
+    if !app.paths.mode().agents {
+        return Ok(Json(
+            json!({"codex": null, "claude": null, "github": github}),
+        ));
+    }
     let codex =
         output("codex", &["login", "status"])
             .await
@@ -134,8 +148,5 @@ pub(super) async fn providers(State(app): State<App>) -> Api {
     let claude = output("claude", &["auth", "status", "--json"])
         .await
         .and_then(|r| serde_json::from_slice::<Value>(&r.stdout).ok()?["loggedIn"].as_bool());
-    let github = output("gh", &["auth", "status", "--hostname", "github.com"])
-        .await
-        .map(|r| r.status.success());
     Ok(Json(json!({"codex":codex,"claude":claude,"github":github})))
 }

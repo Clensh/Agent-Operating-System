@@ -13,7 +13,11 @@ use std::{
 impl Paths {
     pub fn request_desktop(&self, start: bool) -> io::Result<()> {
         let marker = self.run.join("desktop.requested");
+        let _admission = self.admission()?;
         if start {
+            if !self.mode().agents {
+                return Err(io::Error::other("desktop disabled in this mode"));
+            }
             if self.draining() {
                 return Err(io::Error::other("maintenance pending"));
             }

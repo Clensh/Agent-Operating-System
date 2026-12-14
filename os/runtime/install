@@ -19,6 +19,8 @@ install -m 0644 tmpfiles.conf /etc/tmpfiles.d/agent-os.conf
 systemd-tmpfiles --create /etc/tmpfiles.d/agent-os.conf
 install -m 0755 grant /usr/local/lib/agent-os/
 ln -sfn /opt/agent-os/current/bin/aos /usr/local/bin/aos
+../update/mode.py --provision
+ln -sfn /opt/agent-os/current/os/update/mode.py /usr/local/sbin/agent-mode
 install -m 0644 system/* /etc/systemd/system/
 for unit in console worker desktop t3 initialize; do
     dropin="/etc/systemd/system/agent-$unit.service.d"

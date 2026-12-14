@@ -35,6 +35,15 @@ fn main() -> Result<()> {
         Toolset::once(env::current_dir()?)
     };
     let (name, params) = match command.as_str() {
+        "mode" => {
+            ensure!(
+                args.next().is_none(),
+                "use agent-mode as administrator to switch modes"
+            );
+            let mode = agent_os::system::Paths::from_env().mode();
+            println!("{}", serde_json::to_string(&mode)?);
+            return Ok(());
+        }
         "resources" => ("host_resources", json!({})),
         "capabilities" => ("workspace_capabilities", json!({})),
         "tools" => {
@@ -127,7 +136,7 @@ fn main() -> Result<()> {
         }
         "activity" => {
             let paths = agent_os::system::Paths::from_env();
-            let activity = agent_os::system::t3::activity(&paths.home)?;
+            let activity = paths.activity()?;
             let db = rusqlite::Connection::open_with_flags(
                 paths.database(),
                 rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
@@ -154,7 +163,13 @@ fn main() -> Result<()> {
             println!("{}", serde_json::to_string_pretty(&result)?);
             return Ok(());
         }
-        "mcp" => return protocol::stdio(&mut tools),
+        "mcp" => {
+            ensure!(
+                agent_os::system::Paths::from_env().mode().agents,
+                "agent services disabled"
+            );
+            return protocol::stdio(&mut tools);
+        }
         "version" | "--version" => {
             println!("Agent OS {VERSION}");
             return Ok(());

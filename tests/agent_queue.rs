@@ -214,3 +214,39 @@ async fn stale_requests_never_launch_and_only_stable_successes_record_evidence()
             .is_none()
     );
 }
+
+#[test]
+fn mode_selector_guards_job_and_desktop_admission_even_if_services_are_invoked_directly() {
+    use std::os::unix::fs::symlink;
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path();
+    let root = home.join("Projects/example");
+    fs::create_dir_all(&root).unwrap();
+    git(&root, &["init", "-q"]);
+    drop(Store::open(&home.join("jobs.db")).unwrap());
+    let run = |args: &[&str], ok| invoke(home, "example", args, ok);
+    assert_eq!(run(&["mode"], true)["mode"], "both");
+    let link = home.join("mode");
+    fs::create_dir_all(home.join("modes/ci")).unwrap();
+    fs::write(home.join("modes/ci/ci"), "").unwrap();
+    fs::create_dir_all(home.join("modes/agents")).unwrap();
+    fs::write(home.join("modes/agents/agents"), "").unwrap();
+    symlink("modes/agents", &link).unwrap();
+    run(&["check", "map"], false);
+    assert_eq!(run(&["mode"], true)["mode"], "agents");
+    fs::remove_file(&link).unwrap();
+    symlink("modes/ci", &link).unwrap();
+    run(&["desktop", "start"], false);
+    run(&["mcp"], false);
+    assert!(!home.join("desktop.requested").exists());
+    let switching = fs::File::open(home.join("modes")).unwrap();
+    switching.lock().unwrap();
+    run(&["check", "map"], false);
+    drop(switching);
+    assert_eq!(run(&["check", "map"], true)["state"], "queued");
+    assert_eq!(run(&["activity"], true)["jobs"], 1);
+    fs::remove_file(home.join("modes/ci/ci")).unwrap();
+    assert_eq!(run(&["mode"], true)["mode"], "unknown");
+    run(&["activity"], false);
+    run(&["check", "map"], false);
+}

@@ -83,10 +83,12 @@ pub fn capabilities(root: &Path) -> Value {
         })
         .collect();
     let paths = Paths::from_env();
+    let mode = paths.mode();
     json!({
+        "roles":mode,
         "version": VERSION, "commands": commands, "checks":checks, "build_slots":slots(&metrics), "local":super::Budget::local(),
         "read_tools":crate::tools::descriptions().map(|(name,_)|name).collect::<Vec<_>>(),
-        "desktop":paths.desktop_state(), "queue":paths.run.join("wakeup.sock").exists(),
+        "desktop":paths.desktop_state(), "queue":mode.ci && paths.run.join("wakeup.sock").exists(),
         "maintenance": paths.draining(),
         "updates": paths.update_details().ok(),
         "usage":"aos guide for examples. Discover schemas with aos tools TOOL. Pass JSON to aos call TOOL or batch independent reads. Preview commands and edits with plan_commands and preview_edits. Use the approved terminal for aos inspect (language server), run, edit, patch, check, desktop and browser. Detected checks are file hints. Dependencies and test coverage still need verification."

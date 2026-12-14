@@ -40,6 +40,9 @@ pub(super) async fn status(State(app): State<App>) -> Api {
 
 pub(super) async fn control(State(app): State<App>, Json(req): Json<Control>) -> Api {
     let _guard = app.actions.lock().await;
+    if !app.paths.mode().agents {
+        return Err(Error(Code::CONFLICT, "Desktop is disabled on this host."));
+    }
     let run = &app.paths.run;
     let request = run.join("desktop.requested");
     match req.action {

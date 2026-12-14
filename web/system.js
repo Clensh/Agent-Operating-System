@@ -24,7 +24,7 @@ export function systemPage(data) {
     <section>
       <div class="section-title"><h2>${icon('link')}Connections</h2>${button('providers','Check sign-in','refresh','text')}</div>
       <div id="provider-list"></div>
-      <p class="subtle">Use a terminal on the private desktop or in T3 Code to sign in. Run only the commands for the tools you use.</p>
+      <p class="subtle">${data.roles?.agents===false?'Use the private Mac connection for GitHub.':'Sign in from a terminal on the desktop or in T3 Code.'}</p>
       <div class="section-title"><h2>${icon('terminal')}Agent tools</h2></div>
       <div id="inventory" aria-live="polite"><p>Checking installed tools…</p></div>
       <p class="subtle">Run <code>aos guide</code> in T3 Code for examples and <code>aos capabilities</code> in a repository for project checks.</p>
@@ -75,7 +75,9 @@ function providerRows(data,auth={}) {
     return `<div class="connection ${name}">${icon(name)}<div><b>${esc(label)}</b> <span>${esc(data.versions[name])}</span>
       <code>${command}</code></div><span class="${auth[name]?'passed':''}">${status}</span></div>`;
   };
-  update($('#provider-list'),row('codex','Codex','codex login --device-auth')+row('claude','Claude Code','claude auth login')+row('github','GitHub','gh auth login --web'));
+  const agents=data.roles?.agents!==false;
+  update($('#provider-list'),(agents?row('codex','Codex','codex login --device-auth')+row('claude','Claude Code','claude auth login'):'')+
+    row('github','GitHub',agents?'aos github login':'agent-os github login'));
 }
 
 export async function checkProviders(data) {
@@ -118,12 +120,14 @@ function workloads(services) {
 
 export function systemStatus(data) {
   const m=data.metrics, u=data.update;
+  const mode={agents:'Agents only',ci:'CI only',both:'Agents + CI'}[data.roles?.mode || 'both'] || 'Unknown';
   update($('#specs'), row('System','Agent OS '+data.version)+row('Deployment',data.machine?.mode || 'Workstation')+
+    row('Operating mode',mode)+
     row('CPU',m.cores+' vCPU')+row('RAM',bytes(m.mem_total))+row('Workspace free',bytes(m.disk_free))+
     row('Host disk free',bytes(m.host_free))+row('Uptime',duration(m.uptime))+
     (Number.isFinite(m.build_memory)?row('Build headroom',bytes(m.build_memory)):'')+
     (Number.isInteger(data.buildSlots)?row('Build slots',data.buildSlots):'')+
-    row('T3 Code',data.t3?'Running · '+data.versions.t3:'Unavailable')+row('Job worker',data.worker?'Running':'Unavailable'));
+    row('T3 Code',data.roles?.agents===false?'Disabled':data.t3?'Running · '+data.versions.t3:'Unavailable')+row('Job worker',data.roles?.ci===false?'Disabled':data.worker?'Running':'Unavailable'));
   const checking=['Checking','Preparing','Updating tools'].includes(u?.status);
   const control=$('[data-action="update"]');
   control.disabled=Boolean(data.drain || control.dataset.busy || checking || u?.requested);

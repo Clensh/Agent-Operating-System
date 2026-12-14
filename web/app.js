@@ -57,7 +57,10 @@ function loadProjects() {
 function syncSample(sample) {
   const reconnected = !connected;
   connected = true;
+  const modeChanged=data && data.roles?.mode !== sample.roles?.mode;
   data=sample;
+  const agents=data.roles?.agents!==false, ci=data.roles?.ci!==false;
+  $('a[href="#desktop"]').hidden=!agents;
   if (reconnected) {
     text('#connection','Live');
     $('#connection').className='live';
@@ -66,13 +69,13 @@ function syncSample(sample) {
   text('#machine',data.machine?.name || 'Workstation');
   text('#region',data.machine?.region || '');
   text('#version','Agent OS '+data.version);
-  const notice=data.drain?'Maintenance pending. New work is paused.':data.restriction?data.restriction+'. Heavy checks will wait.':
-    !data.worker?'Job worker unavailable. Queued work will wait.':!data.t3?'T3 Code is unavailable. Reconnecting…':'';
+  const notice=(!ci && !agents)?'Operating mode unavailable. New work is paused.':data.drain?'Maintenance pending. New work is paused.':ci && data.restriction?data.restriction+'. Heavy checks will wait.':
+    ci && !data.worker?'Job worker unavailable. Queued work will wait.':agents && !data.t3?'T3 Code is unavailable. Reconnecting…':'';
   const banner=$('#notice');
   if (banner.hidden!==!notice) banner.hidden=!notice;
   text('#notice',notice);
   record(data);
-  if (!section) navigate(false);
+  if (!section || modeChanged) navigate(false);
   else {
     if (reconnected && section==='overview') loadProjects();
     showSample();
@@ -96,7 +99,7 @@ function showSample() {
   if (section==='overview') {
     readings(data.metrics);
     const active=data.activity?.active;
-    const threads=active==null?'Agent activity unknown':active===0?'No active agents':active+' active agent'+(active===1?'':'s');
+    const threads=data.roles?.mode==='ci'?'CI only':active==null?'Agent activity unknown':active===0?'No active agents':active+' active agent'+(active===1?'':'s');
     text('#subtitle',threads+' · Up '+duration(data.metrics.uptime));
     const desk=$('[data-action="desktop"]',$('#actions'));
     if (desk) update(desk, icon('desktop')+(data.desktop==='off'?'Start desktop':data.desktop==='running'?'Open desktop':data.desktop==='failed'?'Retry desktop':'Starting…'));
@@ -109,7 +112,7 @@ function showSample() {
 function navigate(refresh=true) {
   if (!data) return;
   const key=location.hash.slice(1);
-  section=Object.hasOwn(pages,key)?key:'overview';
+  section=Object.hasOwn(pages,key) && (key!=='desktop' || data.roles?.agents!==false)?key:'overview';
   const [title,subtitle]=pages[section];
   document.title=title+' · Agent OS';
   invalidate($('#view'));
@@ -122,7 +125,9 @@ function navigate(refresh=true) {
   }
   $('#actions').innerHTML='';
   if (section==='overview') {
-    $('#actions').innerHTML=button('desktop','Start desktop','desktop')+
+    $('#actions').innerHTML=data.roles?.agents===false
+      ? '<a class="text" href="#projects">Open projects '+icon('arrow')+'</a>'
+      : button('desktop','Start desktop','desktop')+
       `<button class="primary" data-action="pair">Open T3 Code ${icon('up-right')}</button>`;
     overview();
     if (refresh && connected) refreshJobs().catch(failure);

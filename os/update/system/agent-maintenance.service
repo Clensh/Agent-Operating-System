@@ -4,6 +4,7 @@ After=agent-os.target
 ConditionPathExists=|/var/lib/agent-os-update/pending.json
 ConditionPathExists=|/var/lib/agent-os-update/packages-pending.json
 ConditionPathExists=|/var/lib/agent-os-update/transaction.json
+ConditionPathExists=|/var/lib/agent-os-update/mode-change.json
 ConditionPathExists=|/var/lib/agent-os-update/needs-reboot
 ConditionPathExists=|/var/lib/agent-os-update/reboot-gate.json
 ConditionPathExists=|/run/reboot-required

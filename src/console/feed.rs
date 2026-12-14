@@ -69,11 +69,12 @@ fn sample(paths: &Paths, m: crate::system::Metrics) -> Value {
     let versions = load("providers.json").unwrap_or(Value::Null);
     let runtime = &paths.run;
     let desktop = paths.desktop_state();
+    let mode = paths.mode();
     json!({
         "version":VERSION,"at":now(),"metrics":m,"restriction":m.restriction(),
-        "desktop":desktop,"worker":runtime.join("wakeup.sock").exists(),
+        "roles":mode,"desktop":desktop,"worker":mode.ci && runtime.join("wakeup.sock").exists(),
         "drain":paths.draining(),"update":paths.update_status().ok(),"machine":load("machine.json"),
-        "activity":t3::activity(&paths.home).ok(),
+        "activity":mode.agents.then(||t3::activity(&paths.home).ok()).flatten(),
         "versions":{"t3":versions["t3"]["version"],"codex":versions["codex"]["version"],"claude":versions["claude"]["version"]},
     })
 }
@@ -136,7 +137,11 @@ pub(super) fn start(app: &App, tx: watch::Sender<Reading>) {
                 } else {
                     let mut sample = sample(&paths, m);
                     sample["services"] = json!(workloads.sample(m.cores));
-                    sample["buildSlots"] = json!(slots(&m));
+                    sample["buildSlots"] = json!(if sample["roles"]["ci"] == true {
+                        slots(&m)
+                    } else {
+                        0
+                    });
                     sample["jobRevision"] =
                         json!(db.lock().ok().and_then(|store| store.revision().ok()));
                     sample
@@ -152,7 +157,10 @@ pub(super) fn start(app: &App, tx: watch::Sender<Reading>) {
             if idle {
                 continue;
             }
-            if last_check.is_none_or(|t| t.elapsed() >= Duration::from_secs(5)) {
+            if data["roles"]["agents"] != true {
+                online = false;
+                last_check = None;
+            } else if last_check.is_none_or(|t| t.elapsed() >= Duration::from_secs(5)) {
                 online = matches!(
                     time::timeout(
                         Duration::from_millis(300),

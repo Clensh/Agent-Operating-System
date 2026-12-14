@@ -4,6 +4,8 @@ mod capacity;
 pub(crate) use budget::Budget;
 pub use capabilities::capabilities;
 mod metrics;
+mod mode;
+pub use mode::Mode;
 mod resources;
 pub(crate) use capacity::build_cap;
 pub use resources::resources;

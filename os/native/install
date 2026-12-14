@@ -4,6 +4,8 @@
 set -euo pipefail
 bundle=$(realpath "${1:?signed bundle directory}")
 key=$(realpath "${2:?connection public key}")
+mode=${3:-both}
+[[ $# -le 3 && $mode =~ ^(agents|ci|both)$ ]] || { echo "Expected bundle key [agents|ci|both]" >&2; exit 2; }
 cd "$(dirname "$0")"
 [[ $(id -u) == 0 ]]
 [[ ! -e /opt/agent-os/current && ! -L /opt/agent-os/current ]]
@@ -27,6 +29,7 @@ if [[ ! -e /var/lib/agent-os-host/disk.btrfs ]];then ../host/create-volume;fi
 ./firefox
 ./authorize "$public"
 ../update/install
+../update/mode.py --provision "$mode"
 /usr/local/sbin/agent-update bootstrap "$bundle"
 systemctl start agent-initialize.service
 ./enable

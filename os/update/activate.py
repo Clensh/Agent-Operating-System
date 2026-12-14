@@ -10,6 +10,7 @@ from pathlib import Path
 import gate
 import health
 import idle
+import roles
 import slots
 import stage
 import toolchain
@@ -58,7 +59,9 @@ def configure(root: Path) -> None:
 def profile(tx: dict, action: str) -> None:
     if tx.get("profile") and (action == "save" or tx.get("checkpointed")):
         script = Path(__file__).with_name("t3state.py").resolve()
-        run_agent("/usr/bin/python3", "-I", str(script), str(tx["new"]), action, timeout=115)
+        run_agent(
+            "/usr/bin/python3", "-I", str(script), str(tx["new"]), action, timeout=115
+        )
         if action != "discard":
             os.sync()
 
@@ -76,16 +79,11 @@ def start(root: Path, kind: str) -> None:
     service("reset-failed", *units)
     service("start", "agent-console.socket")
     if kind == "runtime":
-        service(
-            "start",
-            "agent-os.target",
-            "agent-console.socket",
-            "agent-desktop.path",
-            T3,
-            gate.PROXY,
-        )
+        service("start", "agent-os.target", "agent-console.socket")
+        if roles.enabled("agents"):
+            service("start", "agent-desktop.path", T3, gate.PROXY)
         health.validate_providers()
-    if kind != "live":
+    if kind != "live" and roles.enabled("ci"):
         service("start", WORKER)
     service("restart", CONSOLE)
     health.healthy(load(root / "metadata.json")["version"])
@@ -171,7 +169,9 @@ def apply(*, initial: bool = False) -> None:
         )
         clear(PENDING)
         idle.reset()
-        report("Expired", "The staged release expired. Waiting for a newer signed release.")
+        report(
+            "Expired", "The staged release expired. Waiting for a newer signed release."
+        )
         return
     if not initial and (CONFIG / "hold").exists():
         idle.reset()
@@ -180,7 +180,10 @@ def apply(*, initial: bool = False) -> None:
     kind = pending["activation"]
     if not initial and kind != "live" and not idle.permitted(pending["reboot"]):
         return
-    if pending["fingerprint"] != slots.fingerprint(target) or stage.kind(target) != kind:
+    if (
+        pending["fingerprint"] != slots.fingerprint(target)
+        or stage.kind(target) != kind
+    ):
         raise ValueError("the staged release has changed")
     if initial:
         if CURRENT.exists() or kind != "runtime":
@@ -203,7 +206,8 @@ def apply(*, initial: bool = False) -> None:
         "reboot": pending["reboot"],
         "boot": BOOT.read_text(),
         "kind": kind,
-        "profile": not stage.equal_files(
+        "profile": (roles.enabled("agents") or Path("/home/agent/.t3").is_dir())
+        and not stage.equal_files(
             CURRENT / "os/providers.json", target / "os/providers.json"
         ),
     }

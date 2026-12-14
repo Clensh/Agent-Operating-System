@@ -1,4 +1,10 @@
 [Unit]
+ConditionPathExists=/etc/agent-os/mode/agents
+DefaultDependencies=no
+Conflicts=shutdown.target
+Before=shutdown.target
+Requires=agent-boot.service
+After=agent-boot.service
 Description=Start the private desktop only on request
 PartOf=agent-os.target
 After=systemd-tmpfiles-setup.service

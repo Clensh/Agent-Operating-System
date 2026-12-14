@@ -14,6 +14,7 @@ import gate
 import idle
 import main
 import packages
+import roles
 import stage
 import toolchain
 
@@ -23,6 +24,8 @@ class Maintenance(unittest.TestCase):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         base = Path(temp.name)
+        self.enterContext(patch.multiple(roles, CONFIG=base, LINK=base / "mode"))
+        self.enterContext(patch.object(main.mode, "JOURNAL", base / "mode-change"))
         self.slot = base / "releases/87"
         self.slot.mkdir(parents=True)
         for module, changes in (

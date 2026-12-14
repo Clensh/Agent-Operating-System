@@ -1,4 +1,5 @@
 [Unit]
+ConditionPathExists=/etc/agent-os/mode/agents
 Description=Forward a private T3 session
 Requires=agent-t3.service
 After=agent-t3.service

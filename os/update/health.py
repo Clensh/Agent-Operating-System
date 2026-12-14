@@ -8,7 +8,8 @@ import subprocess
 import time
 from pathlib import Path
 
-from common import CONFIG, CURRENT, load, run_agent
+import roles
+from common import CONFIG, CURRENT, active, load, run_agent
 
 LINK = Path("/run/agent-os-link")
 
@@ -37,6 +38,16 @@ def read_socket(socket: str, url: str) -> bytes:
 
 
 def healthy(version: str) -> None:
+    agents, ci = roles.enabled("agents"), roles.enabled("ci")
+    required = ["agent-console.socket", "agent-console.service"]
+    if agents:
+        required += [
+            "agent-t3.service",
+            "agent-desktop.path",
+            "agent-t3-gateway.socket",
+        ]
+    if ci:
+        required.append("agent-worker.service")
     deadline = time.monotonic() + 38
     while time.monotonic() < deadline:
         if (
@@ -45,10 +56,7 @@ def healthy(version: str) -> None:
                     "systemctl",
                     "is-failed",
                     "--quiet",
-                    "agent-console.socket",
-                    "agent-console.service",
-                    "agent-t3.service",
-                    "agent-worker.service",
+                    *required,
                 ],
                 timeout=5,
                 check=False,
@@ -60,17 +68,36 @@ def healthy(version: str) -> None:
             status = read_socket("console.sock", "http://127.0.0.1:4710/health")
             if json.loads(status)["version"] != version:
                 raise ValueError("unexpected console version")
-            if (CURRENT / "os/runtime/tools.json").exists() and not read_socket(
-                "console.sock", "http://127.0.0.1:4710/novnc/core/rfb.js"
+            if (
+                agents
+                and (CURRENT / "os/runtime/tools.json").exists()
+                and not read_socket(
+                    "console.sock", "http://127.0.0.1:4710/novnc/core/rfb.js"
+                )
             ):
                 raise ValueError("desktop client unavailable")
-            if not Path("/run/agent-os-user/wakeup.sock").is_socket():
-                raise ValueError("worker unavailable")
-            subprocess.run(
-                ["systemctl", "is-active", "--quiet", "agent-worker.service"], timeout=3, check=True
-            )
-            if not read_socket("t3.sock", "http://127.0.0.1:4773/"):
-                raise ValueError("empty T3 response")
+            for unit in required:
+                subprocess.run(
+                    ["systemctl", "is-active", "--quiet", unit], timeout=3, check=True
+                )
+            if ci != Path("/run/agent-os-user/wakeup.sock").is_socket():
+                raise ValueError("unexpected worker state")
+            if not ci and active("agent-worker.service"):
+                raise ValueError("worker active in agents mode")
+            if agents:
+                if not read_socket("t3.sock", "http://127.0.0.1:4773/"):
+                    raise ValueError("empty T3 response")
+            elif any(
+                active(unit)
+                for unit in (
+                    "agent-t3.service",
+                    "agent-t3-gateway.socket",
+                    "agent-t3-gateway.service",
+                    "agent-desktop.service",
+                    "agent-desktop.path",
+                )
+            ):
+                raise ValueError("agent services active in CI mode")
             if (
                 not run_agent("/usr/local/bin/aos", "--version")
                 .decode()
@@ -100,9 +127,13 @@ def validate_providers() -> None:
         commands["/opt/agent-os/sdk/bin/uvx"] = tools["uv"]
     if "node" in tools:
         for name in ("npm", "npx"):
-            commands["/opt/agent-os/sdk/bin/" + name] = {"version": tools["node"]["npm"]}
+            commands["/opt/agent-os/sdk/bin/" + name] = {
+                "version": tools["node"]["npm"]
+            }
     for binary, spec in commands.items():
         option = "version" if binary.endswith("/zig") else "--version"
         version = run_agent(binary, option, timeout=20).decode().partition("\n")[0]
-        if not re.search(r"(?<![0-9.])" + re.escape(spec["version"]) + r"(?![0-9.])", version):
+        if not re.search(
+            r"(?<![0-9.])" + re.escape(spec["version"]) + r"(?![0-9.])", version
+        ):
             raise RuntimeError(f"unexpected {binary} version")

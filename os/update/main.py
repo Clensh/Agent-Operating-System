@@ -16,6 +16,7 @@ import activate
 import channel
 import gate
 import idle
+import mode
 import stage
 import toolchain
 from common import (
@@ -60,11 +61,14 @@ def check_remote() -> None:
 
 def command(op: str, directory: Path | None) -> None:
     if op == "preflight":
+        mode.recover(booting=True)
         activate.recover(booting=True)
         gate.recover(booting=True)
         idle.reset()
         if not idle.needs_reboot() and optional_state(STATUS).get("status") == "Restarting":
             report("Active", "Restart completed. Agent OS is starting.")
+        return
+    if mode.recover():
         return
     if TRANSACTION.exists():
         activate.recover()

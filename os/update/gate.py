@@ -3,6 +3,7 @@
 import os
 
 import idle
+import roles
 from common import BOOT, DATA, clear, load, report, save, service
 
 PROXY = "agent-t3-gateway.socket"
@@ -14,7 +15,8 @@ def close() -> None:
 
 
 def reopen() -> None:
-    service("start", "agent-desktop.path", PROXY)
+    if roles.enabled("agents"):
+        service("start", "agent-desktop.path", PROXY)
 
 
 def defer() -> None:

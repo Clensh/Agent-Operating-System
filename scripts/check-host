@@ -10,9 +10,19 @@ exec 9</var/lib/agent-os-update/lock
 flock -sn 9 || { echo 'Update in progress. Retry after activation.' >&2; exit 1; }
 [[ $(systemctl get-default) == agent-os.target ]]
 grep -qx 'VARIANT_ID=agent-os' /etc/os-release
-for unit in agent-os.target agent-boot.service agent-egress.service agent-fabric.service \
-    agent-t3.service agent-worker.service agent-console.socket agent-t3-gateway.socket \
-    agent-desktop.path agent-update.timer agent-maintenance.timer; do
+units=(agent-os.target agent-boot.service agent-egress.service agent-fabric.service
+       agent-console.socket agent-update.timer agent-maintenance.timer)
+services=()
+if [[ -f /etc/agent-os/mode/agents ]]; then
+    services+=(agent-t3)
+    units+=(agent-t3.service agent-t3-gateway.socket agent-desktop.path)
+fi
+if [[ -f /etc/agent-os/mode/ci ]]; then
+    services+=(agent-worker)
+    units+=(agent-worker.service)
+fi
+((${#services[@]} > 0))
+for unit in "${units[@]}"; do
     systemctl is-active --quiet "$unit" || { echo "Unavailable unit $unit" >&2; exit 1; }
 done
 for unit in agent-maintenance.timer agent-update.timer; do systemctl is-enabled --quiet "$unit"; done
@@ -23,7 +33,7 @@ test "$(findmnt -rn -T /home/agent -o FSROOT)" = /workspace
 test "$(stat -c '%u' /home/agent)" = "$(id -u agent)"
 test "$(stat -c '%U:%G:%a' /etc/agent-os/access)" = root:aos-connect:640
 test "$(stat -c '%U:%a' /etc/agent-os/release-signers)" = root:644
-for service in agent-t3 agent-worker; do
+for service in "${services[@]}"; do
     pid=$(systemctl show "$service" --property=MainPID --value)
     [[ $pid =~ ^[0-9]+$ && $pid -gt 1 ]]
     [[ $(readlink "/proc/$pid/ns/net") != "$(readlink /proc/1/ns/net)" ]]
@@ -43,6 +53,7 @@ sys.path.insert(0,str(Path("/usr/local/sbin/agent-update").resolve().parent))
 import common as c
 import gate
 import health
+import roles
 a,b=os.openpty()
 os.close(a)
 os.close(b)
@@ -78,6 +89,6 @@ if (c.CURRENT / "os/runtime/sdk_bundle.py").exists():
 summary=json.loads(c.run_agent("/usr/local/bin/aos","activity"))
 for label,count in summary.items():
     print(label,count)
-print("Console, T3, tools and worker ready.")
+print(f"Verified the console, tools and active services in {roles.current()} mode.")
 PY
 df -h /home/agent /

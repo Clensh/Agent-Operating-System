@@ -94,6 +94,8 @@ impl Store {
     /// idempotency and the same best-effort wakeup after durable commit.
     pub fn enqueue(&mut self, paths: &crate::system::Paths, req: &Submit) -> Result<Job> {
         crate::project::resolve(&paths.projects, &req.project)?;
+        let _admission = paths.admission()?;
+        ensure!(paths.mode().ci, "CI disabled, queue paused");
         ensure!(!paths.draining(), "maintenance pending, queue paused");
         let job = self.submit(req)?;
         if job.state == "queued"
