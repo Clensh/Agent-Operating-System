@@ -1,0 +1,109 @@
+#!/usr/bin/python3 -I
+"""Agent OS Mac CLI. Use the same pinned SSH profile as the menu bar client."""
+
+import argparse
+import http.client
+import json
+import re
+import socket
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+PROFILE = Path.home() / ".config/agent-os/config"
+SSH = ["/usr/bin/ssh", "-F", str(PROFILE), "-o", "BatchMode=yes", "-T"]
+HOST = "127.0.0.1:4710"
+DEVICE = "https://github.com/login/device"
+
+
+class Tunnel(http.client.HTTPConnection):
+    def __init__(self, path):
+        super().__init__(HOST, timeout=1000)
+        self.path = path
+
+    def connect(self):
+        self.sock = socket.socket(socket.AF_UNIX)
+        self.sock.settimeout(self.timeout)
+        self.sock.connect(self.path)
+
+
+def receive(response):
+    if response.status == 409:
+        sys.exit("Maintenance pending. Retry after the update.")
+    if response.status != 200:
+        sys.exit("GitHub connection unavailable. Check the Agent OS version and SSH profile.")
+    for _ in range(2):
+        line = response.readline(1024)
+        if not line.endswith(b"\n"):
+            break
+        event = json.loads(line)
+        if event.get("state") == "approval":
+            code = event.get("code", "")
+            if not re.fullmatch(r"[A-Z0-9]{4}-[A-Z0-9]{4}", code):
+                break
+            print(f"Enter {code} at {DEVICE} to authorize GitHub CLI on the VPS.", flush=True)
+            subprocess.run(["/usr/bin/open", DEVICE], check=False)
+        elif event.get("state") == "ready":
+            name = event.get("account", "")
+            if not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", name):
+                break
+            git = "Git HTTPS ready" if event.get("https") else "run agent-os github login to set up Git"
+            print(f"GitHub connected on the VPS as @{name} · {git}")
+            return
+        elif event.get("state") == "signed_out":
+            print("GitHub is signed out or unavailable. Run agent-os github login to connect.")
+            return
+        else:
+            break
+    sys.exit("GitHub connection failed or expired. Check your connection and try again.")
+
+
+def connect(action, folder):
+    # A per-invocation socket replaces a TCP listener. Grant bytes exist only
+    # in memory and the host-key-verified SSH connection.
+    path = folder + "/api"
+    control = folder + "/ssh"
+    client = Tunnel(path)
+    try:
+        grant = subprocess.check_output(
+            SSH + ["-M", "-S", control, "-o", "ControlPersist=20s",
+                   "-o", "ExitOnForwardFailure=yes",
+                   "-L", path + ":/run/agent-os-link/console.sock", "agent-os"],
+            stdin=subprocess.DEVNULL, timeout=20,
+        ).strip()
+        if not re.fullmatch(rb"grant\.\d+\.[a-f0-9]{32}\.[a-zA-Z0-9_-]{43}", grant):
+            sys.exit("Could not verify the private connection.")
+        client.request("POST", "/api/github", json.dumps({"action": action}), {
+            "Content-Type": "application/json",
+            "Origin": "http://" + HOST,
+            "Authorization": "Bearer " + grant.decode("ascii"),
+        })
+        receive(client.getresponse())
+    finally:
+        client.close()
+        if Path(control).exists():
+            subprocess.run(SSH + ["-S", control, "-O", "exit", "agent-os"],
+                           capture_output=True, timeout=5, check=False)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("provider", choices=("github",))
+    parser.add_argument("action", choices=("login", "status"))
+    args = parser.parse_args()
+    if not PROFILE.is_file():
+        sys.exit("Install the private Agent OS SSH profile first.")
+    if args.action == "login" and not sys.stdout.isatty():
+        sys.exit("Run login in a private interactive terminal.")
+    with tempfile.TemporaryDirectory(prefix="aos-", dir="/tmp") as folder:
+        connect(args.action, folder)
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except KeyboardInterrupt:
+        sys.exit("Canceled.")
+    except (OSError, ValueError, subprocess.SubprocessError, http.client.HTTPException):
+        sys.exit("Could not reach Agent OS. Check your SSH profile and connection.")

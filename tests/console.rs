@@ -185,6 +185,22 @@ async fn browser_boundary_blocks_cross_site_calls_and_reused_or_mis_scoped_crede
     let (code, session) = call(&app, "POST", "/api/claim", &grant, origin, json!({})).await;
     assert_eq!(code, 200);
     let token = session["key"].as_str().unwrap();
+    // A session or an already-used SSH grant must never start a sign-in.
+    for credential in [token, &grant] {
+        assert_eq!(
+            call(
+                &app,
+                "POST",
+                "/api/github",
+                credential,
+                origin,
+                json!({"action":"login"})
+            )
+            .await
+            .0,
+            401
+        );
+    }
     // Replacing the console must preserve sessions and reject a replay.
     drop(app);
     let (app, _) = fixture(&p);

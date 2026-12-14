@@ -1,0 +1,14 @@
+#!/bin/bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+dest="$HOME/.local/bin/agent-os"
+if [[ -L $dest ]] || { [[ -e $dest ]] && ! grep -Fq '"""Agent OS Mac CLI.' "$dest"; }; then
+    echo "$dest is already in use by another program." >&2
+    exit 1
+fi
+mkdir -p "$HOME/.local/bin"
+stage=$(mktemp "$dest.XXXXXXXX")
+trap 'rm -f -- "$stage"' EXIT
+install -m 0755 client/mac/agent-os "$stage"
+mv -f "$stage" "$dest"
+echo "Installed $dest"

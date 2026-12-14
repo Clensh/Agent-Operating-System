@@ -9,10 +9,16 @@ A private workstation for running T3 Code, hosted Codex and Claude Code, Git and
 On a configured Mac, launch **Agent OS** from Applications. The menu bar icon opens the console, T3 Code or the Linux desktop. It also reconnects or closes the private tunnel. The console follows the Mac’s light or dark appearance. The console and T3 use local loopback addresses through SSH. No public dashboard, T3 or VNC port is required.
 
 1. Choose **Open T3 Code** to work on a project. Use **Start desktop** for Xfce, a terminal, Firefox and a file manager. Closing a tab preserves the desktop. **End session** closes its applications and releases memory.
-2. Open **System** and check sign-in. In a terminal on the workstation, sign into the providers you use with `codex login --device-auth`, `claude auth login` or `gh auth login --web`. Credentials stay in that account.
+2. Open **System** and check sign-in. In a terminal on the workstation, sign into the providers you use with `codex login --device-auth`, `claude auth login` or `aos github login`. Credentials stay in that account.
 3. Clone repositories directly under `~/Projects`. In **Projects**, choose a working tree, inspect its map, find files or symbols, read an excerpt and queue a check. **Jobs** shows the result even after disconnecting.
 
 See the [installation and recovery guide](docs/operations.md) for a new host, the terminal client, storage limits and administrative controls. An operator can [checkpoint and recover uncommitted files](docs/operations.md#recover-uncommitted-work) without resetting a Git working tree.
+
+### Connect GitHub
+
+On a configured Mac, run `agent-os github login`. The [Mac installer](scripts/install-mac) includes this command. To add it to an existing SSH setup, run `./scripts/install-mac-cli` with `~/.local/bin` on PATH. The command displays a one-time code and opens GitHub in your browser. Approve only the code you just requested. `agent-os github status` checks the account and Git HTTPS helper. Use `aos github login` or `aos github status` on the workstation itself.
+
+The Mac uses a fresh SSH grant. GitHub CLI handles the token on the VPS and [may store it in a file on headless systems](https://cli.github.com/manual/gh_auth_login). Only use this with a trusted workspace. The background worker masks the interactive account’s GitHub config. Run `gh auth logout --hostname github.com` on the workstation to remove local credentials. Revoke the grant separately in GitHub settings if needed.
 
 ## How agents use it
 
@@ -22,6 +28,8 @@ Version 0.5 adds resource-aware command plans and expands the read-only catalog 
 
 ```sh
 aos guide
+aos mode
+aos github status
 aos capabilities
 aos tools
 aos resources

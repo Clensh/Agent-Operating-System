@@ -3,6 +3,8 @@ ConditionPathExists=/etc/agent-os/mode/ci
 Description=Agent OS verification queue
 
 [Service]
+# Background builds use explicitly provisioned CI credentials only.
+InaccessiblePaths=/home/agent/.config/gh
 ExecStart=/opt/agent-os/current/bin/aos-worker
 ExecStopPost=/usr/bin/rm -f /run/agent-os-user/wakeup.sock
 KillMode=control-group

@@ -4,6 +4,7 @@ mod api;
 mod auth;
 mod desktop;
 mod feed;
+mod github;
 mod workspace;
 use crate::{jobs::Store, system::Paths};
 use anyhow::Result;
@@ -109,6 +110,7 @@ pub fn router(paths: Paths, key: Vec<u8>, web: PathBuf) -> Result<Router> {
         ));
     Ok(protected
         .route("/api/claim", post(auth::exchange))
+        .route("/api/github", post(github::connect))
         .route("/api/desktop/socket", get(desktop::attach))
         .route(
             "/health",

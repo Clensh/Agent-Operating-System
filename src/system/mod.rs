@@ -3,6 +3,7 @@ mod capabilities;
 mod capacity;
 pub(crate) use budget::Budget;
 pub use capabilities::capabilities;
+pub mod github;
 mod metrics;
 mod mode;
 pub use mode::Mode;

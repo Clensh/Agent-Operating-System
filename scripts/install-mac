@@ -24,4 +24,5 @@ if ! mv "$temp/Agent OS.app" "$dest"; then
     if [[ -d "$temp/old.app" ]]; then mv "$temp/old.app" "$dest"; fi
     exit 1
 fi
+./scripts/install-mac-cli
 echo "Installed $dest"

@@ -109,6 +109,7 @@ fn main() -> Result<()> {
             println!("{}", serde_json::to_string_pretty(&result)?);
             return Ok(());
         }
+        "github" => return agent_os::system::github::terminal(&args.collect::<Vec<_>>()),
         "desktop" | "browser" | "inspect" => {
             return agent_os::system::terminal::host(&command, &args.collect::<Vec<_>>());
         }
