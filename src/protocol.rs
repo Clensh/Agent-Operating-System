@@ -39,7 +39,7 @@ fn dispatch(tools: &mut Toolset, message: Value) -> Option<Value> {
                 LEGACY[0]
             };
             json!({"protocolVersion":version,"capabilities":caps,"serverInfo":server,
-                "instructions":"Call workspace_capabilities for available commands and checks. Use batch for independent reads, trace_symbols for related names. For terminal actions and guarded edits see aos guide."})
+                "instructions":"Start with workspace_capabilities. Use batch for independent reads, trace_symbols for related names, change_impact and verification_plan for tests, build_diagnostics for failures. plan_commands and preview_edits only preview work. See aos guide for authorized terminal actions."})
         }
         "server/discover" => json!({"supportedVersions":[CURRENT],"capabilities":caps}),
         "ping" => json!({}),

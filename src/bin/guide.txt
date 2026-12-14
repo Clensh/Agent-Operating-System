@@ -1,29 +1,50 @@
 Agent OS · terminal examples
 
-Read several things in one request. Results are ordered. Check each error.
+Discover the tools in this session. Every MCP tool also accepts JSON on stdin.
+aos capabilities
+aos tools
+aos tools read_ranges
+echo '{"path":"src/lib.rs","ranges":[{"start":1},{"start":4,"end":6}]}' | aos call read_ranges
+
+Group up to 16 reads. Check each result, error, continuation and skipped count.
 aos batch <<'JSON'
-{"calls":[{"tool":"project_map"},{"tool":"git_state"},{"tool":"find_files","arguments":{"query":"main"}}]}
+{"calls":[{"tool":"project_packages"},{"tool":"git_state"},{"tool":"find_files","arguments":{"query":"main"}}]}
 JSON
 
-Run finite commands on trusted code. Steps without dependencies can overlap.
-Use explicit argument arrays. Environment variables and shell syntax are literal.
-aos run <<'JSON'
-{"steps":[{"id":"status","argv":["git","status","--short"]},{"id":"diff","argv":["git","diff","--check"]},{"id":"tests","argv":["cargo","test","--locked"],"after":["diff"],"timeout_ms":120000}]}
+Preview a command plan. Use aos run with the same input to execute trusted steps.
+Dependencies refer to earlier IDs. Shared exclusive labels serialize writers.
+Reserve threads for compilers and use cpu_millicores only for light single-threaded I/O.
+aos plan <<'JSON'
+{"parallelism":4,"timeout_ms":180000,"steps":[
+  {"id":"status","argv":["git","status","--short"]},
+  {"id":"diff","argv":["git","diff","--check"]},
+  {"id":"build","argv":["cargo","check","--locked"],"after":["diff"],"threads":1,"memory_mib":512,"exclusive":"target","timeout_ms":150000}
+]}
 JSON
 
-Use aos context PATH to find the original SHA-256. Preview first. Use --apply for a write.
-aos edit <<'JSON'
-{"path":"src/main.rs","expected_sha256":"REPLACE_WITH_FILE_DIGEST","changes":[{"old":"old_name()","new":"new_name()"}]}
+Read the original SHA-256 with aos context PATH. Preview exact replacements.
+Use aos patch --apply with the same input to write. Inspect any conflict before retrying.
+aos patch <<'JSON'
+{"edits":[{"path":"src/main.rs","expected_sha256":"REPLACE_WITH_FILE_DIGEST","changes":[{"old":"old_name()","new":"new_name()"}]}]}
 JSON
 
-aos capabilities                     List available commands and supported test runners
-aos resources                        Inspect build headroom and per-service memory
-aos inspect FILE LINE COLUMN [SHA256]  Ask a language server about one symbol in a trusted project
-aos check RUNNER --expect SHA256     Require matching Git inputs before and after the test
-aos wait UUID 120                    Follow a queued check for two minutes
-aos evidence                         Compare the last results with current files
-aos desktop --help                   Control the shared on-demand desktop
-aos browser --help                   Test an isolated Firefox session
-aos update status                    Inspect signed release and component status
-aos update check                     Request the signed channel check, subject to cooldown
-aos --help                           Show all commands
+aos resources                           Inspect foreground and queue capacity
+aos storage [DIRECTORY [AREA]]          Estimate build, dependency or Git storage
+aos packages                            Find package roots and potential tests
+aos deps PATH                           Locate likely local imports
+aos impact PATH 3                       Find likely consumers up to three steps away
+aos duplicates PATH START END           Locate repeated lines with different indentation
+aos inspect PATH LINE COLUMN SHA256     Ask a language server in a trusted checkout
+aos compare BASE [TIP]                  Find branch divergence and shared paths
+aos hunks PATH staged                   Read line ranges and clipped change samples
+aos blame PATH LINE COUNT               Check commit origins and local changes
+aos test-plan                           Suggest checks for current Git inputs
+aos check RUNNER --expect SHA256        Require matching Git inputs before and after
+aos wait UUID 120                       Follow a queued check for two minutes
+aos diagnose UUID                       Locate errors from a retained project log
+aos evidence                            Compare test results with current files
+aos desktop --help                      Control the shared on-demand desktop
+aos browser --help                      Test an isolated Firefox session
+aos update status                       Inspect release and component status
+aos update check                        Request a signed channel check
+aos --help                              Show all commands
