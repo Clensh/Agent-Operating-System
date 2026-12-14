@@ -2,19 +2,17 @@
 """Run the same graph as the terminal, without installing a service on the runner."""
 
 import os
-import platform
-import re
-import secrets
-import shutil
 import subprocess
 import sys
-import tempfile
-from pathlib import Path
-
-ROOT = Path(__file__).resolve().parents[1]
 
 
-def download(folder: Path) -> Path:
+def download(work: str) -> str:
+    import platform
+    import re
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[1]
+    folder = Path(work)
     if (platform.system(), platform.machine()) != ("Linux", "x86_64"):
         raise SystemExit(
             "Pass an aos executable using the binary input for this runner"
@@ -25,14 +23,14 @@ def download(folder: Path) -> Path:
         )
     import tomllib
 
-    sys.path.insert(0, str(ROOT / "os/update"))
+    sys.path.insert(0, str(root / "os/update"))
     import artifact
 
-    version = tomllib.loads((ROOT / "Cargo.toml").read_text())["package"]["version"]
+    version = tomllib.loads((root / "Cargo.toml").read_text())["package"]["version"]
     prefix = f"{artifact.RELEASES_URL}/download/v{version}"
     for name, limit in [(artifact.MANIFEST, 16384), (artifact.SIGNATURE, 4096)]:
         artifact.fetch(f"{prefix}/{name}", folder / name, limit)
-    meta = artifact.verify(folder, ROOT / "os/trust/release-signers")
+    meta = artifact.verify(folder, root / "os/trust/release-signers")
     ref = os.environ.get("AOS_ACTION_REF", "")
     if meta["version"] != version or (
         re.fullmatch(r"[a-fA-F0-9]{40}", ref) and meta["commit"] != ref.lower()
@@ -42,26 +40,35 @@ def download(folder: Path) -> Path:
     artifact.fetch(f"{prefix}/{artifact.BUNDLE}", source, meta["size"])
     verified = artifact.verify_bundle(source, meta, folder / "verified")
     artifact.unpack(verified, folder / "release")
-    return folder / "release/bin/aos"
+    return str(folder / "release/bin/aos")
+
+
+def run(binary: str) -> int:
+    command = [binary, "ci", "run", "--summary"]
+    if base := os.environ.get("AOS_ACTION_BASE"):
+        command.extend(["--base", base])
+    # Prevent child output from accidentally becoming runner workflow commands.
+    resume = os.urandom(24).hex()
+    print(f"::stop-commands::{resume}", flush=True)
+    try:
+        return subprocess.run(command, check=False).returncode
+    finally:
+        print(f"\n::{resume}::", flush=True)
 
 
 def main() -> int:
+    binary = os.environ.get("AOS_ACTION_BINARY")
+    if not binary:
+        import shutil
+
+        binary = shutil.which("aos")
+    if binary:
+        return run(binary)
+
+    import tempfile
+
     with tempfile.TemporaryDirectory(dir=os.environ.get("RUNNER_TEMP")) as work:
-        binary = (
-            os.environ.get("AOS_ACTION_BINARY")
-            or shutil.which("aos")
-            or download(Path(work))
-        )
-        command = [binary, "ci", "run", "--summary"]
-        if base := os.environ.get("AOS_ACTION_BASE"):
-            command.extend(["--base", base])
-        # Prevent child output from accidentally becoming runner workflow commands.
-        resume = secrets.token_hex(24)
-        print(f"::stop-commands::{resume}", flush=True)
-        try:
-            return subprocess.run(command, check=False).returncode
-        finally:
-            print(f"\n::{resume}::", flush=True)
+        return run(download(work))
 
 
 if __name__ == "__main__":

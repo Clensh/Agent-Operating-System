@@ -229,7 +229,8 @@ fn action_preserves_failures_and_treats_the_base_and_build_output_as_data() {
         .env("XDG_CACHE_HOME", root.join(".cache"))
         .env("AOS_ACTION_BINARY", env!("CARGO_BIN_EXE_aos"))
         .env("AOS_ACTION_BASE", "HEAD; touch unexpected")
-        .env("RUNNER_TEMP", root)
+        // A supplied CLI needs no download workspace, even if RUNNER_TEMP is unusable.
+        .env("RUNNER_TEMP", root.join(".aos/ci.json"))
         .args([
             "-IB",
             concat!(env!("CARGO_MANIFEST_DIR"), "/scripts/run-action"),
@@ -239,13 +240,19 @@ fn action_preserves_failures_and_treats_the_base_and_build_output_as_data() {
     assert!(!run.status.success());
     assert!(!root.join("unexpected").exists());
     let log = String::from_utf8(run.stdout).unwrap();
-    let prefix = log
+    let token = log
         .lines()
         .next()
-        .unwrap()
-        .strip_prefix("::stop-commands::")
-        .unwrap();
-    assert!(!prefix.is_empty() && log.ends_with(&format!("::{prefix}::\n")));
+        .and_then(|line| line.strip_prefix("::stop-commands::"))
+        .unwrap_or_else(|| {
+            panic!(
+                "action failed to start: {}",
+                String::from_utf8_lossy(&run.stderr)
+            )
+        });
+    assert_eq!(token.len(), 48);
+    assert!(token.bytes().all(|byte| byte.is_ascii_hexdigit()));
+    assert!(log.ends_with(&format!("::{token}::\n")));
     assert!(log.contains("failed  failing") && log.contains("skipped  downstream"));
     assert!(log.contains("::warning::example"));
 }
