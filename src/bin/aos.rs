@@ -6,7 +6,11 @@ use std::{env, io};
 fn main() -> Result<()> {
     let mut args = env::args().skip(1);
     let command = args.next().unwrap_or_else(|| "help".into());
-    let mut tools = Toolset::new(env::current_dir()?);
+    let mut tools = if command == "mcp" {
+        Toolset::new(env::current_dir()?)
+    } else {
+        Toolset::once(env::current_dir()?)
+    };
     let (name, params) = match command.as_str() {
         "map" => ("project_map", json!({})),
         "tree" => (

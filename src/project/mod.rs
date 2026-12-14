@@ -10,6 +10,7 @@ mod names;
 mod process;
 mod search;
 mod tree;
+pub(crate) mod watch;
 
 pub use checkout::{pull_request, worktree};
 pub use files::{read_text, visible_path};

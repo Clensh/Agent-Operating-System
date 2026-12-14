@@ -45,7 +45,8 @@ if len(sys.argv) != 2 or not Path(sys.argv[1]).is_absolute():
     sys.exit("Pass the absolute path to the Agent OS CLI")
 signal.signal(signal.SIGALRM, timeout)
 signal.alarm(40)
-with tempfile.TemporaryDirectory() as tmp:
+# Codex rejects helper binary creation in a system-wide temporary directory.
+with tempfile.TemporaryDirectory(prefix=".aos-test-", dir=Path.home()) as tmp:
     home = Path(tmp)
     env = {
         "HOME": tmp,

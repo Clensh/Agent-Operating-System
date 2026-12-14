@@ -1,29 +1,43 @@
 //! Small, read-only tools shared between stdio MCP and the command line.
+use crate::project::watch::Monitor;
 use crate::project::{Git, Index, VersionControl};
 use anyhow::{Context, Result, bail};
 use serde_json::{Value, json};
 use std::path::PathBuf;
-use std::time::Duration;
 
 #[derive(Default)]
 pub struct Toolset {
     root: PathBuf,
     index: Option<Index>,
+    monitor: Monitor,
+    persistent: bool,
 }
 
 impl Toolset {
     pub fn new(root: PathBuf) -> Self {
-        Self { root, index: None }
+        Self {
+            root,
+            persistent: true,
+            ..Self::default()
+        }
+    }
+
+    pub fn once(root: PathBuf) -> Self {
+        Self {
+            root,
+            ..Self::default()
+        }
     }
 
     fn snapshot(&mut self, refresh: bool) -> Result<&Index> {
-        if refresh
-            || !self
-                .index
-                .as_ref()
-                .is_some_and(|x| x.built.elapsed() < Duration::from_secs(3))
-        {
-            self.index = Some(Index::load(&self.root)?);
+        if refresh || !self.index.as_ref().is_some_and(|x| self.monitor.fresh(x)) {
+            self.index = None;
+            self.monitor = Monitor::default();
+            let index = Index::load(&self.root)?;
+            if self.persistent {
+                self.monitor = Monitor::start(&index);
+            }
+            self.index = Some(index);
         }
         Ok(self.index.as_ref().expect("inventory just refreshed"))
     }

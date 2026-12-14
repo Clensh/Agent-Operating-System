@@ -61,19 +61,23 @@ pub fn visible_path(path: &str) -> bool {
 
 /// Resolve each path component through the open parent. A symlink swap between
 /// listing and reading cannot redirect the reader outside this directory.
-pub fn read_text(root: &File, path: &str) -> Result<String> {
+pub(super) fn open_relative(root: &File, path: &str, directory: bool) -> Result<File> {
     ensure!(visible_path(path), "path excluded");
     let mut parent = None;
     let mut parts = path.split('/').peekable();
     while let Some(name) = parts.next() {
         let mut flags = OFlags::RDONLY | OFlags::CLOEXEC | OFlags::NOFOLLOW | OFlags::NONBLOCK;
-        if parts.peek().is_some() {
+        if directory || parts.peek().is_some() {
             flags |= OFlags::DIRECTORY;
         }
         let fd = openat(parent.as_ref().unwrap_or(root), name, flags, Mode::empty())?;
         parent = Some(File::from(fd));
     }
-    let file = parent.expect("validated nonempty path");
+    Ok(parent.expect("validated nonempty path"))
+}
+
+pub fn read_text(root: &File, path: &str) -> Result<String> {
+    let file = open_relative(root, path, false)?;
     let meta = file.metadata()?;
     ensure!(
         meta.is_file() && meta.len() <= MAX_FILE_BYTES as u64,

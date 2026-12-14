@@ -7,6 +7,30 @@ use serde_json::Value;
 use std::{fs, os::unix::fs::symlink, path::Path, process::Command};
 use tempfile::tempdir;
 
+#[cfg(target_os = "linux")]
+#[test]
+fn live_index_reconciles_nested_renames_and_ignore_changes_without_waiting() {
+    let tmp = tempdir().unwrap();
+    let root = tmp.path();
+    git(root, &["init", "-q"]);
+    fs::create_dir_all(root.join("src/nested")).unwrap();
+    fs::write(root.join("src/nested/a.rs"), "a").unwrap();
+    let mut tools = Toolset::new(root.to_owned());
+    let mut matches = || {
+        tools
+            .call("find_files", &serde_json::json!({"query":".rs"}))
+            .unwrap()["results"]
+            .clone()
+    };
+    assert_eq!(matches(), serde_json::json!(["src/nested/a.rs"]));
+    fs::rename(root.join("src/nested/a.rs"), root.join("src/nested/b.rs")).unwrap();
+    assert_eq!(matches(), serde_json::json!(["src/nested/b.rs"]));
+    fs::write(root.join(".gitignore"), "*.rs\n").unwrap();
+    assert_eq!(matches(), serde_json::json!([]));
+    fs::write(root.join(".gitignore"), "").unwrap();
+    assert_eq!(matches(), serde_json::json!(["src/nested/b.rs"]));
+}
+
 fn git(p: &Path, args: &[&str]) {
     let status = Command::new("git")
         .env("GIT_CONFIG_NOSYSTEM", "1")
