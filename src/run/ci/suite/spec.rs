@@ -20,6 +20,7 @@ pub(in crate::run::ci) struct Suite {
     pub(super) case_memory_mib: u64,
     pub(in crate::run::ci) max_parallelism: Option<usize>,
     pub(super) adaptive: Option<bool>,
+    pub(super) fixture: Option<super::fixture::Spec>,
 }
 
 #[derive(Clone, Deserialize, Serialize)]
@@ -53,6 +54,10 @@ pub(super) enum Reporter {
 }
 
 impl Suite {
+    pub fn has_fixture(&self) -> bool {
+        self.fixture.is_some()
+    }
+
     pub fn len(&self) -> Option<usize> {
         self.cases.as_ref().map(Vec::len)
     }
@@ -66,6 +71,9 @@ impl Suite {
             (1..=memory_mib.saturating_sub(scratch_mib)).contains(&self.case_memory_mib),
             "memory_mib must cover one case plus scratch_mib"
         );
+        if let Some(spec) = &self.fixture {
+            spec.validate()?;
+        }
         match (&self.cases, &self.discover) {
             (Some(cases), None) => validate(root, cases),
             (None, Some(argv)) if valid_argv(argv) => Ok(()),

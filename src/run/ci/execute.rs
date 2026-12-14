@@ -15,6 +15,7 @@ use tokio::process::Command;
 
 pub(super) struct Runner<'a> {
     pub root: &'a Path,
+    pub paths: &'a crate::system::Paths,
     pub pipeline: &'a Pipeline,
     pub builds: Option<&'a Builds>,
     pub observer: Option<&'a Progress<'a>>,
@@ -104,7 +105,8 @@ impl Runner<'_> {
 }
 
 pub(super) fn configure(cmd: &mut Command, threads: usize) {
-    cmd.env("CI", "true")
+    cmd.env_remove("AOS_FIXTURE")
+        .env("CI", "true")
         .env("AOS_THREADS", threads.to_string());
     Step::thread_env(cmd, threads);
 }

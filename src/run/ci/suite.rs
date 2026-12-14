@@ -1,5 +1,6 @@
 //! Execute independent test groups inside one dependency and resource
 //! reservation. Only a trusted, explicitly selected manifest can opt in.
+mod fixture;
 mod lanes;
 mod results;
 mod spec;
@@ -10,6 +11,7 @@ use super::{
 };
 use crate::{command, jobs::commands, run::under};
 use anyhow::{Context, Result, ensure};
+use fixture::Seed;
 use futures_util::{StreamExt, stream::FuturesUnordered};
 use lanes::Lanes;
 use results::Outcomes;
@@ -67,7 +69,12 @@ impl Execution<'_, '_> {
         Ok(Cow::Owned(cases))
     }
 
-    async fn one(&self, case: &Case, scratch: Option<&Scratch<'_>>) -> Result<command::Output> {
+    async fn one(
+        &self,
+        case: &Case,
+        scratch: Option<&Scratch<'_>>,
+        seed: Option<&Seed>,
+    ) -> Result<command::Output> {
         let dir = under(self.dir, case.cwd.as_deref())?;
         let commands = if let Some(task) = case.runner {
             commands::plan(task, &dir, 1)?
@@ -82,6 +89,11 @@ impl Execution<'_, '_> {
             .map(|ms| Instant::now() + Duration::from_millis(ms))
             .unwrap_or(self.deadline)
             .min(self.deadline);
+        let file = if let Some(seed) = seed {
+            Some(seed.fork(deadline).await?)
+        } else {
+            None
+        };
         let step = &self.runner.pipeline.plan.steps[self.index].id;
         let label = format!("{step}/{}", case.id);
         execute::run_commands(
@@ -91,6 +103,9 @@ impl Execution<'_, '_> {
             deadline,
             1,
             |cmd| {
+                if let Some(file) = &file {
+                    cmd.env("AOS_FIXTURE", file.path());
+                }
                 if let (Some(space), Some(temp)) = (scratch, &temp) {
                     space.set_path(cmd, temp.path());
                 }
@@ -127,6 +142,12 @@ impl Execution<'_, '_> {
         order
             .sort_by_key(|&i| Reverse(cases[i].estimate_ms.or_else(|| previous(i)).unwrap_or(100)));
         let scratch = self.runner.scratch.open(recipe.scratch_mib)?;
+        let setup = began.elapsed();
+        let seed = if let Some(spec) = &suite.fixture {
+            Some(Seed::prepare(self, spec).await?)
+        } else {
+            None
+        };
         let mut lanes = Lanes::new(
             suite,
             self.threads,
@@ -135,10 +156,9 @@ impl Execution<'_, '_> {
             recipe.scratch_mib.unwrap_or(0),
             count,
         )?;
-        let setup = began.elapsed();
         let start = Instant::now();
         let outcomes = self
-            .dispatch(&cases, &order, &mut lanes, scratch.as_ref())
+            .dispatch(&cases, &order, &mut lanes, scratch.as_ref(), seed.as_ref())
             .await?;
         let elapsed = start.elapsed();
         let learned = times.as_ref().is_some_and(|(_, _, v)| !v.is_empty());
@@ -151,6 +171,9 @@ impl Execution<'_, '_> {
             history.stage(key, costs, elapsed.as_millis() as u64);
         }
         let mut page = outcomes.finish(&cases, setup, elapsed, lanes.increases, learned);
+        if let Some(seed) = seed {
+            page["suite"]["fixture"] = seed.report();
+        }
         if let Some(scratch) = scratch {
             page["scratch"] = json!(scratch.backend());
         }
@@ -163,6 +186,7 @@ impl Execution<'_, '_> {
         order: &[usize],
         lanes: &mut Lanes,
         scratch: Option<&Scratch<'_>>,
+        seed: Option<&Seed>,
     ) -> Result<Outcomes> {
         let mut active = FuturesUnordered::new();
         let mut extra = Vec::new();
@@ -188,7 +212,7 @@ impl Execution<'_, '_> {
                     next += 1;
                     active.push(async move {
                         let start = Instant::now();
-                        let result = self.one(&cases[i], scratch).await;
+                        let result = self.one(&cases[i], scratch, seed).await;
                         (i, start.elapsed(), result)
                     });
                 }

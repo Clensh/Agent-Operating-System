@@ -187,6 +187,17 @@ fn stored(path: &Path) -> Result<(String, File)> {
     Ok((name, file))
 }
 
+/// Clone to an independent inode. Never hard-link mutable test data.
+pub(super) fn reflink(from: &File, dest: &File) -> bool {
+    #[cfg(target_os = "linux")]
+    return rustix::fs::ioctl_ficlone(dest, from).is_ok();
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = (from, dest);
+        false
+    }
+}
+
 pub(super) struct Artifact {
     pub bytes: u64,
     pub hash: String,
@@ -202,10 +213,7 @@ impl Artifact {
         );
         let executable = meta.mode() & 0o111 != 0;
         let mut dest = File::create_new(to)?;
-        #[cfg(target_os = "linux")]
-        let cloned = rustix::fs::ioctl_ficlone(&dest, &from).is_ok();
-        #[cfg(not(target_os = "linux"))]
-        let cloned = false;
+        let cloned = reflink(&from, &dest);
         if !cloned {
             io::copy(&mut (&mut from).take(LIMIT + 1), &mut dest)?;
         }

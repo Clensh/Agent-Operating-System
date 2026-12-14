@@ -55,6 +55,13 @@ pub(crate) fn summary(page: &Value) -> String {
                 get(suite, "discovery_ms"),
                 get(suite, "execution_ms")
             );
+            if let Some(ms) = suite["fixture"]["setup_ms"].as_u64() {
+                let _ = write!(
+                    log,
+                    "  {ms} ms fixture  {} clones",
+                    get(&suite["fixture"], "reflinks")
+                );
+            }
             if let Some(n) = suite["reported_tests"].as_u64() {
                 let _ = write!(log, "  {n} tests reported");
             }
