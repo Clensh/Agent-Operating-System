@@ -1,6 +1,6 @@
 use serde_json::{Value, json};
 use std::{
-    io::Write,
+    io::Seek,
     path::Path,
     process::{Command, Output, Stdio},
 };
@@ -10,22 +10,20 @@ fn run(cwd: &Path, args: &[&str], plan: Value) -> Output {
 }
 
 fn command(cwd: &Path, name: &str, args: &[&str], plan: Value) -> Output {
-    let mut child = Command::new(env!("CARGO_BIN_EXE_aos"))
+    // Invalid flags are rejected before the CLI reads stdin. Supply a
+    // complete plan even when the child exits before a pipe could be written.
+    let mut input = tempfile::tempfile().unwrap();
+    serde_json::to_writer(&mut input, &plan).unwrap();
+    input.rewind().unwrap();
+    Command::new(env!("CARGO_BIN_EXE_aos"))
         .current_dir(cwd)
         .arg(name)
         .args(args)
-        .stdin(Stdio::piped())
+        .stdin(Stdio::from(input))
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
-        .spawn()
-        .unwrap();
-    child
-        .stdin
-        .take()
+        .output()
         .unwrap()
-        .write_all(plan.to_string().as_bytes())
-        .unwrap();
-    child.wait_with_output().unwrap()
 }
 
 #[test]
@@ -67,7 +65,9 @@ fn preview_never_runs_commands_and_execution_respects_restrictions() {
     assert_eq!(result["waves"], json!([["a"], ["b"], ["c"]]));
     assert!(!dir.join("actual").exists());
     for args in [vec!["--plan", "--apply"], vec!["--dry-run"]] {
-        assert!(!run(dir, &args, plan.clone()).status.success());
+        let denied = run(dir, &args, plan.clone());
+        assert!(!denied.status.success());
+        assert!(String::from_utf8_lossy(&denied.stderr).contains("expected aos run"));
         assert!(!dir.join("actual").exists());
     }
     let output = run(dir, &[], plan);

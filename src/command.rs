@@ -21,7 +21,7 @@ pub(crate) struct Output {
     pub reason: String,
     pub stdout: String,
     pub stderr: String,
-    clipped: bool,
+    pub(crate) clipped: bool,
     elapsed_ms: u128,
 }
 

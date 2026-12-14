@@ -58,6 +58,28 @@ def check(home, binary, names):
             if name == "dotnet":
                 assert "C# probe passed" in result["output"], "no .NET test executed"
             print(name, "passed", result["elapsed_ms"], "ms", flush=True)
+            if name in {"node", "go", "rust"}:
+                if name == "node":
+                    for test in project.glob("*.test.js"):
+                        test.write_text(
+                            "require('node:test').skip('only test', () => {})\n"
+                        )
+                if name == "rust":
+                    (project / "src/lib.rs").write_text("pub fn value() -> u32 { 3 }\n")
+                if name == "go":
+                    (project / "url_test.go").unlink()
+                    (project / "probe.go").write_text("package probe\n")
+                empty = aos("check", name, "--expect", aos("fingerprint")["sha256"])
+                try:
+                    aos("wait", empty["id"], "60")
+                except subprocess.CalledProcessError:
+                    rejected = aos("job", empty["id"])
+                    assert rejected["state"] == "failed"
+                    assert not rejected.get("verified_sha256")
+                    assert "No passing tests" in rejected["output"], rejected["output"]
+                    print(name, "empty suite rejected", flush=True)
+                else:
+                    raise RuntimeError(f"{name} verified an empty test project")
 
 
 if __name__ == "__main__":

@@ -42,6 +42,9 @@ pub async fn execute(job: &Job, paths: &Paths, store: &Store, metrics: &Metrics)
         if !output.ok {
             return Ok(Report::new(false, log));
         }
+        if let Some(reason) = super::no_tests::rejection(job.task, &output.stdout, output.clipped) {
+            return Ok(Report::new(false, format!("{reason}\n{log}")));
+        }
     }
     if testing {
         return Ok(verification::compare(

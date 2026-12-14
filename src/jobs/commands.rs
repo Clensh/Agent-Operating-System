@@ -82,7 +82,11 @@ pub(super) fn plan(task: Task, root: &Path, slots: usize) -> Result<Vec<Command>
                 .env("npm_config_jobs", &slots);
             vec![cmd]
         }
-        Task::TestNode => vec![check(&["--test", &format!("--test-concurrency={slots}")])?],
+        Task::TestNode => vec![check(&[
+            "--test",
+            "--test-reporter=tap",
+            &format!("--test-concurrency={slots}"),
+        ])?],
         Task::TestTypescript => {
             let mut cmd = check(&[
                 "--noEmit",
