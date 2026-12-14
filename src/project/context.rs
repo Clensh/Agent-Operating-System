@@ -24,10 +24,10 @@ fn identifier(s: &str) -> bool {
 
 /// Heuristic for single-line Rust, Python, TypeScript, Go, Ruby and JVM
 /// declarations. The text is still returned so the caller can verify it.
-pub(super) fn declaration(line: &str, needle: &str) -> bool {
+pub(super) fn declaration_name(line: &str) -> Option<&str> {
     let line = line.trim_start();
     if ["//", "#", "*", "/*"].iter().any(|p| line.starts_with(p)) {
-        return false;
+        return None;
     }
     const KINDS: &[&str] = &[
         "fn",
@@ -73,40 +73,41 @@ pub(super) fn declaration(line: &str, needle: &str) -> bool {
         "partial",
     ];
     let mut tokens = line.split_whitespace();
-    let Some(kind) = tokens.find(|t| !MODS.contains(t)) else {
-        return false;
-    };
+    let kind = tokens.find(|t| !MODS.contains(t))?;
     if !KINDS.contains(&kind) {
-        return false;
+        return None;
     }
-    let Some(mut name) = tokens.next() else {
-        return false;
-    };
+    let mut name = tokens.next()?;
     if kind == "func" && name.starts_with('(') {
         if !name.ends_with(')') && !tokens.by_ref().any(|t| t.ends_with(')')) {
-            return false;
+            return None;
         }
-        let Some(n) = tokens.next() else { return false };
-        name = n;
+        name = tokens.next()?;
     }
     let name = name
-        .split(|c: char| !(c == '_' || c == '$' || c.is_alphanumeric()))
+        .split(|c: char| !super::search::word(c))
         .next()
         .unwrap_or_default();
-    identifier(name) && name.contains(needle)
+    identifier(name).then_some(name)
 }
 
-fn is_test(path: &str, stem: &str) -> bool {
+pub(super) fn declaration(line: &str, needle: &str) -> bool {
+    declaration_name(line).is_some_and(|name| name.contains(needle))
+}
+
+pub(super) fn test_path(path: &str) -> bool {
     let file = path.rsplit('/').next().unwrap_or("");
-    file.contains(stem)
-        && (path.contains("/tests/")
-            || path.starts_with("tests/")
-            || path.contains("/__tests__/")
-            || file.starts_with("test_")
-            || file.contains("_test.")
-            || file.contains(".test.")
-            || file.contains(".spec.")
-            || file.ends_with("Test.java"))
+    path.contains("/tests/")
+        || path.starts_with("tests/")
+        || path.contains("/__tests__/")
+        || path.starts_with("__tests__/")
+        || path.starts_with("test/")
+        || path.contains("/test/")
+        || file.starts_with("test_")
+        || file.contains("_test.")
+        || file.contains(".test.")
+        || file.contains(".spec.")
+        || file.ends_with("Test.java")
 }
 
 impl Index {
@@ -156,11 +157,11 @@ impl Index {
                 }
             }
         }
-        for item in self
-            .paths
-            .iter()
-            .filter(|s| s.as_str() != path && is_test(s, stem))
-        {
+        for item in self.paths.iter().filter(|s| {
+            s.as_str() != path
+                && test_path(s)
+                && s.rsplit('/').next().is_some_and(|file| file.contains(stem))
+        }) {
             if info.test_candidates.len() >= 16 {
                 info.partial = true;
                 break;

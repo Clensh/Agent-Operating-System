@@ -2,7 +2,7 @@
 
 A private workstation for running T3 Code, hosted Codex and Claude Code, Git and verification jobs on a VPS or an x86-64 PC. Start a desktop only when a task needs one. Disconnect your laptop and come back to the same work.
 
-**0.1 runs directly on Ubuntu 24.04 LTS.** It uses the host kernel, systemd and hardware drivers, sets `agent-os.target` as the default boot target and adds an independently signed release channel. The native installation preserves existing host services. The Debian image in `os/host` is a separate staging option. There is no bare-metal ISO or custom kernel in this release.
+**0.2 runs directly on Ubuntu 24.04 LTS.** It uses the host kernel, systemd and hardware drivers, sets `agent-os.target` as the default boot target and adds an independently signed release channel. The native installation preserves existing host services. The Debian image in `os/host` is a separate staging option. There is no bare-metal ISO or custom kernel in this release.
 
 ## Open your workstation
 
@@ -24,6 +24,7 @@ aos tree src
 aos find router
 aos symbols dispatch
 aos refs dispatch src
+aos trace dispatch,serve src
 aos grep 'fn dispatch'
 aos context src/protocol.rs
 aos read src/protocol.rs 10
@@ -34,9 +35,11 @@ aos worktree investigate
 aos pr
 ```
 
-`aos tree` lists a directory without loading its descendants. `aos review` reports staged and unstaged line counts separately, with explicit binary markers. An agent can pass a content hash from `file_context` to `read_excerpt` as `expected_sha256` to reject outdated context.
+`aos tree` lists a directory without loading its descendants. `aos review` reports staged and unstaged line counts separately, with explicit binary markers. An agent can pass a content hash from `file_context` or `trace_symbols` to `read_excerpt` as `expected_sha256` to reject outdated context.
 
 Use `aos refs NAME` to find whole identifiers, including declarations, mentions in comments and test code. Verify what each reference means. Restrict `refs`, `symbols` or `grep` to a directory to avoid scanning unrelated packages. To continue, pass the returned `next` token after the directory, as in `aos refs dispatch src "$next"`. Use `.` for the whole tree. A page may be empty and still have a continuation. A changed file invalidates a cursor partway through it. Restart after edits to other files. A multi-page search observes live files and skipped files remain unverified.
+
+Use `aos trace NAME[,NAME...] [DIRECTORY] [CURSOR]` before changing several related identifiers. The `trace_symbols` MCP tool accepts a `symbols` array of 1–12 distinct names. It scans files once per page and groups matches by file, with a SHA-256 digest, likely test paths and matching line counts. Each symbol includes up to eight sample lines and eight likely declaration locations. The samples contain line numbers only. Comments and strings count. Use `aos refs` or `read_excerpt` to check the code. Follow `next` with the same names in the same order and the same directory. Check `skipped` for unreadable files and `project_map.excluded` for paths removed by the inventory filter.
 
 `aos worktree` creates a sibling checkout from a specific commit. `aos pr` compares GitHub's PR head with local HEAD before and after the request. Both are explicit CLI operations. The MCP tools are read-only and local. All repositories remain standard Git working trees.
 
@@ -53,7 +56,7 @@ Use Rust 1.91 or later, Git, OpenSSH and Python 3.12 or later. Run `./scripts/te
 | Area | Source |
 | --- | --- |
 | Project inventory, search, context and Git | [src/project](src/project) |
-| Agent protocol and tool definitions | [src/protocol.rs](src/protocol.rs), [src/tools.rs](src/tools.rs) |
+| Agent protocol and tool definitions | [src/protocol.rs](src/protocol.rs), [src/tools.rs](src/tools.rs), [tool schemas](src/tools/schema.rs) |
 | Console, job queue and host sampling | [src/console](src/console), [src/jobs](src/jobs), [src/system](src/system) |
 | Web client and Mac launcher | [web](web), [client/mac](client/mac) |
 | Native host, services and release manager | [os/native](os/native), [os/runtime](os/runtime), [os/update](os/update) |

@@ -59,37 +59,59 @@ pub fn visible_path(path: &str) -> bool {
         })
 }
 
-/// Resolve each path component through the open parent. A symlink swap between
-/// listing and reading cannot redirect the reader outside this directory.
+/// Keep the entire lookup relative to an open root. Linux resolves the path
+/// in one syscall. On older kernels, walk one no-follow descriptor at a time.
+/// Never retry a rejected path with different resolution rules.
 pub(super) fn open_relative(root: &File, path: &str, directory: bool) -> Result<File> {
     ensure!(visible_path(path), "path excluded");
+    let mut flags = OFlags::RDONLY | OFlags::CLOEXEC | OFlags::NOFOLLOW | OFlags::NONBLOCK;
+    if directory {
+        flags |= OFlags::DIRECTORY;
+    }
+    #[cfg(target_os = "linux")]
+    {
+        use rustix::fs::{ResolveFlags as R, openat2};
+        let resolve = R::BENEATH | R::NO_SYMLINKS | R::NO_MAGICLINKS;
+        match openat2(root, path, flags, Mode::empty(), resolve) {
+            Ok(fd) => return Ok(File::from(fd)),
+            Err(rustix::io::Errno::NOSYS) => {}
+            Err(e) => return Err(e.into()),
+        }
+    }
     let mut parent = None;
     let mut parts = path.split('/').peekable();
     while let Some(name) = parts.next() {
-        let mut flags = OFlags::RDONLY | OFlags::CLOEXEC | OFlags::NOFOLLOW | OFlags::NONBLOCK;
-        if directory || parts.peek().is_some() {
-            flags |= OFlags::DIRECTORY;
-        }
-        let fd = openat(parent.as_ref().unwrap_or(root), name, flags, Mode::empty())?;
+        let mode = if parts.peek().is_some() {
+            flags | OFlags::DIRECTORY
+        } else {
+            flags
+        };
+        let fd = openat(parent.as_ref().unwrap_or(root), name, mode, Mode::empty())?;
         parent = Some(File::from(fd));
     }
     Ok(parent.expect("validated nonempty path"))
 }
 
-pub fn read_text(root: &File, path: &str) -> Result<String> {
+pub(super) fn read_into(root: &File, path: &str, bytes: &mut Vec<u8>) -> Result<()> {
+    bytes.clear();
     let file = open_relative(root, path, false)?;
     let meta = file.metadata()?;
     ensure!(
         meta.is_file() && meta.len() <= MAX_FILE_BYTES as u64,
         "not a small regular file"
     );
-    let mut bytes = Vec::with_capacity(meta.len() as usize);
-    file.take((MAX_FILE_BYTES + 1) as u64)
-        .read_to_end(&mut bytes)?;
+    bytes.reserve(meta.len() as usize + 1);
+    file.take((MAX_FILE_BYTES + 1) as u64).read_to_end(bytes)?;
     ensure!(
         bytes.len() <= MAX_FILE_BYTES && !bytes.contains(&0),
         "binary or oversized file"
     );
+    Ok(())
+}
+
+pub fn read_text(root: &File, path: &str) -> Result<String> {
+    let mut bytes = Vec::new();
+    read_into(root, path, &mut bytes)?;
     Ok(String::from_utf8(bytes)?)
 }
 

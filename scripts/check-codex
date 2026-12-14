@@ -118,7 +118,12 @@ with tempfile.TemporaryDirectory(prefix=".aos-test-", dir=Path.home()) as tmp:
                 "project_map" in tools,
                 flush=True,
             )
-            assert {"project_map", "find_symbols", "find_references"} <= tools.keys()
+            assert {
+                "project_map",
+                "find_symbols",
+                "find_references",
+                "trace_symbols",
+            } <= tools.keys()
 
             def call(number, name, **args):
                 response = ask(
@@ -139,6 +144,12 @@ with tempfile.TemporaryDirectory(prefix=".aos-test-", dir=Path.home()) as tmp:
             assert refs["results"][0]["line"] == 1
             more = call(103, "find_references", **query, cursor=refs["next"])
             assert more["results"][0]["line"] == 2 and not more["truncated"]
+            trace = call(104, "trace_symbols", symbols=[query["query"], "demo"], directory="src")
+            (row,) = trace["results"]
+            assert row["symbols"]["demo"]["declarations"] == [2]
+            assert row["symbols"][query["query"]]["lines"] == [1, 2]
+            content = call(105, "read_excerpt", path=row["path"], expected_sha256=row["sha256"])
+            assert len(content["lines"]) == 2
             print("Harness tool invocation verified. No hosted turn started.", flush=True)
         finally:
             p.terminate()

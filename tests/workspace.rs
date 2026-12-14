@@ -17,7 +17,23 @@ fn live_index_reconciles_nested_renames_and_ignore_changes_without_waiting() {
     git(root, &["init", "-q"]);
     fs::create_dir_all(root.join("src/nested")).unwrap();
     fs::write(root.join("src/nested/a.rs"), "a").unwrap();
+    fs::write(root.join(".gitignore"), "out/\n").unwrap();
     let mut tools = Toolset::new(root.to_owned());
+    let first = tools.call("project_map", &serde_json::json!({})).unwrap();
+    fs::write(root.join("src/nested/a.rs"), "edited").unwrap();
+    assert_eq!(
+        tools
+            .call(
+                "read_excerpt",
+                &serde_json::json!({"path":"src/nested/a.rs"})
+            )
+            .unwrap()["lines"],
+        serde_json::json!(["edited"])
+    );
+    assert_eq!(
+        first,
+        tools.call("project_map", &serde_json::json!({})).unwrap()
+    );
     let mut matches = || {
         tools
             .call("find_files", &serde_json::json!({"query":".rs"}))
@@ -30,6 +46,11 @@ fn live_index_reconciles_nested_renames_and_ignore_changes_without_waiting() {
     fs::write(root.join(".gitignore"), "*.rs\n").unwrap();
     assert_eq!(matches(), serde_json::json!([]));
     fs::write(root.join(".gitignore"), "").unwrap();
+    assert_eq!(matches(), serde_json::json!(["src/nested/b.rs"]));
+    fs::create_dir_all(root.join(".git/info")).unwrap();
+    fs::write(root.join(".git/info/exclude"), "*.rs\n").unwrap();
+    assert_eq!(matches(), serde_json::json!([]));
+    fs::write(root.join(".git/info/exclude"), "").unwrap();
     assert_eq!(matches(), serde_json::json!(["src/nested/b.rs"]));
 }
 

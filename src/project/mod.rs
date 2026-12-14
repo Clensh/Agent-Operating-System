@@ -8,7 +8,9 @@ mod history;
 mod index;
 mod names;
 mod process;
+mod scan;
 mod search;
+mod trace;
 mod tree;
 pub(crate) mod watch;
 
@@ -18,6 +20,7 @@ pub use git::{Changes, Git, VersionControl};
 pub use index::{Index, ProjectMap};
 pub use search::{Hits, Line, Search};
 use std::path::{Path, PathBuf};
+pub use trace::{MAX_FILES as TRACE_FILES, MAX_SYMBOLS as TRACE_SYMBOLS, Trace};
 
 use anyhow::{Result, ensure};
 

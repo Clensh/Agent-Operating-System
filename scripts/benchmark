@@ -14,6 +14,8 @@ import tempfile
 import time
 from pathlib import Path
 
+SYMBOLS = ["last_declaration", "verify_change", "open_workspace", "rebuild_map"]
+
 
 def fixture(root, count, materialize):
     def git(*args, data=b""):
@@ -24,7 +26,7 @@ def fixture(root, count, materialize):
     git("init", "-q", "-b", "main")
     body = b"pub fn example() { let level = 1; }\n"
     oid = git("hash-object", "-w", "--stdin", data=body).strip().decode()
-    tail = body + b"pub fn last_declaration() {}\n"
+    tail = body + b"".join(f"pub fn {name}() {{}}\n".encode() for name in SYMBOLS)
     last_oid = git("hash-object", "-w", "--stdin", data=tail).strip().decode()
 
     def entry(i):
@@ -39,7 +41,7 @@ def fixture(root, count, materialize):
     git("update-index", "-z", "--index-info", data=b"".join(entry(i) for i in range(count)))
 
 
-def bench(root, binary, n, materialize):
+def bench(root, binary, n, materialize, *, trace):
     with subprocess.Popen(
         [binary, "mcp"], cwd=root, stdin=subprocess.PIPE, stdout=subprocess.PIPE
     ) as process:
@@ -77,6 +79,7 @@ def bench(root, binary, n, materialize):
             }
 
         report = {
+            "binary": str(binary),
             "tracked_paths": n,
             "materialized": materialize,
             "first_map_ms": round(cold, 3),
@@ -89,21 +92,49 @@ def bench(root, binary, n, materialize):
             query = {"query": "last_declaration"}
             scoped = {**query, "directory": f"packages/lib{(n - 1) // 1000:03d}"}
             report["scoped_last_reference"] = measure("find_references", scoped)
-            scanned = requests = 0
-            total = 0.0
-            while True:
-                t, result = call("find_references", query)
-                assert result["skipped"] == 0 and result["scanned"] > 0
-                scanned += result["scanned"]
-                requests += 1
-                total += t
-                if not result["truncated"]:
-                    assert result["results"][0]["path"].endswith(f"module_{n - 1:06d}.rs")
-                    break
-                assert scanned < n and not result["results"]
-                query["cursor"] = result["next"]
-            assert scanned == n
-            report["full_last_reference"] = {"pages": requests, "total_ms": round(total, 3)}
+
+            def scan(tool, args):
+                scanned = pages = 0
+                total = 0.0
+                while True:
+                    t, result = call(tool, args)
+                    assert result["skipped"] == 0 and result["scanned"] > 0
+                    scanned += result["scanned"]
+                    pages += 1
+                    total += t
+                    if not result["truncated"]:
+                        (row,) = result["results"]
+                        assert row["path"].endswith(f"module_{n - 1:06d}.rs")
+                        if tool == "trace_symbols":
+                            assert set(row["symbols"]) == set(SYMBOLS)
+                        break
+                    assert scanned < n and not result["results"]
+                    args["cursor"] = result["next"]
+                assert scanned == n
+                return {"pages": pages, "total_ms": round(total, 3)}
+
+            refs = [scan("find_references", {"query": name}) for name in SYMBOLS]
+            report["full_last_reference"] = refs[0]
+            report["four_separate_ms"] = round(sum(s["total_ms"] for s in refs), 3)
+            if trace:
+                report["four_together"] = scan("trace_symbols", {"symbols": SYMBOLS})
+            # Edit an existing file in place. A warm path-only map can remain
+            # valid while source reads must immediately reflect the new text.
+            path = "packages/lib000/src/module_000000.rs"
+            original = (root / path).read_bytes()
+            try:
+                edits = []
+                for i in range(7):
+                    body = f"// change {i}"
+                    (root / path).write_text(body)
+                    elapsed, info = call("project_map", {})
+                    assert info["files"] == n
+                    edits.append(elapsed)
+                    _, excerpt = call("read_excerpt", {"path": path})
+                    assert excerpt["lines"] == [body]
+                report["map_after_edit_p50_ms"] = round(statistics.median(edits), 3)
+            finally:
+                (root / path).write_bytes(original)
         process.stdin.close()
         assert process.wait(timeout=3) == 0
         print(json.dumps(report, indent=2))
@@ -114,9 +145,12 @@ if __name__ == "__main__":
     parser.add_argument("--paths", type=int, default=100000)
     parser.add_argument("--materialize", action="store_true")
     parser.add_argument("--binary", default="aos")
+    parser.add_argument("--baseline", help="also measure an older release on the same files")
     args = parser.parse_args()
     if not 1 <= args.paths <= 250000:
         parser.error("path count must be between 1 and 250000")
     with tempfile.TemporaryDirectory() as folder:
         fixture(Path(folder), args.paths, args.materialize)
-        bench(Path(folder), args.binary, args.paths, args.materialize)
+        if args.baseline:
+            bench(Path(folder), args.baseline, args.paths, args.materialize, trace=False)
+        bench(Path(folder), args.binary, args.paths, args.materialize, trace=True)

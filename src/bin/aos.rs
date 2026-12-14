@@ -30,6 +30,18 @@ fn main() -> Result<()> {
                 json!({"query":args.next(),"directory":args.next(),"cursor":args.next()}),
             )
         }
+        "trace" => {
+            let names = args
+                .next()
+                .context("expected comma-separated identifiers")?;
+            (
+                "trace_symbols",
+                json!({
+                    "symbols": names.split(',').collect::<Vec<_>>(),
+                    "directory":args.next(), "cursor":args.next()
+                }),
+            )
+        }
         "context" => ("file_context", json!({"path":args.next()})),
         "history" => ("git_history", json!({"path":args.next()})),
         "git" => ("git_state", json!({})),
@@ -73,7 +85,7 @@ fn main() -> Result<()> {
         }
         "-h" | "--help" | "help" => {
             println!(
-                "Agent OS {VERSION} · run from a Git working directory\n  aos map\n  aos tree [DIRECTORY] [CURSOR]\n  aos find TEXT\n  aos grep TEXT [DIRECTORY] [CURSOR]\n  aos read PATH [FIRST_LINE]\n  aos symbols NAME [DIRECTORY] [CURSOR]\n  aos refs NAME [DIRECTORY] [CURSOR]\n  aos context PATH\n  aos history [PATH]\n  aos git\n  aos review\n  aos worktree NAME\n  aos pr\n  aos mcp"
+                "Agent OS {VERSION} · run from a Git working directory\n  aos map\n  aos tree [DIRECTORY] [CURSOR]\n  aos find TEXT\n  aos grep TEXT [DIRECTORY] [CURSOR]\n  aos read PATH [FIRST_LINE]\n  aos symbols NAME [DIRECTORY] [CURSOR]\n  aos refs NAME [DIRECTORY] [CURSOR]\n  aos trace NAME[,NAME...] [DIRECTORY] [CURSOR]\n  aos context PATH\n  aos history [PATH]\n  aos git\n  aos review\n  aos worktree NAME\n  aos pr\n  aos mcp"
             );
             return Ok(());
         }
