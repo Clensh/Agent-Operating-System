@@ -141,7 +141,7 @@ pub(crate) fn read_data(root: &File, path: &str, bytes: &mut Vec<u8>) -> Result<
 
 pub(super) fn read_into(root: &File, path: &str, bytes: &mut Vec<u8>) -> Result<()> {
     read_data(root, path, bytes)?;
-    ensure!(!bytes.contains(&0), "binary file");
+    ensure!(memchr::memchr(0, bytes).is_none(), "binary file");
     Ok(())
 }
 

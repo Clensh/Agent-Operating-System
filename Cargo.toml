@@ -31,6 +31,11 @@ tower = { version = "0.5", features = ["util"] }
 [profile.dev]
 debug = 0
 
+# The test profile inherits this. Keep checks and debug assertions on while
+# letting the byte search used by the index and Git parser use optimized SIMD.
+[profile.dev.package.memchr]
+opt-level = 3
+
 [profile.release]
 codegen-units = 8
 lto = "thin"
