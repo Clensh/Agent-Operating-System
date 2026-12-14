@@ -2,6 +2,12 @@
 
 Measured on 14 December 2026 on a small VPS shared with existing applications. These are engineering measurements for a particular build. They do not predict model latency, hosted token throughput or performance on another machine.
 
+## CI and agent checks in 0.7.3
+
+The Linux build passed 132 Rust and 42 Python tests. The Mac passed 128 Rust and 42 Python tests. Both passed strict Clippy. We verified the same 174 Linux names in 192 timed runs over three comparisons. [The report](benchmarks/0.7.3.md) separates the effect of storage from the effect of changing concurrent group limits.
+
+A failure during the first storage control exposed stale ignore rules. After the fix, warm project queries matched Git through writes, truncations and delayed closes on ext4, Btrfs and tmpfs. The seven Linux workspace tests passed 500 times with six test threads. Tests checked both correct visibility after an ignore change and continued use of the index after a guarded file exchange.
+
 ## CI and agent checks in 0.7.2
 
 The VPS passed 131 Rust and 42 Python tests. The Mac passed its 128 Rust and 42 Python tests. Both Rust targets passed strict Clippy. The [runner check](../scripts/check-runners) tested all 19 runners through the ordinary queue, the CI pipeline and independent groups. Every group used tmpfs. The negative checks caught empty Rust and Go suites, a skipped-only Node suite and a cached Zig result.

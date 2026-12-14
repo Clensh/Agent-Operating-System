@@ -2,6 +2,12 @@
 
 Agent OS runs on Ubuntu 24.04 LTS. The useful comparison is how quickly a specific job finishes on the same machine. Agent OS can schedule independent work, shorten a dependency chain's idle time, share file reads and move a build into review time. It cannot change a provider's response time or the CPU's peak throughput.
 
+## Agent OS 0.7.3 execution and project search
+
+All 174 checks took **3.83 s directly and 2.10 s using adaptive groups and private RAM scratch** on two vCPUs. The second setup used 14.6% less CPU time. When every strategy used RAM, the fixed pool took 2.10 s and the adaptive setup took 2.07 s. In a separate experiment that changed only adaptive overlap within Agent OS, it saved a median of 44 ms across 32 pairs and used 1.5% more CPU time.
+
+A delayed file close during a replacement could cause a second scan of an entire checkout. On 10,000 files on Btrfs, the median lookup immediately after that sequence fell from 19–20 ms to 0.41–0.46 ms. An ordinary guarded edit including its read and lookup still took about 28 ms. The [matched workloads and measurements](benchmarks/0.7.3.md) include all 16 rounds per execution strategy and 36 pairs per file event pattern.
+
 ## Agent OS 0.7.2 execution and feedback
 
 On two vCPUs, all 173 tests took **3.75 s directly, 2.89 s in a fixed pool and 1.79 s with adaptive grouping and RAM scratch**. The last strategy used 25.2% less CPU time than direct execution. Compilation was outside the timed interval. With RAM scratch, 0.7.2 beat 0.7.1 in eight of twelve rounds. With disk-backed temporary data, 0.7.1 won eight of twelve. Adaptive scheduling alone split the wins evenly with the fixed pool on disk.
