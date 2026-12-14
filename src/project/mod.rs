@@ -1,0 +1,38 @@
+//! Workspace operations always start at a single canonical project root.
+mod checkout;
+mod context;
+mod files;
+mod git;
+mod history;
+mod index;
+mod names;
+mod search;
+
+pub use checkout::{pull_request, worktree};
+pub use files::{read_text, visible_path};
+pub use git::{Changes, Git, VersionControl};
+pub use index::{Index, ProjectMap};
+pub use search::{Hits, Line};
+use std::path::{Path, PathBuf};
+
+use anyhow::{Result, ensure};
+
+/// Web clients choose a single, already present project by name. Never interpret
+/// a URL segment as a root, a Git option or a relative traversal.
+pub fn resolve(parent: &Path, name: &str) -> Result<PathBuf> {
+    ensure!(
+        !name.is_empty()
+            && !name.starts_with(['.', '-'])
+            && !name.contains(['/', '\\'])
+            && !name.chars().any(char::is_control),
+        "invalid project name"
+    );
+    let parent = parent.canonicalize()?;
+    let root = parent.join(name);
+    ensure!(
+        root.symlink_metadata()?.file_type().is_dir()
+            && root.canonicalize()?.parent() == Some(&parent),
+        "not a project directory"
+    );
+    Ok(root)
+}

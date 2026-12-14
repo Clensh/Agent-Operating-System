@@ -1,0 +1,75 @@
+#!/usr/bin/python3 -I
+"""Agent OS release manager. Only trusted, root-installed entry points run."""
+from __future__ import annotations
+
+import argparse
+import fcntl
+import os
+from pathlib import Path
+import sys
+import tempfile
+
+sys.path.insert(0,str(Path(__file__).resolve().parent))
+import activate
+import idle
+import stage
+from common import DATA, DRAIN, PENDING, TRANSACTION, load, report
+
+
+def command(op: str, directory: Path | None) -> None:
+    if TRANSACTION.exists():
+        activate.recover()
+        return
+    if op == "recover":
+        if DRAIN.exists():
+            idle.reset()
+        return
+    if op in ("check", "bootstrap", "stage"):
+        if directory is not None:
+            stage.stage(directory.resolve())
+        else:
+            if op!="check":
+                raise ValueError("a local signed bundle is required")
+            with tempfile.TemporaryDirectory(dir=DATA) as work:
+                stage.stage(Path(work),remote=True)
+        if op == "bootstrap":
+            activate.apply(initial=True)
+        if op != "check":
+            return
+    if PENDING.exists():
+        activate.apply()
+    elif idle.needs_reboot():
+        activate.reboot()
+    elif DRAIN.exists():
+        idle.reset()
+        report("Active","No further maintenance required.")
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("op", choices=("bootstrap","stage","check","maintain","recover"))
+    parser.add_argument("directory", nargs="?", type=Path)
+    args = parser.parse_args()
+    if os.geteuid()!=0 or os.uname().machine!="x86_64":
+        sys.exit("Agent OS updates require root on a supported x86-64 host.")
+    os.umask(0o022)
+    DATA.mkdir(mode=0o700,parents=True,exist_ok=True)
+    with (DATA/"lock").open("a") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return
+        try:
+            command(args.op,args.directory)
+        except Exception as exc:
+            if TRANSACTION.exists():
+                report("Recovery required","Activation stopped. Retrying recovery.")
+            elif not (DATA / f"failed-{load(stage.LEDGER).get('sequence')}").exists():
+                idle.reset()
+                report("Update delayed","Unable to verify or install this release. Check the update journal.")
+            print(f"Agent OS {args.op} failed ({type(exc).__name__})",file=sys.stderr)
+            raise
+
+
+if __name__=="__main__":
+    main()

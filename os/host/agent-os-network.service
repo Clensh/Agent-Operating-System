@@ -1,0 +1,14 @@
+[Unit]
+Description=Private Agent OS outbound network
+BindsTo=agent-os.service
+PartOf=agent-os.service
+After=agent-os.service network.target
+
+[Service]
+PrivateMounts=yes
+ExecStart=/usr/local/lib/agent-os/network
+Restart=on-failure
+RestartSec=5s
+NoNewPrivileges=yes
+IPAddressDeny=169.254.0.0/16 10.0.0.0/8 172.16.0.0/12 192.168.0.0/16
+MemoryMax=96M

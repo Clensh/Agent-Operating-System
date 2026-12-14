@@ -1,0 +1,9 @@
+#!/bin/bash
+set -euo pipefail
+leader=$(machinectl show agentos --property=Leader --value)
+[[ $leader =~ ^[0-9]+$ && $leader -gt 1 ]]
+# The tap must be in the guest only. Do not edit host routing or Docker rules.
+[[ $(readlink "/proc/$leader/ns/net") != "$(readlink /proc/1/ns/net)" ]]
+# Sandbox unmounts must never propagate into the host namespace.
+exec /usr/bin/unshare --mount --propagation private -- /usr/bin/slirp4netns --configure --disable-host-loopback \
+    --enable-sandbox --enable-seccomp --netns-type=path "/proc/$leader/ns/net" aos0

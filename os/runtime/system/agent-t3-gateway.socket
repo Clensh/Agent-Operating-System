@@ -1,0 +1,9 @@
+[Unit]
+Description=Private T3 forwarding endpoint
+PartOf=agent-os.target
+
+[Socket]
+ListenStream=/run/agent-os-link/t3.sock
+SocketMode=0660
+SocketGroup=aos-connect
+RemoveOnStop=yes

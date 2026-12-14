@@ -1,0 +1,11 @@
+#!/bin/bash
+set -euo pipefail
+cd "$(dirname "$0")"
+mountpoint -q /var/lib/agent-os-host/volume
+test -x /var/lib/agent-os-host/volume/system/sbin/init
+install -d -m 0755 /usr/local/lib/agent-os
+install -m 0755 network /usr/local/lib/agent-os/
+install -m 0644 agent-os*.service /etc/systemd/system/
+systemctl daemon-reload
+systemd-analyze verify agent-os.service agent-os-network.service
+systemctl start agent-os.service

@@ -1,0 +1,15 @@
+[Unit]
+Description=Agent OS private workload network
+Before=agent-egress.service
+
+[Service]
+Type=exec
+ExecStart=/usr/bin/sleep infinity
+PrivateNetwork=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateDevices=yes
+NoNewPrivileges=yes
+DynamicUser=yes
+Restart=on-failure
+RestartSec=3

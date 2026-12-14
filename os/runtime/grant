@@ -1,0 +1,13 @@
+#!/usr/bin/python3 -I
+"""Called only by the restricted SSH account. No arguments or environment input."""
+from base64 import urlsafe_b64encode
+import hashlib
+import hmac
+from pathlib import Path
+import secrets
+import time
+
+key = Path("/etc/agent-os/access").read_bytes()
+body = f"grant.{int(time.time()) + 60}.{secrets.token_hex(16)}"
+mac = hmac.new(key, body.encode("ascii"), hashlib.sha256).digest()
+print(body + "." + urlsafe_b64encode(mac).decode("ascii").rstrip("="))

@@ -1,0 +1,4 @@
+#!/bin/bash
+set -euo pipefail
+cd "$(dirname "$0")/../.."
+docker build --pull=false --progress=plain -t agent-os-base:trixie -f os/Dockerfile os/

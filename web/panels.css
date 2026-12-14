@@ -1,0 +1,80 @@
+.section-title {
+  display:flex; align-items:center; justify-content:space-between; gap:12px;
+  padding-bottom:15px; border-bottom:1px solid var(--line); min-height:26px;
+}
+.section-title:not(:first-child) { margin-top:32px }
+.section-title a { font-size:14px; font-weight:550; color:var(--green); display:inline-flex; align-items:center; gap:6px; white-space:nowrap }
+.section-title a:hover { text-decoration:underline }
+.section-title .icon { width:16px }
+button.data-row {
+  width:100%; min-height:76px; padding:14px 4px; background:none; border:none; border-radius:0;
+  border-bottom:1px solid var(--line); display:flex; gap:14px; justify-content:flex-start; text-align:left;
+}
+button.data-row:hover:not(:disabled),button.data-row[aria-pressed=true] { border-color:var(--line); background:#eef4f2 }
+.data-row .datum { min-width:0; flex:1 }
+.data-row b { font-size:15px; font-weight:580; display:block; white-space:nowrap; overflow:hidden; text-overflow:ellipsis }
+.data-row small { margin-top:3px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis }
+.data-row small .icon { display:inline-block; width:14px; height:14px; vertical-align:middle; margin-right:4px }
+.data-row small span { margin:0 3px }
+.folder { flex:none; display:grid; place-items:center; width:39px; height:39px; color:var(--green); background:#e2f2eb; border-radius:10px }
+.folder .icon { height:21px; width:21px }
+.project>.icon { color:var(--muted); margin-right:6px }
+.job .status { display:flex; padding:6px 1px }
+.status .icon { width:22px; height:22px }
+.job .trail { text-align:right; flex:none }
+.state { text-transform:capitalize; font-size:13px; font-weight:580 }
+.passed { color:var(--green) }
+.failed,.interrupted { color:#a83231 }
+.stopping,.cancelled,.queued { color:var(--warn) }
+.running { color:#4845b0 }
+.empty,.blank { padding:24px 0; font-size:14px; color:var(--muted) }
+.blank { padding:30px 0; text-align:center }
+.blank>.icon { width:24px; height:24px }
+.blank p { margin:5px auto; color:var(--ink); font-weight:600 }
+.blank a { text-decoration:underline; color:var(--green) }
+dl { display:grid; grid-template-columns: minmax(100px,.8fr) minmax(0,1.3fr); gap:12px; margin:18px 0; font-size:14px }
+dt { color:var(--muted) }
+dd { font-weight:550; text-align:right; overflow-wrap:anywhere }
+.connection { padding:16px 0; display:flex; align-items:center; justify-content:space-between; border-bottom:1px solid var(--line); gap:8px; color:var(--muted); font-size:13px }
+.connection b { color:var(--ink); font-size:15px; margin-right:5px }
+.connection code { display:block; margin-top:4px }
+#provider-list { margin-bottom:18px }
+#updates>.subtle { margin-top:16px }
+.git-state { margin:18px 0 7px; display:flex; align-items:center; gap:12px; justify-content:space-between; overflow-wrap:anywhere }
+.git-state .icon { width:17px; vertical-align:middle; margin-right:6px;color:var(--green) }
+.counts { padding:8px 0; font-size:14px }
+.counts li { list-style:none; display:flex; justify-content:space-between; gap:12px; padding:6px 0; overflow-wrap:anywhere }
+.counts li b { color:var(--muted) }
+summary { color:var(--green); font-weight:550; cursor:pointer; padding:10px 0; font-size:14px }
+#submit-job { margin-top:24px; border-top:1px solid var(--line); padding-top:20px }
+#submit-job label { font-size:16px; font-weight:600; display:block; margin-bottom:12px }
+#submit-job small { margin-top:10px }
+.inline,.search { display:flex; align-items:center; gap:8px }
+.inline select { flex:1 }
+.search { margin:20px 0 10px }
+.search input { flex:1; padding-inline:11px }
+.search button { padding:0 12px }
+.file-list { margin-top:16px; max-height:430px; overflow:auto }
+.file-list button {
+  justify-content:flex-start; flex-direction:column; align-items:flex-start; text-align:left; height:auto;
+  width:100%; border:none; border-bottom:1px solid var(--line); border-radius:0; padding:10px 6px;
+  color:var(--green); background:none; gap:3px; font-size:14px; overflow-wrap:anywhere;
+}
+.file-list code { font-size:12px; color:var(--muted); white-space:pre-wrap }
+#excerpt h3 { margin-top:24px; overflow-wrap:anywhere }
+.desktop-intro { max-width:540px; margin: 8vh auto 0; text-align:center }
+.desktop-intro h2 { font-size:24px; margin-bottom:10px }
+.desktop-intro .actions { justify-content:center; margin-top:24px }
+.screen { aspect-ratio:16/8; display:grid; place-items:center; background:var(--night); color:var(--mint); border-radius:14px; margin-bottom:26px }
+.screen svg { width:70px; height:70px; stroke-width:1 }
+@media(max-width:510px) {
+  button.data-row { gap:10px; padding-inline:2px }
+  .job small { font-size:12px }
+  .data-row b { font-size:14px }
+  .search { gap:5px }
+  .search select { padding:0 6px; max-width:28%; font-size:14px }
+  .search input { width:0 }
+  .desktop-intro { margin-top:24px }
+  .section-title { gap:6px }
+  .section-title h2 { font-size:18px }
+}

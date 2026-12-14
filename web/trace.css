@@ -1,0 +1,69 @@
+.instrument {
+  background: white; border-radius: 15px; border: 1px solid var(--line);
+  display: grid; grid-template-columns: minmax(0,1fr) clamp(215px,22vw,298px);
+}
+.scope { padding: 24px 28px 22px; min-width: 0 }
+.scope .section-title { border: none; margin-bottom: 26px; padding-bottom: 0 }
+.timeframe { color:var(--muted); font-size:13px }
+.plot { display:flex; height:clamp(148px,21vh,224px); gap:11px; margin:0 0 38px; color:var(--trace) }
+.plot.memory { color:var(--violet) }
+#axis,.time-axis { display:flex; justify-content:space-between; color:var(--muted); font-size:12px }
+#axis { flex-direction:column; align-items:end; margin: -9px 0; width:32px }
+.paper {
+  position:relative; flex:1; cursor:crosshair; min-width:0;
+  background-image: linear-gradient(var(--line) 1px, transparent 1px),linear-gradient(90deg, #ecf1f2 1px, transparent 1px);
+  background-size:100% 25%,8.33333% 100%;
+  border-bottom: 1px solid var(--line);
+}
+.time-axis { position:absolute; inset:calc(100% + 10px) 0 auto }
+#wave { display:block; width:100%; height:100%; overflow:visible; animation:trace-in .65s var(--ease) backwards }
+@keyframes trace-in { from { clip-path:inset(0 100% 0 0) } to { clip-path:inset(0 0 0 0) } }
+#tip-line { position:absolute; top:0; height:100%; width:1px; background:currentColor; pointer-events:none }
+#tip { position:absolute; top:6px; background:var(--night); color:white; white-space:nowrap; padding:6px 9px; border-radius:5px; font-size:12px; pointer-events:none }
+.flow { display:flex; gap:26px; align-items:center; font-size:13px; color:var(--muted); padding-top:12px }
+.flow b { margin-left:5px; color:var(--ink) }
+.readings { border-left:1px solid var(--line); padding:18px 19px; display:flex; flex-direction:column; justify-content:space-evenly; gap:5px }
+.readings .reading { text-align:left; display:block; height:auto; width:100%; font-weight:550; border:1px solid transparent; border-radius:10px; padding:13px 15px; color:var(--ink) }
+.reading>span { display:flex; align-items:center; gap:8px; font-size:14px }
+.reading>span i { width:9px; height:9px; border-radius:3px; background:var(--trace) }
+.reading[data-metric="memory"] i { background:var(--violet) }
+.reading strong { margin-left:auto; font-size:22px; font-weight:630; letter-spacing:-.03em; line-height:1.2 }
+.readings button.reading[aria-pressed=true] { background:var(--wash); border-color:transparent }
+.readings button.reading[data-metric="memory"][aria-pressed=true] { background:#f0edff }
+.readings button.reading:hover:not(:disabled), .readings a.reading:hover { border-color:var(--line); background:var(--paper) }
+.reading small { margin-top:6px; font-size:13px }
+.disk progress { display:block; margin-top:10px; width:100%; height:5px; accent-color:var(--muted); border:none; background:#e4ebed; border-radius:4px; appearance:none }
+.disk progress::-webkit-progress-bar { background-color:#e4ebed; border-radius:4px }
+.disk progress::-webkit-progress-value { background:var(--muted); border-radius:4px }
+@media(max-width:1060px) {
+  .scope { padding:22px 18px }
+  .readings { padding:12px }
+  .readings .reading { padding:10px }
+}
+@media(max-width:920px) {
+  .instrument { grid-template-columns:1fr }
+  .scope { padding:20px }
+  .readings { border-left:none; border-top:1px solid var(--line); display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); padding:12px }
+  .reading strong { font-size:18px }
+  .reading>span { font-size:13px; flex-wrap:wrap; gap:4px }
+  .reading small { font-size:12px }
+}
+@media(max-width:570px) {
+  .scope { padding:18px 14px }
+  .scope .section-title { margin-bottom:23px }
+  .timeframe { font-size:12px }
+  .plot { height:144px; gap:6px }
+  #axis { width:28px }
+  .flow { gap:16px; font-size:12px; padding-top:8px }
+  .flow b { margin-left:2px }
+  .readings { grid-template-columns:repeat(2,minmax(0,1fr)); padding:10px 8px 8px; gap:4px }
+  .readings .reading { padding:8px }
+  .reading>span { font-size:12px }
+  .reading>span i { width:7px; height:7px; border-radius:2px }
+  .reading small { font-size:12px; margin-top:4px }
+  .reading.disk { grid-column:1/-1; display:grid; grid-template-columns:auto 1fr; gap:8px; align-items:center }
+  .reading.disk progress { grid-column:1/-1; grid-row:2; margin-top:0 }
+  .reading.disk small { margin:0; text-align:right }
+  .reading.disk strong { font-size:13px; margin-left:4px }
+  .ledger { margin-top:24px }
+}

@@ -1,0 +1,46 @@
+#!/bin/bash
+# Add the agent account and its dedicated data mount. Safe to run again on a
+# provisioned machine. Never adopt an existing account or nonempty home.
+set -euo pipefail
+umask 022
+cd "$(dirname "$0")"
+base=/var/lib/agent-os-host
+config=/etc/agent-os
+install -d -m 0755 "$config" /opt/agent-os/releases /opt/agent-os/tools /usr/local/lib/agent-os
+if ! [[ -e "$config/owner" ]]; then
+    if id agent &>/dev/null || [[ -e /home/agent || -L /home/agent ]]; then
+        echo 'A user or directory named agent is already present. Refusing to replace it.' >&2
+        exit 1
+    fi
+    useradd --no-create-home --user-group --home-dir /home/agent --shell /bin/bash agent
+    id -u agent > "$config/owner"
+fi
+[[ $(id -u agent) = "$(cat "$config/owner")" && $(id -gn agent) == agent ]]
+unit=$(systemd-escape --path --suffix=mount "$base/volume")
+systemctl start "$unit"
+mountpoint -q "$base/volume"
+if [[ ! -e $base/volume/workspace ]]; then
+    btrfs subvolume create "$base/volume/workspace"
+    chmod 0700 "$base/volume/workspace"
+    chown agent:agent "$base/volume/workspace"
+fi
+install -m 0644 system/* /etc/systemd/system/
+install -m 0755 egress /usr/local/lib/agent-os/
+printf 'nameserver 10.0.2.3\noptions timeout:2 attempts:3\n' >"$config/resolv.conf"
+for unit in console worker desktop initialize t3 t3-gateway; do
+    dropin="/etc/systemd/system/agent-$unit.service.d"
+    install -d -m 0755 "$dropin"
+    install -m 0644 network.conf "$dropin/20-network.conf"
+    if [[ $unit != t3-gateway ]]; then install -m 0644 isolation.conf "$dropin/30-files.conf"; fi
+done
+mkdir -p /etc/systemd/system/agent-egress.service.d
+{
+    echo '[Service]'
+    ip -o -4 addr show scope global | awk '{split($4,addr,"/"); print "IPAddressDeny=" addr[1] "/32"}'
+} >/etc/systemd/system/agent-egress.service.d/10-local-addresses.conf
+systemctl daemon-reload
+systemd-analyze verify agent-egress.service agent-fabric.service home-agent.mount
+systemctl start home-agent.mount
+mountpoint -q /home/agent
+install -d -o agent -g agent -m 0700 /home/agent/{Projects,.local,.config,.cache}
+systemctl start agent-egress.service

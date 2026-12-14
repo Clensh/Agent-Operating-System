@@ -1,0 +1,13 @@
+[Unit]
+Description=Agent OS bounded compressed storage
+Before=agent-os.service
+
+[Mount]
+What=/var/lib/agent-os-host/disk.btrfs
+Where=/var/lib/agent-os-host/volume
+Type=btrfs
+Options=loop,compress=zstd:1,noatime,nodev
+DirectoryMode=0700
+
+[Install]
+WantedBy=local-fs.target

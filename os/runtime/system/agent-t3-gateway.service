@@ -1,0 +1,12 @@
+[Unit]
+Description=Forward a private T3 session
+Requires=agent-t3.service
+After=agent-t3.service
+
+[Service]
+ExecStart=/usr/lib/systemd/systemd-socket-proxyd --exit-idle-time=90s 127.0.0.1:4773
+DynamicUser=yes
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes

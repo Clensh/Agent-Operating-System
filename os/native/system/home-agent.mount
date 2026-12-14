@@ -1,0 +1,11 @@
+[Unit]
+Description=Compressed Agent OS workspace
+RequiresMountsFor=/var/lib/agent-os-host/volume
+Before=agent-os.target
+
+[Mount]
+What=/var/lib/agent-os-host/volume/workspace
+Where=/home/agent
+Type=none
+Options=bind,nosuid,nodev
+DirectoryMode=0700

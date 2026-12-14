@@ -1,0 +1,90 @@
+.rail {
+  position: fixed; inset: 0 auto 0 0; width: var(--rail); color: var(--dim); background: var(--night);
+  display: flex; flex-direction: column; padding: 0 14px; z-index: 3;
+}
+.brand {
+  display: flex; align-items: center; gap: 11px; height: 78px; padding: 0 15px;
+  color: white; font-size: 21px; font-weight: 650; letter-spacing: -.035em;
+}
+.rail .brand:hover, .remote .brand:hover { color: var(--mint) }
+.rail nav { display: grid; gap: 6px; margin-top: 21px }
+.rail nav a,.rail button.rail-link {
+  display: flex; justify-content: flex-start; align-items: center; gap: 13px; background: none;
+  padding: 0 15px; width: 100%; height: 45px; font-weight: 520; font-size: 15px; border: none;
+  border-radius: 8px; transition: background .2s, color .2s;
+}
+.rail nav a:hover,.rail button.rail-link:hover:not(:disabled) { color: white; background: #1d3445 }
+.rail nav a[aria-current] { color: var(--mint); background: #1e3d45; font-weight: 600 }
+.rail #queued { margin-left: auto; font-size: 12px; font-weight: 650; padding: 1px 7px; color: var(--night); background: var(--mint); border-radius: 6px }
+.rail-foot { margin-top: auto; padding-bottom: 21px }
+.rail-link .end { width: 16px; margin-left: auto }
+.version { display: flex; justify-content: space-between; align-items: center; margin: 14px 12px 0; padding-top: 19px; border-top: 1px solid #2b4353; font-size: 13px }
+.version .icon { width: 15px }
+.page { margin-left: var(--rail) }
+.top { height: 70px; padding: 0 var(--gutter); border-bottom: 1px solid var(--line); display:flex; align-items:center; justify-content:space-between; gap:12px; background:white }
+.host,.link,#connection { display: flex; align-items: center; gap: 10px; font-size: 14px }
+.host { min-width: 0 }
+.host strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.host .icon,.link,#region { color:var(--muted) }
+#region:not(:empty)::before { content: "/"; margin-right: 10px; color: #98a7b2 }
+.link { font-size:13px; gap:16px; white-space: nowrap }
+#connection { gap:8px; font-weight: 550 }
+#connection::before { content:""; width: 8px; height: 8px; background: currentColor; border-radius: 50% }
+#connection.live { color:var(--green) }
+#connection.live::before { background: #09996f }
+#connection.offline { color:var(--warn) }
+#sample:not(:empty) { border-left:1px solid var(--line); padding-left:16px }
+#main { padding: clamp(26px,4.2vh,52px) var(--gutter) 64px; max-width: 1550px; margin:0 auto }
+#heading { display: flex; align-items: center; justify-content: space-between; margin-bottom: 28px; gap: 18px }
+#subtitle { margin-top: 7px; font-size: 15px }
+.actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap }
+.actions:empty { display: none }
+#project-select { max-width: min(280px,40vw) }
+.two-col { display: grid; grid-template-columns: minmax(0, .95fr) minmax(0, 1.05fr); gap: clamp(28px,4.2vw,72px); align-items: start }
+.two-col section { min-width: 0 }
+.ledger { margin-top: 34px }
+body.remote { display: flex; flex-direction: column; width: 100vw; height: 100dvh; overflow:hidden; background:var(--night); color:white }
+.remote header { display:flex; padding:0 18px; height:54px; align-items:center; gap:22px; background:var(--night) }
+.remote .brand { padding:0; font-size:18px; height:100% }
+.remote .actions { margin-left:auto; flex-wrap:nowrap }
+.remote #remote-status { color:var(--dim); font-size:13px }
+.remote .actions button { background:#204053; color:white; border:none; min-height:34px; padding:0 10px }
+.remote .actions button:hover:not(:disabled) { background:#31556b }
+#display { flex:1; min-height:0; overflow:hidden }
+@media(max-width:1100px) and (min-width:761px) {
+  :root:root { --rail:184px; --gutter:26px }
+  .rail { padding:0 10px }
+  .brand { font-size:19px; padding:0 10px }
+  .rail nav a,.rail button.rail-link { padding:0 12px }
+  #heading { align-items:flex-start }
+}
+@media(max-width:990px) {
+  .two-col { grid-template-columns:minmax(0,1fr) }
+  #heading { flex-direction:column; align-items:flex-start }
+  #project-select { max-width:min(300px,50vw) }
+}
+@media(max-width:760px) {
+  .rail { inset:auto 0 0; width:100%; padding: 6px 6px calc(6px + env(safe-area-inset-bottom)) }
+  .rail .brand, .rail-foot, .rail #queued { display:none }
+  .rail nav { display:flex; justify-content:space-evenly; margin:0; gap:3px }
+  .rail nav a { height:56px; padding:6px; flex-direction:column; justify-content:center; gap:4px; font-size:12px }
+  .top { height:58px }
+  .host::before { content:""; width:30px; height:30px; background:var(--night) url(mark.svg) no-repeat center / 21px; border-radius:7px; flex:none }
+  .host .icon { display:none }
+  #main { padding-bottom:105px }
+  #heading { margin-bottom:22px }
+  .remote header { padding:0 10px; gap:10px }
+  .remote .brand { font-size:0; gap:0 }
+  .remote .actions { gap:4px }
+  .remote .actions button { padding:0 6px; font-size:12px }
+}
+@media(max-width:510px) {
+  #region {display:none}
+  #actions { gap:7px; width:100% }
+  #actions button { font-size:13px; min-height:44px; padding:0 10px; flex: 1 1 auto; gap:6px }
+  #actions button:only-child { flex-grow:0 }
+  #actions select { flex: 1; max-width:64% }
+  .link { gap:9px; font-size:12px }
+  #sample:not(:empty) { padding-left:9px }
+}
+@media(max-width:370px) { #sample { display:none } #actions button .icon { display:none } }

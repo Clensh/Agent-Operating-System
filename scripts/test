@@ -1,0 +1,9 @@
+#!/bin/bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+py=${PYTHON:-python3}
+if ! "$py" -c 'import sys; sys.exit(sys.version_info < (3,12))'; then
+    py=$(uv python find '>=3.12')
+fi
+cargo test --locked --quiet --lib --tests
+"$py" -m unittest discover -s tests -p 'test_*.py'

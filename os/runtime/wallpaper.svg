@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="2560" height="1600" viewBox="0 0 2560 1600">
+  <defs>
+    <linearGradient id="sky" x2="1" y2="1">
+      <stop stop-color="#0b1826"/><stop offset="1" stop-color="#203e4d"/>
+    </linearGradient>
+    <linearGradient id="edge" x1="0" x2=".82" y1="1" y2="0">
+      <stop stop-color="#173849"/><stop offset="1" stop-color="#459788"/>
+    </linearGradient>
+    <linearGradient id="layer" x1=".8" x2=".3" y1="1" y2="0">
+      <stop stop-color="#102333"/><stop offset="1" stop-color="#205361"/>
+    </linearGradient>
+    <linearGradient id="sea" x1="0" x2=".94" y1="0" y2=".5">
+      <stop stop-color="#091727"/><stop offset="1" stop-color="#123340"/>
+    </linearGradient>
+  </defs>
+  <path fill="url(#sky)" d="M0 0h2560v1600H0z"/>
+  <path fill="url(#layer)" d="M2060 0h500v1600H620z"/>
+  <path fill="url(#edge)" d="M2560 190v1410H1290z"/>
+  <path fill="url(#layer)" d="M2560 660v940h-846z"/>
+  <path fill="url(#sea)" d="M0 1410h1360a230 230 0 0 0 171-76L2560 190v1410H0z"/>
+  <path fill="#10212f" d="M2000 1600h560V978z"/>
+  <path stroke="#78e0bf" stroke-opacity=".44" stroke-width="2" fill="none" d="M2560 191 1531 1334a230 230 0 0 1-171 76H0"/>
+  <g transform="translate(605,710) scale(3.2)">
+    <path fill="#8df2ce" d="M1 22 17 4h11L12 22zm1 14 25-28 6 7-19 21z"/>
+    <path fill="#e1fff5" d="M19 36 34 19l5 8-8 9z"/>
+  </g>
+</svg>

@@ -1,0 +1,8 @@
+#!/bin/bash
+set -euo pipefail
+for path in /dev/pts /dev/shm /sys/fs/cgroup /sys/kernel/security /proc /sys; do
+    mountpoint -q "$path" || { echo "Missing mount $path" >&2; exit 1; }
+done
+test -r /sys/fs/cgroup/cgroup.controllers
+python3 -c 'import os; a,b=os.openpty(); assert os.isatty(b);os.close(a);os.close(b)'
+awk '$5 ~ /^\/(sys|dev|proc)(\/|$)/ { print $5 }' /proc/1/mountinfo | sort

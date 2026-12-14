@@ -1,0 +1,26 @@
+#!/bin/bash
+set -euo pipefail
+# XFCE settings are ordinary user preferences after the first launch.
+marker=$HOME/.config/agent-os/desktop-v1
+pref() {
+    local channel=$1 name=$2 type=$3 value=$4
+    xfconf-query -c "$channel" -p "$name" --create -t "$type" -s "$value"
+}
+if [[ ! -e $marker ]]; then
+    mkdir -p "$(dirname "$marker")"
+    pref xsettings /Net/ThemeName string Adwaita-dark
+    pref xsettings /Net/IconThemeName string Papirus-Dark
+    pref xsettings /Gtk/FontName string 'Sans 10'
+    pref xfwm4 /general/use_compositing bool false
+    pref xfwm4 /general/workspace_count int 2
+    pref xfce4-session /general/SaveOnExit bool false
+    pref xfce4-desktop /desktop-icons/style int 0
+    pref xfce4-desktop /backdrop/single-workspace-mode bool true
+    for monitor in monitorVNC-0 monitor0; do
+        property="/backdrop/screen0/$monitor/workspace0"
+        pref xfce4-desktop "$property/image-style" int 5
+        pref xfce4-desktop "$property/last-image" string /opt/agent-os/current/os/runtime/wallpaper.svg
+    done
+    touch "$marker"
+fi
+exec xfce4-session

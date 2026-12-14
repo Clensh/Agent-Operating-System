@@ -1,0 +1,116 @@
+use super::{Api, App, Code, Error};
+use crate::{jobs::Submit, project::resolve};
+use axum::{
+    Json,
+    extract::{Path, State},
+};
+use serde_json::{Value, json};
+use std::{process::Stdio, time::Duration};
+use tokio::{net::UnixDatagram, process::Command, time};
+
+pub(super) async fn jobs(State(app): State<App>) -> Api {
+    Ok(Json(json!(app.database(|s| s.recent()).await?)))
+}
+
+pub(super) async fn details(State(app): State<App>, Path(id): Path<String>) -> Api {
+    let job = app
+        .database(move |s| s.get(&id))
+        .await?
+        .ok_or_else(Error::missing)?;
+    Ok(Json(json!(job)))
+}
+
+pub(super) async fn submit(State(app): State<App>, Json(req): Json<Submit>) -> Api {
+    let _guard = app.actions.lock().await;
+    if app.paths.draining() {
+        return Err(Error(Code::CONFLICT, "Maintenance pending. Queue paused."));
+    }
+    resolve(&app.paths.projects, &req.project).map_err(|_| Error::invalid())?;
+    if uuid::Uuid::try_parse(&req.id).is_err() {
+        return Err(Error::invalid());
+    }
+    let job = app.database(move |s| s.submit(&req)).await.map_err(|_| {
+        Error(
+            Code::CONFLICT,
+            "Could not queue work. Check capacity and request ID.",
+        )
+    })?;
+    if let Ok(wake) = UnixDatagram::unbound() {
+        let _ = wake.try_send_to(&[1], app.paths.run.join("wakeup.sock"));
+    }
+    Ok(Json(json!(job)))
+}
+
+pub(super) async fn cancel(State(app): State<App>, Path(id): Path<String>) -> Api {
+    if !app.database(move |s| s.cancel(&id)).await? {
+        return Err(Error(Code::CONFLICT, "This task is no longer cancellable."));
+    }
+    Ok(Json(json!({"ok":true})))
+}
+
+async fn output(binary: &str, args: &[&str]) -> Option<std::process::Output> {
+    time::timeout(
+        Duration::from_secs(10),
+        Command::new(binary)
+            .args(args)
+            .stdin(Stdio::null())
+            .stderr(Stdio::null())
+            .kill_on_drop(true)
+            .output(),
+    )
+    .await
+    .ok()?
+    .ok()
+}
+
+pub(super) async fn pair(State(app): State<App>) -> Api {
+    if app.paths.draining() {
+        return Err(Error(Code::CONFLICT, "Maintenance pending."));
+    }
+    let _permit = app.pairing.try_acquire().map_err(|_| Error::busy())?;
+    let result = output(
+        "t3",
+        &[
+            "auth",
+            "pairing",
+            "create",
+            "--base-url",
+            "http://127.0.0.1:4773",
+            "--ttl",
+            "60s",
+            "--label",
+            "Agent OS console",
+            "--json",
+        ],
+    )
+    .await
+    .filter(|r| r.status.success())
+    .ok_or_else(Error::busy)?;
+    let v: Value = serde_json::from_slice(&result.stdout).map_err(|_| Error::busy())?;
+    let url = v["pairUrl"]
+        .as_str()
+        .filter(|s| s.starts_with("http://127.0.0.1:4773/pair#token="))
+        .ok_or_else(Error::busy)?;
+    Ok(Json(json!({"url":url})))
+}
+
+pub(super) async fn providers(State(app): State<App>) -> Api {
+    // This is an explicit user action. Do not fork two large harnesses for
+    // every live sample on a memory-constrained server.
+    let _permit = app.pairing.try_acquire().map_err(|_| Error::busy())?;
+    let codex =
+        output("codex", &["login", "status"])
+            .await
+            .and_then(|r| match r.status.code()? {
+                0 => Some(true),
+                1 => Some(false),
+                _ => None,
+            });
+    let claude = output("claude", &["auth", "status", "--json"])
+        .await
+        .and_then(|r| serde_json::from_slice::<Value>(&r.stdout).ok()?["loggedIn"].as_bool());
+    let github = output("gh", &["auth", "status", "--hostname", "github.com"])
+        .await
+        .map(|r| r.status.success());
+    Ok(Json(json!({"codex":codex,"claude":claude,"github":github})))
+}

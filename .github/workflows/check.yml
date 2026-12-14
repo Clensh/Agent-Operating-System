@@ -1,0 +1,31 @@
+name: Check Agent OS
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: checks-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - run: |
+          cargo fmt --check
+          cargo clippy --locked --all-targets -- -D warnings
+          ./scripts/test
+      - name: Check client and installer syntax
+        run: |
+          for f in web/*.js; do node --input-type=module --check < "$f"; done
+          while read -r f; do
+            if head -1 "$f" | grep -Eq '^#!.*/(ba)?sh$'; then bash -n "$f"; fi
+          done < <(git ls-files os scripts)

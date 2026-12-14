@@ -1,0 +1,69 @@
+use agent_os::{VERSION, protocol, tools::Toolset};
+use anyhow::{Context, Result, bail};
+use serde_json::json;
+use std::{env, io};
+
+fn main() -> Result<()> {
+    let mut args = env::args().skip(1);
+    let command = args.next().unwrap_or_else(|| "help".into());
+    let mut tools = Toolset::new(env::current_dir()?);
+    let (name, params) = match command.as_str() {
+        "map" => ("project_map", json!({})),
+        "find" => ("find_files", json!({"query":args.next()})),
+        "grep" => ("search_code", json!({"query":args.next()})),
+        "symbols" => ("find_symbols", json!({"query":args.next()})),
+        "context" => ("file_context", json!({"path":args.next()})),
+        "history" => ("git_history", json!({"path":args.next()})),
+        "git" => ("git_state", json!({})),
+        "activity" => {
+            let paths = agent_os::system::Paths::from_env();
+            let activity = agent_os::system::t3::activity(&paths.home)?;
+            let db = rusqlite::Connection::open_with_flags(
+                paths.database(),
+                rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+            )?;
+            db.execute_batch("PRAGMA query_only=ON;PRAGMA trusted_schema=OFF;")?;
+            let jobs: i64 =
+                db.query_row("SELECT count(*) FROM jobs WHERE ended IS NULL", [], |row| {
+                    row.get(0)
+                })?;
+            println!(
+                "{}",
+                json!({"turns":activity.active, "sessions":activity.sessions, "jobs":jobs})
+            );
+            return Ok(());
+        }
+        "read" => (
+            "read_excerpt",
+            json!({"path":args.next(),"start":args.next().and_then(|n|n.parse::<u64>().ok())}),
+        ),
+        "worktree" => {
+            let name = args.next().context("expected worktree name")?;
+            let result = agent_os::project::worktree(&env::current_dir()?, &name)?;
+            println!("{}", serde_json::to_string_pretty(&result)?);
+            return Ok(());
+        }
+        "pr" => {
+            let result = agent_os::project::pull_request(&env::current_dir()?)?;
+            println!("{}", serde_json::to_string_pretty(&result)?);
+            return Ok(());
+        }
+        "mcp" => return protocol::serve(io::stdin().lock(), io::stdout().lock(), &mut tools),
+        "version" | "--version" => {
+            println!("Agent OS {VERSION}");
+            return Ok(());
+        }
+        "-h" | "--help" | "help" => {
+            println!(
+                "Agent OS {VERSION} · run from a Git working directory\n  aos map\n  aos find TEXT\n  aos grep TEXT\n  aos read PATH [FIRST_LINE]\n  aos symbols NAME\n  aos context PATH\n  aos history [PATH]\n  aos git\n  aos worktree NAME\n  aos pr\n  aos mcp"
+            );
+            return Ok(());
+        }
+        _ => bail!("unknown command, try aos --help"),
+    };
+    println!(
+        "{}",
+        serde_json::to_string_pretty(&tools.call(name, &params)?)?
+    );
+    Ok(())
+}

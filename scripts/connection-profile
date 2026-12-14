@@ -1,0 +1,35 @@
+#!/bin/bash
+# The supplied hostname must already have an independently trusted host key.
+set -euo pipefail
+host=${1:?pass the known SSH hostname or IPv4 address}
+[[ $host =~ ^[a-zA-Z0-9][a-zA-Z0-9.-]+$ ]]
+ssh-keygen -F "$host" -f "$HOME/.ssh/known_hosts" >/dev/null || {
+    echo 'Verify this server’s SSH host key before configuring the client.' >&2; exit 1;
+}
+umask 077
+folder="$HOME/.config/agent-os"
+mkdir -p "$folder"
+if [[ ! -e $folder/connection ]]; then
+    ssh-keygen -q -t ed25519 -N '' -C agent-os-connection -f "$folder/connection"
+fi
+cat > "$folder/config" <<PROFILE
+Host agent-os
+    HostName $host
+    User aos-connect
+    IdentityFile ~/.config/agent-os/connection
+    IdentitiesOnly yes
+    IdentityAgent none
+    BatchMode yes
+    PreferredAuthentications publickey
+    ForwardAgent no
+    ForwardX11 no
+    StrictHostKeyChecking yes
+    UserKnownHostsFile ~/.ssh/known_hosts
+    UpdateHostKeys no
+    ConnectTimeout 8
+    ConnectionAttempts 1
+    ServerAliveInterval 15
+    ServerAliveCountMax 3
+    RequestTTY no
+PROFILE
+echo "Public key for the server is $folder/connection.pub"

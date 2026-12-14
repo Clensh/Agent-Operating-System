@@ -1,0 +1,16 @@
+[Unit]
+Description=Outbound access for hosted agent services
+BindsTo=agent-fabric.service
+After=agent-fabric.service network.target
+
+[Service]
+Type=exec
+ExecStart=/usr/local/lib/agent-os/egress
+ExecStartPost=/usr/local/lib/agent-os/egress --check
+Restart=on-failure
+RestartSec=3s
+TimeoutStartSec=20s
+PrivateMounts=yes
+NoNewPrivileges=yes
+MemoryMax=96M
+IPAddressDeny=169.254.0.0/16 10.0.0.0/8 172.16.0.0/12 192.168.0.0/16 100.64.0.0/10 224.0.0.0/4 fd00::/8 fe80::/10

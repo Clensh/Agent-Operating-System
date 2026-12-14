@@ -1,0 +1,75 @@
+#!/usr/bin/env python3
+"""Measure a cold Git inventory and end-to-end warm stdio requests.
+
+Build a private Git index with 100,000 paths by default. This is a path-only
+benchmark. Pass --materialize to also time disk-backed text searches.
+"""
+import argparse
+import json
+import math
+from pathlib import Path
+import statistics
+import subprocess
+import tempfile
+import time
+
+def fixture(root, count, materialize):
+    def git(*args, data=b''):
+        return subprocess.run(['git', *args], input=data, capture_output=True, cwd=root, check=True).stdout
+    git('init', '-q', '-b', 'main')
+    body = b'pub fn example() { let level = 1; }\n'
+    oid = git('hash-object', '-w', '--stdin', data=body).strip().decode()
+    def entry(i):
+        name = f'packages/lib{i//1000:03d}/src/module_{i:06d}.rs'
+        if materialize:
+            file = root/name
+            file.parent.mkdir(parents=True, exist_ok=True)
+            file.write_bytes(body)
+        return f'100644 {oid}\t{name}\0'.encode()
+    git('update-index', '-z', '--index-info', data=b''.join(entry(i) for i in range(count)))
+
+def bench(root, binary, n, materialize):
+    with subprocess.Popen([binary, 'mcp'], cwd=root, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as process:
+        def call(name, args):
+            req = {'jsonrpc':'2.0', 'id':1, 'method':'tools/call', 'params':{'name':name,'arguments':args}}
+            data = json.dumps(req).encode() + b'\n'
+            begin = time.perf_counter_ns()
+            process.stdin.write(data)
+            process.stdin.flush()
+            resp = json.loads(process.stdout.readline())['result']
+            elapsed = (time.perf_counter_ns()-begin)/1e6
+            assert not resp['isError'],resp['content']
+            return elapsed, json.loads(resp['content'][0]['text'])
+        cold, info = call('project_map', {})
+        assert info['files']==n, info['files']
+        def measure(name, args, trials=40):
+            times = []
+            for _ in range(trials):
+                elapsed, resp = call(name,args)
+                if name!='project_map':
+                    assert resp['results'] and not resp['skipped']
+                times.append(elapsed)
+            return {'p50_ms':round(statistics.median(times),3),
+                    'p95_ms':round(sorted(times)[math.ceil(.95*trials)-1],3),
+                    'trials':trials}
+        report = {'tracked_paths':n, 'materialized':materialize,'first_map_ms':round(cold,3),
+                  'map':measure('project_map',{}),
+                  'find_exact':measure('find_files',{'query':f'module_{n-1:06d}.rs'}),
+                  'find_broad':measure('find_files',{'query':'module'})}
+        if materialize:
+            report['text_first_25'] = measure('search_code',{'query':'fn example'})
+        process.stdin.close()
+        assert process.wait(timeout=3)==0
+        print(json.dumps(report,indent=2))
+
+if __name__=='__main__':
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--paths',type=int,default=100000)
+    parser.add_argument('--materialize',action='store_true')
+    parser.add_argument('--binary',default='aos')
+    args=parser.parse_args()
+    if not 1<=args.paths<=250000:
+        parser.error('path count must be between 1 and 250000')
+    with tempfile.TemporaryDirectory() as folder:
+        fixture(Path(folder),args.paths,args.materialize)
+        bench(Path(folder),args.binary,args.paths,args.materialize)

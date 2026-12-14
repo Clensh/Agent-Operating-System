@@ -1,0 +1,9 @@
+[Unit]
+Description=Provision the agent account's tools for the first login
+After=agent-t3.service
+Requires=agent-t3.service
+
+[Service]
+Type=oneshot
+ExecStart=/opt/agent-os/current/os/runtime/initialize-home
+TimeoutStartSec=90

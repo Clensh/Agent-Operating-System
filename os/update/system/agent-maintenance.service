@@ -1,0 +1,16 @@
+[Unit]
+Description=Activate pending releases once agent work is idle
+After=agent-os.target
+ConditionPathExists=|/var/lib/agent-os-update/pending.json
+ConditionPathExists=|/var/lib/agent-os-update/transaction.json
+ConditionPathExists=|/var/lib/agent-os-update/needs-reboot
+ConditionPathExists=|/run/reboot-required
+ConditionPathExists=|/etc/agent-os/drain
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/lib/agent-os/update/main.py maintain
+TimeoutStartSec=8min
+Nice=8
+IOSchedulingClass=idle
+PrivateTmp=yes

@@ -1,0 +1,31 @@
+#!/bin/bash
+set -euo pipefail
+cd /var/lib/agent-os-host
+mountpoint -q volume
+root=$PWD/volume/system
+test -d "$root"
+test -z "$(ls -A "$root")" || { echo "Target is not empty" >&2; exit 1; }
+image=$(docker create --network=none agent-os-base:trixie)
+trap 'docker rm "$image" >/dev/null' EXIT
+docker export "$image" | tar --numeric-owner --same-owner --same-permissions -xf - -C "$root"
+test -x "$root/sbin/init"
+chmod 0755 "$root"
+rm -f "$root/.dockerenv"
+chmod 0644 "$root/etc/hosts" "$root/etc/resolv.conf"
+printf 'nameserver 10.0.2.3\noptions timeout:2 attempts:3\n' >"$root/etc/resolv.conf"
+printf '127.0.0.1 localhost\n127.0.1.1 agent-os\n::1 localhost ip6-localhost\n' >"$root/etc/hosts"
+# User work and operator state must outlive a system snapshot rollback.
+mv "$root/home" "$root/home.initial"
+btrfs subvolume create "$root/home"
+mv "$root/home.initial/agent" "$root/home/"
+rmdir "$root/home.initial"
+for path in var/lib/agent-os var/cache/agent-os; do
+    mkdir -p "$root/$path"
+    mv "$root/$path" "$root/$path.initial"
+    btrfs subvolume create "$root/$path"
+    cp -a "$root/$path.initial/." "$root/$path/"
+    rm -r -- "$root/$path.initial"
+done
+chown 1000:1000 "$root/var/lib/agent-os" "$root/var/cache/agent-os"
+chmod 0700 "$root/var/lib/agent-os" "$root/var/cache/agent-os"
+btrfs subvolume snapshot -r "$root" volume/snapshots/factory

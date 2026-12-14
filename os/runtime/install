@@ -1,0 +1,29 @@
+#!/bin/bash
+# Called for an already verified release. Re-runnable with the previous release.
+set -euo pipefail
+umask 022
+cd "$(dirname "$0")"
+test "$(id -u)" = 0
+test -x /opt/agent-os/current/bin/aos
+id agent >/dev/null
+if ! getent group aos-connect >/dev/null; then groupadd --system aos-connect; fi
+install -d -m 0755 /etc/agent-os /usr/local/lib/agent-os
+if [[ ! -e /etc/agent-os/access ]]; then
+    (umask 077; head -c 48 /dev/urandom >/etc/agent-os/access.new)
+    chown root:aos-connect /etc/agent-os/access.new
+    chmod 0640 /etc/agent-os/access.new
+    mv -T /etc/agent-os/access.new /etc/agent-os/access
+fi
+install -d -m 0700 -o agent -g agent /var/lib/agent-os /var/cache/agent-os
+install -m 0644 tmpfiles.conf /etc/tmpfiles.d/agent-os.conf
+systemd-tmpfiles --create /etc/tmpfiles.d/agent-os.conf
+install -m 0755 grant /usr/local/lib/agent-os/
+ln -sfn /opt/agent-os/current/bin/aos /usr/local/bin/aos
+install -m 0644 system/* /etc/systemd/system/
+for unit in console worker desktop t3 initialize; do
+    dropin="/etc/systemd/system/agent-$unit.service.d"
+    install -d -m 0755 "$dropin"
+    install -m 0644 workspace.conf "$dropin/10-workspace.conf"
+done
+systemctl daemon-reload
+systemd-analyze verify agent-os.target agent-console.service agent-t3-gateway.service agent-desktop.service agent-worker.service

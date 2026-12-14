@@ -1,0 +1,49 @@
+#!/bin/bash
+# Keep the login independent of the browser. Closing the tab must not discard
+# unsaved changes. Only a confirmed stop, a logout or a service stop ends it.
+set -euo pipefail
+umask 077
+cd "$HOME"
+runtime=$XDG_RUNTIME_DIR
+export DISPLAY=:21 XAUTHORITY="$runtime/display.auth"
+export XDG_CURRENT_DESKTOP=XFCE XDG_SESSION_TYPE=x11
+export LIBGL_ALWAYS_SOFTWARE=1 NO_AT_BRIDGE=1
+session= display_pid=
+cleanup() {
+    rm -f "$runtime/desktop.ready" "$runtime/desktop.requested"
+    if [[ -n $session ]]; then kill -TERM "$session" 2>/dev/null || true; fi
+    if [[ -n $display_pid ]]; then kill -TERM "$display_pid" 2>/dev/null || true; fi
+    rm -f "$runtime/rfb.sock" "$XAUTHORITY"
+}
+trap cleanup EXIT
+trap 'exit 0' TERM INT
+trap 'touch "$runtime/desktop.failed"' ERR
+rm -f "$runtime/desktop.failed" "$runtime/rfb.sock" "$XAUTHORITY"
+touch "$XAUTHORITY"
+printf 'add %s . %s\n' "$DISPLAY" "$(mcookie)" | xauth -q
+# No RFB TCP listener. The Unix socket is visible only to this user.
+Xtigervnc "$DISPLAY" -geometry 1440x900 -depth 24 -desktop 'Agent OS' \
+    -rfbport -1 -rfbunixpath "$runtime/rfb.sock" -rfbunixmode 0600 \
+    -localhost -SecurityTypes None -AlwaysShared -nolisten tcp -auth "$XAUTHORITY" \
+    -MaxCutText 262144 -FrameRate 30 &
+display_pid=$!
+for i in {1..120}; do
+    if xdpyinfo >/dev/null 2>&1; then break; fi
+    kill -0 "$display_pid"
+    sleep 0.05
+done
+xdpyinfo >/dev/null 2>&1
+dbus-run-session -- /opt/agent-os/current/os/runtime/xfce-start &
+session=$!
+for i in {1..150}; do
+    if xprop -root _NET_SUPPORTING_WM_CHECK 2>/dev/null | grep -q 'window id'; then break; fi
+    kill -0 "$session"
+    sleep 0.1
+done
+test -S "$runtime/rfb.sock"
+touch "$runtime/desktop.ready"
+while [[ -f $runtime/desktop.requested ]]; do
+    if ! kill -0 "$session" 2>/dev/null; then wait "$session"; exit; fi
+    kill -0 "$display_pid"
+    sleep 1
+done

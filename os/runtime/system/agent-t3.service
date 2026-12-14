@@ -1,0 +1,13 @@
+[Unit]
+Description=T3 Code workspace
+
+[Service]
+ExecStart=/usr/local/bin/t3 serve --port 4773 --host 127.0.0.1 --no-browser
+# Upstream may print a one-time pairing link on startup.
+StandardOutput=null
+StandardError=null
+Restart=on-failure
+CPUWeight=150
+IOWeight=125
+MemoryLow=192M
+TasksMax=768

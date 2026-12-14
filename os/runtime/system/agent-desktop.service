@@ -1,0 +1,13 @@
+[Unit]
+Description=On-demand Agent OS desktop
+ConditionPathExists=/run/agent-os-user/desktop.requested
+
+[Service]
+ExecStart=/opt/agent-os/current/os/runtime/desktop
+ExecStopPost=/usr/bin/rm -f /run/agent-os-user/desktop.requested /run/agent-os-user/desktop.ready /run/agent-os-user/rfb.sock
+KillMode=mixed
+TimeoutStopSec=15
+CPUWeight=125
+MemoryHigh=680M
+MemoryMax=1100M
+TasksMax=384

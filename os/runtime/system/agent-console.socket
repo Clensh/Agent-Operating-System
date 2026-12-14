@@ -1,0 +1,9 @@
+[Unit]
+Description=Private Agent OS console endpoint
+PartOf=agent-os.target
+
+[Socket]
+ListenStream=/run/agent-os-link/console.sock
+SocketMode=0660
+SocketGroup=aos-connect
+RemoveOnStop=yes

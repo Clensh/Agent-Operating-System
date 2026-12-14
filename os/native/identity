@@ -1,0 +1,29 @@
+#!/bin/bash
+# Preserve the distribution identifier for apt, unattended-upgrades and host
+# tools. Advertise the actual bootable variant independently of the kernel.
+set -euo pipefail
+umask 022
+config=/etc/agent-os
+backup=/var/lib/agent-os-host/bootstrap/original
+install -d -m 0700 "$backup"
+if [[ ! -e $backup/default-target ]]; then
+    systemctl get-default > "$backup/default-target"
+    cp -a /etc/os-release "$backup/os-release"
+fi
+python3 -I - <<'PY'
+from pathlib import Path
+import os, json
+root = Path("/etc/agent-os")
+if not (root/"machine.json").exists():
+    (root/"machine.json").write_text(json.dumps({"name":os.environ.get("AOS_MACHINE","Workstation"),
+        "region":os.environ.get("AOS_SITE",""),"mode":"Native"}))
+base = Path("/usr/lib/os-release").read_text().splitlines()
+keys = {"VARIANT_ID","VARIANT","PRETTY_NAME"}
+text = "\n".join(line for line in base if line.split("=",1)[0] not in keys)
+text += '\nPRETTY_NAME="Agent OS (Ubuntu 24.04 LTS)"\nVARIANT="Agent OS"\nVARIANT_ID=agent-os\n'
+dest = Path("/etc/os-release.agent-new")
+dest.write_text(text)
+dest.replace("/etc/os-release")
+PY
+install -d -m0755 /etc/issue.d
+printf 'Agent OS  |  private workspace\n' >/etc/issue.d/agent-os.issue

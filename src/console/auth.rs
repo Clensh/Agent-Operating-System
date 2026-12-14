@@ -1,0 +1,156 @@
+//! Browser credentials arrive over the SSH connection, never in the HTTP URL.
+//! The SSH-only account signs a 60-second grant. Exchanging it yields a session
+//! for this tab. The same key survives live upgrades without a server-side login DB.
+use super::App;
+use crate::system::now;
+use axum::{
+    extract::{Request, State},
+    http::{HeaderMap, HeaderValue, Method, StatusCode as Code, header},
+    middleware::Next,
+    response::{IntoResponse, Response},
+};
+use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD as BASE64};
+use hmac::{Hmac, Mac};
+use sha2::Sha256;
+use std::{collections::HashMap, sync::Mutex};
+use uuid::Uuid;
+
+const ORIGIN: &str = "http://127.0.0.1:4710";
+const SESSION: u64 = 86400;
+const CSP: &str = "default-src 'self'; connect-src 'self' ws://127.0.0.1:4710; script-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'";
+
+pub struct Auth {
+    key: Vec<u8>,
+    used: Mutex<HashMap<String, u64>>,
+}
+
+impl Auth {
+    pub fn new(key: Vec<u8>) -> anyhow::Result<Self> {
+        anyhow::ensure!(key.len() >= 32, "console credential too short");
+        Ok(Self {
+            key,
+            used: Mutex::default(),
+        })
+    }
+
+    fn mac(&self, message: &str) -> Hmac<Sha256> {
+        let mut h = Hmac::<Sha256>::new_from_slice(&self.key).expect("HMAC accepts any key size");
+        h.update(message.as_bytes());
+        h
+    }
+
+    pub fn issue(&self, kind: &str, ttl: u64) -> String {
+        let body = format!("{kind}.{}.{}", now() + ttl, Uuid::new_v4().simple());
+        let sig = BASE64.encode(self.mac(&body).finalize().into_bytes());
+        format!("{body}.{sig}")
+    }
+
+    fn verify(&self, token: &str, kind: &str, ttl: u64) -> Option<u64> {
+        let (body, sig) = token.rsplit_once('.')?;
+        let mut parts = body.split('.');
+        if parts.next()? != kind || token.len() > 160 {
+            return None;
+        }
+        let exp: u64 = parts.next()?.parse().ok()?;
+        let t = now();
+        if t >= exp || exp > t + ttl || parts.next()?.len() != 32 || parts.next().is_some() {
+            return None;
+        }
+        self.mac(body)
+            .verify_slice(&BASE64.decode(sig).ok()?)
+            .ok()?;
+        Some(exp)
+    }
+
+    pub fn consume(&self, token: &str, kind: &str, ttl: u64) -> bool {
+        let Some(exp) = self.verify(token, kind, ttl) else {
+            return false;
+        };
+        let Ok(mut seen) = self.used.lock() else {
+            return false;
+        };
+        let t = now();
+        seen.retain(|_, expires| *expires > t);
+        seen.len() < 512 && seen.insert(token.into(), exp).is_none()
+    }
+}
+
+fn bearer(headers: &HeaderMap) -> &str {
+    headers
+        .get(header::AUTHORIZATION)
+        .and_then(|h| h.to_str().ok())
+        .and_then(|h| h.strip_prefix("Bearer "))
+        .unwrap_or_default()
+}
+
+pub async fn exchange(State(app): State<App>, headers: HeaderMap) -> Response {
+    if !app.auth.consume(bearer(&headers), "grant", 60) {
+        return Code::UNAUTHORIZED.into_response();
+    }
+    axum::Json(serde_json::json!({"key":app.auth.issue("session",SESSION)})).into_response()
+}
+
+pub async fn authenticated(State(app): State<App>, mut req: Request, next: Next) -> Response {
+    let Some(exp) = app.auth.verify(bearer(req.headers()), "session", SESSION) else {
+        return Code::UNAUTHORIZED.into_response();
+    };
+    req.extensions_mut().insert(Expiry(exp));
+    next.run(req).await
+}
+
+#[derive(Clone, Copy)]
+pub struct Expiry(pub u64);
+
+pub async fn perimeter(req: Request, next: Next) -> Response {
+    let headers = req.headers();
+    let origin = headers.get(header::ORIGIN);
+    if !headers
+        .get(header::HOST)
+        .is_some_and(|h| h == "127.0.0.1:4710")
+        || origin.is_some_and(|h| h != ORIGIN)
+        || ((req.method() == Method::POST || headers.contains_key(header::UPGRADE))
+            && origin.is_none())
+        || headers
+            .get("sec-fetch-site")
+            .is_some_and(|h| h != "same-origin" && h != "none")
+    {
+        return Code::FORBIDDEN.into_response();
+    }
+    let mut res = next.run(req).await;
+    for (name, value) in [
+        ("cache-control", "no-store"),
+        ("content-security-policy", CSP),
+        ("x-frame-options", "DENY"),
+        ("x-content-type-options", "nosniff"),
+        ("referrer-policy", "no-referrer"),
+        ("cross-origin-resource-policy", "same-origin"),
+        (
+            "permissions-policy",
+            "camera=(), microphone=(), geolocation=()",
+        ),
+    ] {
+        res.headers_mut()
+            .insert(name, HeaderValue::from_static(value));
+    }
+    res
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn restricts_a_grant_to_its_purpose_lifetime_and_single_use() {
+        let a = Auth::new(vec![8; 32]).unwrap();
+        let other = Auth::new(vec![7; 32]).unwrap();
+        let t = a.issue("grant", 60);
+        assert!(other.verify(&t, "grant", 60).is_none());
+        assert!(a.verify(&t, "session", SESSION).is_none());
+        assert!(
+            a.verify(&t.replace("grant", "session"), "session", SESSION)
+                .is_none()
+        );
+        assert!(!a.consume(&a.issue("grant", 0), "grant", 60));
+        assert!(a.consume(&t, "grant", 60));
+        assert!(!a.consume(&t, "grant", 60));
+    }
+}

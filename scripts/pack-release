@@ -1,0 +1,62 @@
+#!/usr/bin/env python3
+"""Package a tested build and sign the channel metadata with an operator key."""
+import argparse
+import gzip
+import hashlib
+import json
+from pathlib import Path
+import subprocess
+import sys
+import tarfile
+import time
+import tomllib
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0,str(ROOT / "os/update"))
+import artifact
+
+def create(source: Path, folder: Path, key: Path, revision: str,
+           sequence: int, version: str, reboot: bool):
+    folder.mkdir(mode=0o700,parents=True,exist_ok=True)
+    file = folder / artifact.BUNDLE
+    if any((folder/f).exists() for f in [artifact.BUNDLE, artifact.MANIFEST, artifact.SIGNATURE]):
+        raise FileExistsError("choose a fresh output directory")
+    with file.open("xb") as raw, gzip.GzipFile(filename="", fileobj=raw, mode="wb", mtime=0) as zipped:
+        with tarfile.open(fileobj=zipped, mode="w", format=tarfile.USTAR_FORMAT) as tar:
+            for path in sorted(source.rglob("*")):
+                if path.is_symlink() or not (path.is_dir() or path.is_file()):
+                    raise ValueError(f"unsupported release entry {path.name}")
+                if path.is_dir():
+                    continue
+                info=tar.gettarinfo(str(path), str(path.relative_to(source)))
+                info.uid=info.gid=info.mtime=0
+                info.uname=info.gname=""
+                info.mode=0o755 if info.mode & 0o111 else 0o644
+                with path.open("rb") as stream:
+                    tar.addfile(info, stream)
+    issued = int(time.time())
+    meta = {
+        "schema":1,"repo":artifact.REPOSITORY,"target":"linux-x86_64","channel":"stable",
+        "sequence":sequence,"version":version,"commit":revision,
+        "sha256":hashlib.sha256(file.read_bytes()).hexdigest(),"size":file.stat().st_size,
+        "issued":issued,"expires":issued+90*86400,"reboot":reboot,
+    }
+    artifact.validate(meta, issued)
+    path=folder / artifact.MANIFEST
+    path.write_text(json.dumps(meta,sort_keys=True, indent=2)+"\n")
+    subprocess.run(["ssh-keygen","-Y","sign","-q","-f",str(key),
+                    "-n","agent-os-v1",str(path)],check=True)
+    print(f"Signed {version} · sequence {sequence} · {meta['size']} bytes")
+
+
+if __name__=="__main__":
+    parser=argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--source", type=Path, default=ROOT/".build/release")
+    parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--sequence", type=int, required=True)
+    parser.add_argument("--key", type=Path, default=Path.home()/".config/agent-os/release")
+    parser.add_argument("--reboot",action="store_true")
+    args=parser.parse_args()
+    version=tomllib.loads((ROOT/"Cargo.toml").read_text())["package"]["version"]
+    revision=subprocess.check_output(["git","-C",str(ROOT),"rev-parse","HEAD"],text=True).strip()
+    create(args.source,args.output,args.key,revision,args.sequence,version,args.reboot)

@@ -1,0 +1,26 @@
+#!/bin/bash
+# Scope Mozilla's signing key to its own repository and restrict apt to ESR.
+set -euo pipefail
+umask 022
+export DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=l
+key=/etc/apt/keyrings/agent-os-mozilla.asc
+install -d -m 0755 /etc/apt/keyrings
+tmp=$(mktemp -d)
+trap 'rm -rf -- "$tmp"' EXIT
+curl -fsS --max-time 30 --proto '=https' https://packages.mozilla.org/apt/repo-signing-key.gpg > "$tmp/key"
+pub=$(gpg --no-options --batch --homedir "$tmp" --show-keys --with-colons "$tmp/key" | awk -F: '$1=="pub"{p=1} $1=="fpr" && p {print $10;p=0}')
+[[ $pub == 35BAA0B33E9EB396F59CA838C0BA5CE6DC6315A3 ]]
+install -m 0644 "$tmp/key" "$key"
+cat >/etc/apt/preferences.d/agent-os-mozilla <<'PINS'
+Package: firefox-esr
+Pin: origin packages.mozilla.org
+Pin-Priority: 700
+
+Package: *
+Pin: origin packages.mozilla.org
+Pin-Priority: -1
+PINS
+source=/etc/apt/sources.list.d/agent-os-mozilla.list
+echo "deb [arch=amd64 signed-by=$key] https://packages.mozilla.org/apt mozilla main" > "$source"
+apt-get -o Dir::Etc::sourcelist="$source" -o Dir::Etc::sourceparts=- -o APT::Get::List-Cleanup=0 update
+apt-get install -y --no-install-recommends --no-remove firefox-esr

@@ -1,0 +1,13 @@
+[Unit]
+Description=Agent OS live console
+Requires=agent-console.socket
+After=agent-console.socket
+
+[Service]
+ExecStart=/opt/agent-os/current/bin/aosd
+LoadCredential=access:/etc/agent-os/access
+Restart=on-failure
+MemoryLow=24M
+MemoryMax=360M
+TasksMax=64
+CPUWeight=200

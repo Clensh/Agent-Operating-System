@@ -1,0 +1,20 @@
+PRAGMA trusted_schema = OFF;
+PRAGMA journal_mode = WAL;
+PRAGMA synchronous = FULL;
+PRAGMA journal_size_limit = 1048576;
+PRAGMA wal_autocheckpoint = 128;
+
+CREATE TABLE IF NOT EXISTS jobs (
+    id TEXT NOT NULL UNIQUE,
+    project TEXT NOT NULL,
+    task TEXT NOT NULL,
+    state TEXT NOT NULL DEFAULT 'queued'
+        CHECK(state IN ('queued','running','stopping','failed','passed','interrupted','cancelled')),
+    created INTEGER NOT NULL DEFAULT (unixepoch()),
+    started INTEGER,
+    ended INTEGER,
+    output TEXT,
+    CHECK ((ended IS NULL) = (state IN ('queued', 'running', 'stopping')))
+) STRICT;
+CREATE INDEX IF NOT EXISTS jobs_waiting ON jobs(state) WHERE ended IS NULL;
+CREATE INDEX IF NOT EXISTS jobs_state ON jobs(state);

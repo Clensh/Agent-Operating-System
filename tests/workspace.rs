@@ -1,0 +1,84 @@
+use agent_os::{
+    project::{Git, Index, VersionControl, resolve},
+    protocol,
+    tools::Toolset,
+};
+use serde_json::Value;
+use std::{fs, os::unix::fs::symlink, path::Path, process::Command};
+use tempfile::tempdir;
+
+fn git(p: &Path, args: &[&str]) {
+    let status = Command::new("git")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .current_dir(p)
+        .args(args)
+        .status()
+        .unwrap();
+    assert!(status.success());
+}
+
+#[test]
+fn index_follows_a_workspace_without_following_symlinks() {
+    let tmp = tempdir().unwrap();
+    let p = tmp.path().join("Demo");
+    fs::create_dir(&p).unwrap();
+    git(&p, &["init", "-q", "-b", "topic"]);
+    fs::write(tmp.path().join("private"), "outside").unwrap();
+    fs::create_dir(p.join("src")).unwrap();
+    fs::write(p.join("src/lib.rs"), "line\npub fn original() {}").unwrap();
+    git(&p, &["add", "src/lib.rs"]);
+    fs::write(p.join("src/lib.rs"), "line\npub fn updated() {}").unwrap();
+    fs::write(p.join(".env"), "outside").unwrap();
+    fs::write(p.join(".gitignore"), "out/").unwrap();
+    fs::create_dir(p.join("out")).unwrap();
+    fs::write(p.join("out/data"), "outside").unwrap();
+    symlink(tmp.path().join("private"), p.join("link")).unwrap();
+    let index = Index::load(&p).unwrap();
+    assert_eq!(index.find("LIB", 5).unwrap().results, ["src/lib.rs"]);
+    assert!(index.grep("outside", 5).unwrap().results.is_empty());
+    assert_eq!(index.grep("updated", 5).unwrap().results[0].line, 2);
+    assert!(index.excerpt("../private", 1, 1).is_err());
+    assert!(index.excerpt("link", 1, 1).is_err());
+    let status = Git.changes(&p).unwrap();
+    assert_eq!((status.staged, status.modified), (1, 1));
+    assert!(!status.paths.iter().any(|x| x == ".env"));
+    fs::rename(p.join("src"), p.join("was-src")).unwrap();
+    symlink(tmp.path(), p.join("src")).unwrap();
+    fs::write(tmp.path().join("lib.rs"), "outside").unwrap();
+    assert!(index.excerpt("src/lib.rs", 1, 1).is_err());
+    symlink(&p, tmp.path().join("alias")).unwrap();
+    for invalid in ["alias", "../Demo", "/tmp", ".", "-a", "Demo/src"] {
+        assert!(resolve(tmp.path(), invalid).is_err());
+    }
+}
+
+#[test]
+fn mcp_handles_legacy_discovery_notifications_and_broken_requests() {
+    let input=br#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18"}}
+{"jsonrpc":"2.0","method":"notifications/initialized"}
+broken
+{"jsonrpc":"2.0","id":2,"method":"server/discover"}
+{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"exec"}}
+{"jsonrpc":"2.0","id":4,"method":"tools/list"}
+"#;
+    let mut output = vec![];
+    protocol::serve(&input[..], &mut output, &mut Toolset::default()).unwrap();
+    let lines = String::from_utf8(output).unwrap();
+    let a: Vec<Value> = lines
+        .lines()
+        .map(|l| serde_json::from_str(l).unwrap())
+        .collect();
+    assert_eq!(a.len(), 5);
+    assert_eq!(a[0]["result"]["protocolVersion"], "2025-06-18");
+    assert_eq!(a[1]["error"]["code"], -32700);
+    assert_eq!(a[2]["result"]["supportedVersions"][0], "2026-07-28");
+    assert_eq!(a[3]["result"]["isError"], true);
+    let tools = a[4]["result"]["tools"].as_array().unwrap();
+    assert!(tools.iter().any(|t| t["name"] == "file_context"));
+    assert!(
+        tools
+            .iter()
+            .all(|t| t["annotations"]["readOnlyHint"] == true)
+    );
+}

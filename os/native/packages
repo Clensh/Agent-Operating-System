@@ -1,0 +1,11 @@
+#!/bin/bash
+# Keep the existing distribution's kernel, bootloader, SSH, networking and
+# application packages. Fail closed if apt would remove anything.
+set -euo pipefail
+export DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=l
+cd "$(dirname "$0")"
+source /etc/os-release
+[[ $(dpkg --print-architecture) == amd64 && $ID == ubuntu && $VERSION_ID == 24.04 ]]
+mapfile -t packages <packages.txt
+apt-get update -o Acquire::Retries=3
+apt-get install -y --no-install-recommends --no-upgrade --no-remove "${packages[@]}"

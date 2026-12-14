@@ -1,0 +1,7 @@
+[Unit]
+Description=Agent OS
+Documentation=https://github.com/Clensh/Agent-Operating-System
+Requires=multi-user.target
+Wants=agent-t3.service agent-worker.service agent-console.socket agent-t3-gateway.socket agent-desktop.path
+After=multi-user.target
+AllowIsolate=yes

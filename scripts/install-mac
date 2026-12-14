@@ -1,0 +1,26 @@
+#!/bin/bash
+# Install a user-local, ad-hoc signed menu bar launcher. No login item.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+dest="$HOME/Applications/Agent OS.app"
+if [[ -e "$dest" ]] && [[ $(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$dest/Contents/Info.plist") != dev.clensh.agent-os ]]; then
+    echo 'Another application uses this name.' >&2
+    exit 1
+fi
+mkdir -p .build "$HOME/Applications"
+temp=$(mktemp -d .build/mac.XXXXXXXX)
+trap 'rm -rf -- "$temp"' EXIT
+contents="$temp/Agent OS.app/Contents"
+mkdir -p "$contents/MacOS" "$contents/Resources" "$temp/AppIcon.iconset"
+swiftc -parse-as-library -O client/mac/{App,Tunnel}.swift -o "$contents/MacOS/AgentOS"
+swift client/mac/Icon.swift web/mark.svg "$temp/AppIcon.iconset"
+iconutil -c icns "$temp/AppIcon.iconset" -o "$contents/Resources/AppIcon.icns"
+cp client/mac/Info.plist "$contents/Info.plist"
+codesign --force --sign - "$temp/Agent OS.app"
+codesign --verify --strict "$temp/Agent OS.app"
+if [[ -d "$dest" ]]; then mv "$dest" "$temp/old.app"; fi
+if ! mv "$temp/Agent OS.app" "$dest"; then
+    if [[ -d "$temp/old.app" ]]; then mv "$temp/old.app" "$dest"; fi
+    exit 1
+fi
+echo "Installed $dest"

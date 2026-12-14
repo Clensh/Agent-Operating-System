@@ -1,0 +1,14 @@
+[Unit]
+Description=Agent OS verification queue
+
+[Service]
+ExecStart=/opt/agent-os/current/bin/aos-worker
+ExecStopPost=/usr/bin/rm -f /run/agent-os-user/wakeup.sock
+KillMode=control-group
+Restart=on-failure
+Nice=5
+CPUWeight=45
+IOWeight=40
+MemoryHigh=700M
+MemoryMax=1200M
+TasksMax=384

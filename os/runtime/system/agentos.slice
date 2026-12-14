@@ -1,0 +1,10 @@
+[Unit]
+Description=Agent OS workspace resources
+
+[Slice]
+CPUAccounting=yes
+IOAccounting=yes
+MemoryAccounting=yes
+CPUWeight=80
+IOWeight=80
+TasksMax=1536

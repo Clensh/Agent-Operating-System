@@ -1,0 +1,9 @@
+[Unit]
+Description=Start the private desktop only on request
+PartOf=agent-os.target
+After=systemd-tmpfiles-setup.service
+
+[Path]
+PathExists=/run/agent-os-user/desktop.requested
+TriggerLimitIntervalSec=60
+TriggerLimitBurst=5

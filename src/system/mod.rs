@@ -1,0 +1,46 @@
+mod metrics;
+pub mod t3;
+pub use metrics::{Metrics, Sampler};
+use std::path::PathBuf;
+
+/// Absolute paths are configured at service start, never supplied by a client.
+#[derive(Clone, Debug)]
+pub struct Paths {
+    pub projects: PathBuf,
+    pub data: PathBuf,
+    pub run: PathBuf,
+    pub config: PathBuf,
+    pub home: PathBuf,
+}
+
+impl Paths {
+    pub fn from_env() -> Self {
+        let path = |name, default: &str| {
+            std::env::var_os(name)
+                .map(PathBuf::from)
+                .unwrap_or_else(|| PathBuf::from(default))
+        };
+        let home = path("HOME", "/home/agent");
+        Self {
+            projects: home.join("Projects"),
+            data: path("AOS_DATA", "/var/lib/agent-os"),
+            run: path("AOS_RUNTIME", "/run/agent-os-user"),
+            config: path("AOS_CONFIG", "/etc/agent-os"),
+            home,
+        }
+    }
+
+    pub fn database(&self) -> PathBuf {
+        self.data.join("jobs.db")
+    }
+    pub fn draining(&self) -> bool {
+        self.config.join("drain").try_exists().unwrap_or(true)
+    }
+}
+
+pub fn now() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs()
+}

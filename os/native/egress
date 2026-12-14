@@ -1,0 +1,17 @@
+#!/bin/bash
+set -euo pipefail
+leader=$(systemctl show agent-fabric.service --property=MainPID --value)
+[[ $leader =~ ^[0-9]+$ && $leader -gt 1 ]]
+[[ $(readlink "/proc/$leader/ns/net") != "$(readlink /proc/1/ns/net)" ]]
+if [[ ${1:-} == --check ]]; then
+    for attempt in {1..100}; do
+        if nsenter --net="/proc/$leader/ns/net" ip -o -4 addr show dev aos0 2>/dev/null | grep -q 'inet '; then exit 0; fi
+        sleep 0.1
+    done
+    exit 1
+fi
+# Two layers of private mount propagation keep the network sandbox from
+# changing the host's mount table, even on a host with a shared root.
+exec /usr/bin/unshare --mount --propagation private -- /usr/bin/slirp4netns \
+    --configure --disable-host-loopback --enable-sandbox --enable-seccomp \
+    --netns-type=path "/proc/$leader/ns/net" aos0

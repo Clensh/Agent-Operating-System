@@ -1,0 +1,24 @@
+#!/bin/bash
+# Run from a reviewed checkout on an Ubuntu 24.04 amd64 host.
+# Requires a signed bundle directory and one pinned client public key.
+set -euo pipefail
+bundle=$(realpath "${1:?signed bundle directory}")
+key=$(realpath "${2:?connection public key}")
+cd "$(dirname "$0")"
+[[ $(id -u) == 0 ]]
+test -f "$bundle/agent-os.json.sig"
+test ! -e /opt/agent-os/current
+if [[ -e /var/lib/agent-os-host/volume/system/sbin/init ]]; then
+    systemctl is-active --quiet agent-os.service && { echo 'Stop staging before native install.' >&2; exit 1; }
+fi
+./packages
+if [[ ! -e /var/lib/agent-os-host/disk.btrfs ]];then ../host/create-volume;fi
+./prepare
+./resources
+./development
+./firefox
+./authorize "$key"
+../update/install
+/usr/local/sbin/agent-update bootstrap "$bundle"
+systemctl start agent-initialize.service
+./enable

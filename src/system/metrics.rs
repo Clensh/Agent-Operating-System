@@ -1,0 +1,182 @@
+use serde::Serialize;
+use std::{fs, path::Path, time::Instant};
+
+const MIB: u64 = 1 << 20;
+#[derive(Clone, Copy, Default, Serialize, Debug)]
+pub struct Metrics {
+    pub cpu: Option<f64>,
+    pub cores: usize,
+    pub load: f64,
+    pub mem_total: u64,
+    pub mem_free: u64,
+    pub disk_total: u64,
+    pub disk_free: u64,
+    pub host_free: u64,
+    pub read_bps: u64,
+    pub write_bps: u64,
+    pub uptime: u64,
+    pub memory_pressure: f64,
+    pub io_pressure: f64,
+}
+
+impl Metrics {
+    pub fn restriction(&self) -> Option<&'static str> {
+        if self.disk_free < 768 * MIB || self.host_free < 2048 * MIB {
+            Some("Low disk space")
+        } else if self.mem_free < 640 * MIB || self.memory_pressure > 5. {
+            Some("Memory pressure")
+        } else if self.io_pressure > 15. {
+            Some("Storage busy")
+        } else {
+            None
+        }
+    }
+
+    pub fn parallelism(&self) -> usize {
+        let memory_jobs = self.mem_free.saturating_sub(512 * MIB) / (768 * MIB);
+        let cpu_jobs = self.cores.saturating_sub(1);
+        cpu_jobs.min(memory_jobs as usize).clamp(1, 16)
+    }
+}
+
+fn read(path: &str) -> String {
+    fs::read_to_string(path).unwrap_or_default()
+}
+fn pressure(path: &str) -> f64 {
+    read(path)
+        .lines()
+        .find(|line| line.starts_with("full "))
+        .and_then(|l| {
+            l.split_whitespace()
+                .find_map(|s| s.strip_prefix("avg10=")?.parse().ok())
+        })
+        .unwrap_or(0.)
+}
+fn disk(path: &Path) -> (u64, u64) {
+    let Ok(stat) = rustix::fs::statvfs(path) else {
+        return (0, 0);
+    };
+    (stat.f_blocks * stat.f_frsize, stat.f_bavail * stat.f_frsize)
+}
+
+#[derive(Default)]
+pub struct Sampler {
+    cpu: Option<(u64, u64)>,
+    previous: Option<(u64, u64, Instant)>,
+}
+
+impl Sampler {
+    pub fn measure(&mut self, workspace: &Path) -> Metrics {
+        let mem = read("/proc/meminfo");
+        let bytes = |key| {
+            mem.lines()
+                .find(|l| l.starts_with(key))
+                .and_then(|l| l.split_whitespace().nth(1)?.parse::<u64>().ok())
+                .unwrap_or(0)
+                * 1024
+        };
+        let (disk_total, disk_free) = disk(workspace);
+        let cpu = read("/proc/stat");
+        let mut m = Metrics {
+            cpu: self.cpu_sample(&cpu),
+            cores: cpu
+                .lines()
+                .filter(|l| {
+                    l.starts_with("cpu") && l.as_bytes().get(3).is_some_and(u8::is_ascii_digit)
+                })
+                .count()
+                .max(1),
+            mem_total: bytes("MemTotal:"),
+            mem_free: bytes("MemAvailable:"),
+            disk_total,
+            disk_free,
+            host_free: disk(Path::new("/")).1,
+            load: read("/proc/loadavg")
+                .split_whitespace()
+                .next()
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(0.),
+            uptime: read("/proc/uptime")
+                .split('.')
+                .next()
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(0),
+            memory_pressure: pressure("/proc/pressure/memory"),
+            io_pressure: pressure("/proc/pressure/io"),
+            ..Default::default()
+        };
+        // Aggregate only non-loopback interfaces visible to this workspace.
+        let (rx, tx) = read("/proc/net/dev")
+            .lines()
+            .filter_map(|line| {
+                let (nic, rest) = line.split_once(':')?;
+                if nic.trim() == "lo" {
+                    return None;
+                }
+                let mut fields = rest.split_whitespace();
+                Some((
+                    fields.next()?.parse::<u64>().ok()?,
+                    fields.nth(7)?.parse::<u64>().ok()?,
+                ))
+            })
+            .fold((0, 0), |(r, w), (a, b)| (r + a, w + b));
+        let now = Instant::now();
+        if let Some((r, w, last)) = self.previous.replace((rx, tx, now)) {
+            let time = now.duration_since(last).as_secs_f64().max(0.001);
+            m.read_bps = (rx.saturating_sub(r) as f64 / time) as u64;
+            m.write_bps = (tx.saturating_sub(w) as f64 / time) as u64;
+        }
+        m
+    }
+
+    fn cpu_sample(&mut self, stat: &str) -> Option<f64> {
+        // guest and guest_nice duplicate time already included in user/nice.
+        let values: Vec<u64> = stat
+            .lines()
+            .next()?
+            .split_whitespace()
+            .skip(1)
+            .take(8)
+            .map(str::parse)
+            .collect::<Result<_, _>>()
+            .ok()?;
+        let idle = values.get(3)? + values.get(4)?;
+        let total: u64 = values.iter().sum();
+        let (old_total, old_idle) = self.cpu.replace((total, idle))?;
+        let elapsed = total.checked_sub(old_total)?;
+        (elapsed > 0).then(|| {
+            100. * elapsed.saturating_sub(idle.saturating_sub(old_idle)) as f64 / elapsed as f64
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn cpu_deltas_exclude_duplicate_guest_and_handle_resets() {
+        let mut s = Sampler::default();
+        assert_eq!(s.cpu_sample("cpu  1 0 0 7 0 0 0 0 0 0"), None);
+        assert_eq!(s.cpu_sample("cpu  3 0 0 12 3 0 0 0 2 0"), Some(20.));
+        assert_eq!(s.cpu_sample("cpu  0 0 0 1 0 0 0 0"), None);
+    }
+    #[test]
+    fn admission_reserves_space_for_the_host_and_interactive_work() {
+        let mut m = Metrics {
+            disk_free: 1024 * MIB,
+            host_free: 2048 * MIB,
+            mem_free: 4096 * MIB,
+            cores: 2,
+            ..Default::default()
+        };
+        assert!(m.restriction().is_none());
+        assert_eq!(m.parallelism(), 1);
+        m.cores = 24;
+        assert_eq!(m.parallelism(), 4);
+        m.host_free -= 1;
+        assert!(m.restriction().is_some());
+        m.host_free += 1;
+        m.memory_pressure = 8.;
+        assert!(m.restriction().is_some());
+    }
+}

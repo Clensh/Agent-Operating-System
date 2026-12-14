@@ -1,0 +1,88 @@
+"""Stage verified complete releases alongside the running version."""
+from __future__ import annotations
+
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import tempfile
+import time
+
+import artifact
+from common import (CURRENT, DATA, PENDING, RELEASES, load, save, report, sync_dir)
+
+LEDGER = DATA / "highest.json"
+
+
+def space() -> None:
+    if min(shutil.disk_usage(path).free for path in ["/", RELEASES, DATA]) < 3 * 1024**3:
+        raise OSError("insufficient free disk reserve")
+
+
+def components(root: Path, prepare: bool) -> None:
+    argv = ["/usr/bin/python3", "-I", str(root / "os/runtime/providers.py"),
+            str(root / "os/providers.json")]
+    if prepare:
+        argv.append("--prepare-only")
+    subprocess.run(argv, check=True, timeout=1700)
+
+
+def equal_files(a: Path, b: Path) -> bool:
+    if not b.exists():
+        return False
+    if a.is_file():
+        return b.is_file() and a.read_bytes() == b.read_bytes()
+    if not b.is_dir():
+        return False
+    return (set(p.name for p in a.iterdir()) == set(p.name for p in b.iterdir())
+            and all(equal_files(p, b / p.name) for p in a.iterdir()))
+
+
+def kind(root: Path, active: Path = CURRENT) -> str:
+    if not active.exists() or not equal_files(root / "os", active / "os"):
+        return "runtime"
+    if not equal_files(root / "bin/aos-worker", active / "bin/aos-worker"):
+        return "worker"
+    return "live"
+
+
+def stage(directory: Path, *, remote: bool = False) -> dict | None:
+    if remote:
+        for name in (artifact.MANIFEST, artifact.SIGNATURE):
+            artifact.fetch(f"{artifact.RELEASES_URL}/latest/download/{name}", directory / name, 16384)
+    meta = artifact.verify(directory)
+    ledger = load(LEDGER)
+    if not artifact.newer(meta, ledger):
+        if (DATA / f"failed-{meta['sequence']}").exists():
+            report("Rolled back", "The last activation failed. Waiting for a newer signed build.", checked=True)
+        elif not PENDING.exists():
+            report("Up to date", "Running the latest verified stable release.", checked=True)
+        return None
+    space()
+    file = directory / artifact.BUNDLE
+    if remote:
+        url = f"{artifact.RELEASES_URL}/download/v{meta['version']}/{artifact.BUNDLE}"
+        artifact.fetch(url, file, meta["size"])
+    artifact.verify_bundle(file, meta)
+    target = RELEASES / str(meta["sequence"])
+    if target.exists():
+        # A previous power loss may leave a fully staged but unrecorded release.
+        # Never modify the currently selected tree or adopt unverified files.
+        if target.resolve() == CURRENT.resolve():
+            raise ValueError("refusing to overwrite the running release")
+        shutil.rmtree(target)
+    with tempfile.TemporaryDirectory(dir=RELEASES) as tmp:
+        path = Path(tmp) / "system"
+        path.mkdir(mode=0o755)
+        artifact.unpack(file, path)
+        save(path / "metadata.json", meta, 0o644)
+        path.rename(target)
+    sync_dir(RELEASES)
+    components(target, prepare=True)
+    space()
+    os.sync()
+    pending = dict(meta, activation=kind(target), staged=int(time.time()))
+    save(PENDING, pending)
+    save(LEDGER, meta)
+    report("Staged", "Verified and ready. Waiting for safe activation.", checked=True)
+    return pending

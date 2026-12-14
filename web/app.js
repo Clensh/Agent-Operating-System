@@ -1,0 +1,171 @@
+import { $, icon, button, duration, stamp, failure, update } from './ui.js';
+import { connect, api, events, popup } from './client.js';
+import { trace, traceControls, record, seed } from './trace.js';
+import { projectsPage, overviewList, excerpt } from './projects.js';
+import { jobsPage, refreshJobs, openJob, cancelJob } from './jobs.js';
+import { systemPage, systemStatus, desktopPage, checkProviders } from './system.js';
+
+const pages = {
+  overview:['Overview',''],
+  projects:['Projects','Inspect a working tree, find code and run checks.'],
+  jobs:['Jobs','Follow queued work and review the last 40 jobs.'],
+  desktop:['Desktop','Your private graphical session on this machine.'],
+  system:['System','Machine settings, updates and provider access.']
+};
+let section = '';
+let data, pick, target;
+let connected = false;
+let lastJobs = 0;
+
+function showJob(id) {
+  if (section==='jobs') return openJob(id).catch(failure);
+  target = id;
+  location.hash = 'jobs';
+}
+
+function overview() {
+  $('#view').innerHTML = trace+`
+    <div class="two-col ledger">
+      <section>
+        <div class="section-title"><h2>Projects</h2><a href="#projects">View all ${icon('arrow')}</a></div>
+        <div id="project-list"><p class="empty">Reading working trees…</p></div>
+      </section>
+      <section>
+        <div class="section-title"><h2>Recent jobs</h2><a href="#jobs">View all ${icon('arrow')}</a></div>
+        <div id="job-list"><p class="empty">Loading jobs…</p></div>
+      </section>
+    </div>`;
+  traceControls();
+  overviewList().catch(error => {
+    if ($('#project-list')) $('#project-list').textContent='Could not inspect projects. Refresh to try again.';
+    failure(error);
+  });
+}
+
+function syncSample(sample) {
+  const reconnected = !connected;
+  connected = true;
+  data=sample;
+  $('#connection').textContent='Live';
+  $('#connection').className='live';
+  $('#sample').textContent=stamp(data.at);
+  $('#machine').textContent=data.machine?.name || 'Workstation';
+  $('#region').textContent=data.machine?.region || '';
+  $('#version').textContent='Agent OS '+data.version;
+  const notice=data.drain?'Maintenance pending. New work is paused.':data.restriction?data.restriction+'. Heavy checks will wait.':
+    !data.worker?'Job worker unavailable. Queued work will wait.':!data.t3?'T3 Code is unavailable. Reconnecting…':'';
+  $('#notice').hidden=!notice;
+  $('#notice').textContent=notice;
+  if (!section) navigate();
+  if (section==='overview') {
+    const active=data.activity?.active;
+    const threads=active==null?'Agent activity unknown':active===0?'No active agents':active+' active agent'+(active===1?'':'s');
+    $('#subtitle').textContent=threads+' · Up '+duration(data.metrics.uptime);
+    const desk=$('[data-action="desktop"]',$('#actions'));
+    if (desk) update(desk, icon('desktop')+(data.desktop==='off'?'Start desktop':data.desktop==='running'?'Open desktop':data.desktop==='failed'?'Retry desktop':'Starting…'));
+  }
+  for(const node of document.querySelectorAll('[data-action="pair"]')) node.disabled=!data.t3 || data.drain || node.dataset.busy==='true';
+  if (section==='desktop') desktopPage(data);
+  if (section==='system') systemStatus(data);
+  record(data);
+  if (reconnected) api('history').then(seed).catch(failure);
+  if (reconnected || data.at-lastJobs>=5) {
+    lastJobs=data.at;
+    refreshJobs().catch(failure);
+  }
+}
+
+function navigate() {
+  if (!data) return;
+  const key=location.hash.slice(1);
+  section=Object.hasOwn(pages,key)?key:'overview';
+  const [title,subtitle]=pages[section];
+  document.title=title+' · Agent OS';
+  $('#view').setAttribute('aria-busy','false');
+  $('h1').textContent=title;
+  $('#subtitle').textContent=subtitle;
+  for (const link of document.querySelectorAll('nav a')) {
+    if (link.hash==='#'+section) link.setAttribute('aria-current','page');
+    else link.removeAttribute('aria-current');
+  }
+  $('#actions').innerHTML='';
+  if (section==='overview') {
+    $('#actions').innerHTML=button('desktop','Start desktop','desktop')+
+      `<button class="primary" data-action="pair">Open T3 Code ${icon('up-right')}</button>`;
+    overview();
+    refreshJobs().catch(failure);
+  }
+  if (section==='projects') {
+    $('#actions').innerHTML='<select id="project-select" aria-label="Project"></select>'+button('reload','Refresh','refresh');
+    $('#view').innerHTML='';
+    projectsPage(pick,showJob).catch(failure);
+    pick=null;
+  }
+  if (section==='jobs') {
+    $('#actions').innerHTML=button('reload','Refresh','refresh');
+    jobsPage();
+    if (target) {openJob(target).catch(failure); target = null;}
+    refreshJobs().catch(failure);
+  }
+  if (section==='desktop') desktopPage(data);
+  if (section==='system') systemPage(data);
+  window.scrollTo({top:0});
+}
+
+async function action(name) {
+  if (name==='reload') return navigate();
+  if (name==='providers') return checkProviders(data);
+  if (name==='cancel') return cancelJob();
+  if (name==='stop') {$('#confirm-stop').showModal(); return;}
+  if (name==='desktop' || name==='pair') {
+    const win=popup();
+    try {
+      let url;
+      if (name==='desktop') {
+        await api('desktop',{action:'start'});
+        url='/desktop.html';
+      } else {
+        url=(await api('t3',{})).url;
+      }
+      if (win) win.location.replace(url);
+      else location.assign(url);
+    } catch (error) {win?.close();throw error;}
+  }
+}
+
+$('#confirm-stop').onclose = async event => {
+  if (event.target.returnValue==='stop') {
+    event.target.returnValue='cancel';
+    try {await api('desktop',{action:'stop',confirmed:true});} catch (error) {failure(error);}
+  }
+};
+
+document.addEventListener('click',async event=>{
+  const el=event.target.closest('button');
+  if (!el || el.disabled) return;
+  const d=el.dataset;
+  if (d.job) return showJob(d.job);
+  if (d.project) {pick=d.project;location.hash='projects';return;}
+  if (d.path) return excerpt(d.path,d.line).catch(failure);
+  if (!d.action) return;
+  el.disabled=true;
+  d.busy='true';
+  try {await action(d.action);}
+  catch(error) {failure(error);}
+  finally {el.disabled=false;delete d.busy;}
+});
+
+function offline(message) {
+  connected=false;
+  $('#connection').textContent=message?'Disconnected':'Reconnecting';
+  $('#connection').className='offline';
+  $('#notice').hidden=false;
+  $('#notice').textContent=message || (data?'Showing the last sample from '+stamp(data.at)+'. Reconnecting…':'Waiting for the server…');
+  if (!data) {
+    $('#subtitle').textContent='Private workspace';
+    $('#view').setAttribute('aria-busy','false');
+  }
+}
+
+window.onhashchange=navigate;
+connect().then(()=>events(syncSample,offline)).catch(error=>offline(error.message));

@@ -1,0 +1,31 @@
+#!/bin/bash
+# Install or rotate the dedicated workstation's public key.
+set -euo pipefail
+umask 022
+key=$(realpath "${1:?pass a connection public key}")
+cd "$(dirname "$0")"
+ssh-keygen -lf "$key" >/dev/null
+[[ $(wc -l <"$key") == 1 && $(cut -d' ' -f1 "$key") == ssh-ed25519 ]]
+home=/var/lib/agent-os-connect
+if ! getent group aos-connect >/dev/null; then groupadd --system aos-connect; fi
+if ! id aos-connect >/dev/null 2>&1; then
+    useradd --system --gid aos-connect --no-create-home --home-dir "$home" --shell /bin/sh aos-connect
+fi
+[[ $(getent passwd aos-connect | cut -d: -f6) == "$home" ]]
+install -d -m 0755 "$home" "$home/.ssh"
+sshd -t
+file=/etc/ssh/sshd_config.d/90-agent-os.conf
+install -m 0644 sshd.conf "$file"
+if ! sshd -t; then
+    rm -f "$file"
+    exit 1
+fi
+effective=$(sshd -T -C user=aos-connect,addr=127.0.0.1,host=localhost)
+grep -qx 'allowtcpforwarding no' <<<"$effective"
+grep -qx 'allowstreamlocalforwarding local' <<<"$effective"
+grep -qx 'forcecommand /usr/local/lib/agent-os/grant' <<<"$effective"
+systemctl reload ssh.service
+# Enforce the command in both places. The login cannot change its own key.
+awk '{print "restrict,port-forwarding,command=\"/usr/local/lib/agent-os/grant\" " $1 " " $2}' "$key" >"$home/.ssh/new-key"
+chmod 0644 "$home/.ssh/new-key"
+mv -T "$home/.ssh/new-key" "$home/.ssh/authorized_keys"

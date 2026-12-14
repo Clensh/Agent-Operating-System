@@ -1,0 +1,111 @@
+use super::{Api, App, Code, Error};
+use axum::{
+    Json,
+    extract::{
+        State,
+        ws::{Message, WebSocket, WebSocketUpgrade},
+    },
+    http::HeaderMap,
+    response::Response,
+};
+use serde::Deserialize;
+use serde_json::json;
+use std::{fs, path::PathBuf};
+use tokio::{
+    io::{AsyncReadExt, AsyncWriteExt},
+    net::UnixStream,
+};
+
+#[derive(Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum Action {
+    Start,
+    Stop,
+    Attach,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Control {
+    action: Action,
+    #[serde(default)]
+    confirmed: bool,
+}
+
+pub(super) async fn control(State(app): State<App>, Json(req): Json<Control>) -> Api {
+    let _guard = app.actions.lock().await;
+    let run = &app.paths.run;
+    let request = run.join("desktop.requested");
+    match req.action {
+        Action::Start => {
+            if app.paths.draining() {
+                return Err(Error(Code::CONFLICT, "Maintenance pending."));
+            }
+            if !request.exists() {
+                let _ = fs::remove_file(run.join("desktop.failed"));
+                fs::File::create_new(request).map_err(|_| Error::busy())?;
+            }
+        }
+        Action::Stop => {
+            if !req.confirmed {
+                return Err(Error(
+                    Code::CONFLICT,
+                    "Confirm closing all desktop applications.",
+                ));
+            }
+            if request.exists() {
+                fs::remove_file(request).map_err(|_| Error::busy())?
+            }
+        }
+        Action::Attach => {
+            if !request.exists() || !run.join("desktop.ready").exists() {
+                return Err(Error(Code::CONFLICT, "Desktop is not ready."));
+            }
+            return Ok(Json(json!({"ticket":app.auth.issue("rfb",15)})));
+        }
+    }
+    Ok(Json(json!({"ok":true})))
+}
+
+pub(super) async fn attach(
+    State(app): State<App>,
+    headers: HeaderMap,
+    ws: WebSocketUpgrade,
+) -> Api<Response> {
+    let ticket = headers
+        .get("sec-websocket-protocol")
+        .and_then(|v| v.to_str().ok())
+        .and_then(|p| p.split(',').map(str::trim).find(|s| s.starts_with("rfb.")))
+        .unwrap_or_default();
+    if !app.auth.consume(ticket, "rfb", 15) {
+        return Err(Error(Code::UNAUTHORIZED, "Desktop ticket expired."));
+    }
+    let socket = app.paths.run.join("rfb.sock");
+    Ok(ws
+        .protocols(["binary"])
+        .max_message_size(1024 * 1024)
+        .max_frame_size(1024 * 1024)
+        .on_upgrade(move |ws| bridge(ws, socket)))
+}
+
+/// Forward raw RFB as binary frames. Backpressure from either peer bounds
+/// memory. Closing this connection leaves the desktop process running.
+async fn bridge(mut ws: WebSocket, socket: PathBuf) {
+    let Ok(mut rfb) = UnixStream::connect(socket).await else {
+        return;
+    };
+    let mut buffer = vec![0; 64 * 1024];
+    loop {
+        tokio::select! {
+            data=ws.recv()=>match data{
+                Some(Ok(Message::Binary(bytes)))=>if rfb.write_all(&bytes).await.is_err(){break},
+                Some(Ok(Message::Ping(_)|Message::Pong(_)))=>continue,
+                _=>break,
+            },
+            data=rfb.read(&mut buffer)=>match data {
+                Ok(0)|Err(_)=>break,
+                Ok(n)=>if ws.send(Message::Binary(buffer[..n].to_vec().into())).await.is_err(){break},
+            }
+        }
+    }
+}

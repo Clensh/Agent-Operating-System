@@ -1,0 +1,11 @@
+[Unit]
+Description=Check the signed Agent OS channel hourly
+
+[Timer]
+OnBootSec=6min
+OnUnitInactiveSec=1h
+RandomizedDelaySec=8min
+AccuracySec=30s
+
+[Install]
+WantedBy=timers.target

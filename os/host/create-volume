@@ -1,0 +1,25 @@
+#!/bin/bash
+# New install only. Existing volumes are never reformatted.
+set -euo pipefail
+umask 077
+here=$(cd "$(dirname "$0")" && pwd)
+host=/var/lib/agent-os-host
+install -d -m 0700 "$host"
+cd "$host"
+if [[ -e disk.btrfs || -e volume ]]; then
+    echo "Storage exists. Refusing to replace it." >&2
+    exit 1
+fi
+if (( $(df --output=avail -B1 . | tail -1) < 16*1024*1024*1024 )); then
+    echo "Need room for a 12 GiB workspace and 4 GiB host reserve." >&2
+    exit 1
+fi
+unit=$(systemd-escape --path --suffix=mount "$host/volume")
+truncate -s 12G disk.btrfs
+mkfs.btrfs -q -L agentos disk.btrfs
+install -m 0644 "$here/volume.mount" "/etc/systemd/system/$unit"
+systemctl daemon-reload
+systemctl start "$unit"
+mountpoint -q volume
+btrfs subvolume create volume/system
+install -d -m 0700 volume/snapshots

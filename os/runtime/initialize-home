@@ -1,0 +1,16 @@
+#!/bin/bash
+# Run as the unprivileged workspace owner on first provisioning only.
+set -euo pipefail
+umask 077
+test "$(id -un)" = agent
+mkdir -p "$HOME"/{Projects,.local/bin,.config,.cache,Desktop}
+cd "$HOME/Projects"
+export DISABLE_AUTOUPDATER=1 DO_NOT_TRACK=1
+if ! codex mcp get agent-os >/dev/null 2>&1; then
+    codex mcp add agent-os -- /usr/local/bin/aos mcp
+fi
+if ! claude mcp get agent-os >/dev/null 2>&1; then
+    claude mcp add --scope user --transport stdio agent-os -- /usr/local/bin/aos mcp
+fi
+git lfs install --skip-repo
+git config --global --default '' --get init.defaultBranch | grep -q . || git config --global init.defaultBranch main

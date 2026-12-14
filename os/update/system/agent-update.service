@@ -1,0 +1,14 @@
+[Unit]
+Description=Fetch and verify the stable Agent OS release
+Wants=network-online.target
+After=network-online.target agent-os.target
+ConditionPathExists=/etc/agent-os/release-signers
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/lib/agent-os/update/main.py check
+TimeoutStartSec=45min
+Nice=10
+IOSchedulingClass=idle
+MemoryMax=380M
+PrivateTmp=yes

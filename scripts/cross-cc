@@ -1,0 +1,8 @@
+#!/bin/bash
+set -eu
+# cc-rs passes LLVM's four-part target. Zig expects the three-part spelling.
+args=()
+for arg in "$@"; do
+    if [[ "$arg" != "--target=x86_64-unknown-linux-musl" ]]; then args+=("$arg"); fi
+done
+exec "${ZIG:-zig}" cc -target x86_64-linux-musl "${args[@]}"
