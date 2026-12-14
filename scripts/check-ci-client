@@ -120,7 +120,7 @@ def check(home, binary):
             # Exercise the cross-process wakeup with a second database connection.
             suite["cases"][1] = {
                 "id": "long",
-                "argv": ["sh", "-c", "echo working; exec sleep 15"],
+                "argv": ["sh", "-c", "printf '%04096dworking' 0; exec sleep 15"],
             }
             file.write_text(json.dumps(config))
 
@@ -131,11 +131,14 @@ def check(home, binary):
 
             job = aos("check", "ci")["id"]
             live = home / "runtime/pipeline.json"
+            tail = live.with_name("pipeline-log.json")
             until = time.monotonic() + 5
             while time.monotonic() < until:
                 if live.exists():
                     snap = json.loads(live.read_bytes())
-                    if snap["id"] == job and snap["steps"][0].get("suite", {}).get("finished") == 1:
+                    if (snap["id"] == job
+                            and snap["steps"][0].get("suite", {}).get("finished") == 1
+                            and tail.exists() and b"working" in tail.read_bytes()):
                         break
                 time.sleep(0.01)
             else:
@@ -144,11 +147,23 @@ def check(home, binary):
                 raise RuntimeError("missing first failing group")
             if any(word in str(snap) for word in ("sleep", "working", "private-diagnostic")):
                 raise RuntimeError("command or log in the progress feed")
+            output, previous = io.StringIO(), {}
+            with contextlib.redirect_stdout(output):
+                client["report_steps"](snap["steps"], previous)
+                client["report_steps"](snap["steps"], previous)
+            if output.getvalue().splitlines() != ["running  tests", "failed   tests/bad"]:
+                raise RuntimeError("live updates arrived out of order or more than once")
+            with contextlib.closing(client["Tunnel"](str(path))) as http:
+                session = client["api"](http, grant(), "claim", {})["key"]
+                log = client["api"](http, session, f"jobs/{job}/log")
+                if log != json.loads(tail.read_bytes()) or len(log["text"]) != 4096:
+                    raise RuntimeError("selected job log did not preserve the full tail")
             aos("cancel", job)
             until = time.monotonic() + 5
             while (row := aos("job", job))["state"] == "stopping" and time.monotonic() < until:
                 time.sleep(0.02)
-            if row["state"] != "cancelled" or row.get("verified_sha256") or live.exists():
+            if (row["state"] != "cancelled" or row.get("verified_sha256")
+                    or live.exists() or tail.exists()):
                 raise RuntimeError("cancelled suite survived or published evidence")
             file.write_text(
                 json.dumps(

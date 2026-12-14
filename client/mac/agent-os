@@ -100,6 +100,10 @@ def report_steps(steps, previous):
             continue
         suite = step.get("suite") or {}
         failed = suite.get("first_failure")
+        # A first snapshot can already contain a failed group.
+        if state == "running" and previous.get(name) != state:
+            print(f"{state:<8} {name}", flush=True)
+            previous[name] = state
         # A long suite can fail while independent siblings are still running.
         # Only print a validated group ID, never a command or log excerpt.
         if (state in ("running", "failed") and isinstance(failed, str)
