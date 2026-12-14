@@ -73,6 +73,26 @@ T3, the check queue and an open graphical session run on the server. Closing the
 
 Private project files, tools and credentials belong to one user. Repository code running as that user can access that user's data. Project filters reduce accidental disclosure through searches. They do not sanitize arbitrary source text or provide containment for malicious projects. Use a separate machine for untrusted code.
 
+## Recover uncommitted work
+
+Before a risky edit, save and pause project writes. From your trusted administrative checkout, create a named local checkpoint of the workspace. Use a new name each time.
+
+```sh
+sudo ./scripts/checkpoint create before-refactor
+sudo ./scripts/checkpoint list
+```
+
+To recover a regular project file, redirect it into a fresh private directory and compare it with your working tree. The tool refuses links, parent traversal and direct terminal output. It leaves the live tree alone.
+
+```sh
+recovery=$(mktemp -d)
+sudo ./scripts/checkpoint read before-refactor 'Projects/my-app/src/lib.rs' >"$recovery/lib.rs"
+```
+
+These are [read-only Btrfs snapshots](https://btrfs.readthedocs.io/en/latest/btrfs-subvolume.html) of the entire agent home, including credentials and private session data. The parent directory is accessible only to the administrator. The snapshot excludes the job database, open application memory and nested subvolumes. It can contain partially written files if a writer was active. It shares the live disk and retains blocks after files change or disappear. Keep separate off-machine backups.
+
+There is no automatic expiration. After checking that a checkpoint is no longer needed, an administrator can permanently remove that specific checkpoint with `sudo btrfs subvolume delete /var/lib/agent-os-host/volume/snapshots/aos-before-refactor`. Verify the exact name first.
+
 ## Maintenance and recovery
 
 ```sh

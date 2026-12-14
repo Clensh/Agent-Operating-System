@@ -12,7 +12,7 @@ On a configured Mac, launch **Agent OS** from Applications. The menu bar server 
 2. Open **System** and check sign-in. In a terminal on the workstation, sign into the providers you use with `codex login --device-auth`, `claude auth login` or `gh auth login --web`. Credentials stay in that account.
 3. Clone repositories directly under `~/Projects`. In **Projects**, choose a working tree, inspect its map, find files or symbols, read an excerpt and queue a check. **Jobs** shows the result even after disconnecting.
 
-See the [installation and recovery guide](docs/operations.md) for a new host, the terminal client, storage limits and administrative controls.
+See the [installation and recovery guide](docs/operations.md) for a new host, the terminal client, storage limits and administrative controls. An operator can [checkpoint and recover uncommitted files](docs/operations.md#recover-uncommitted-work) without resetting a Git working tree.
 
 ## How agents use it
 

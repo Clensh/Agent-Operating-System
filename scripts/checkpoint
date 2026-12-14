@@ -1,0 +1,47 @@
+#!/bin/bash
+# Keep recovery copies outside the agent account. No operation here writes
+# back into a live project, follows a snapshot link or removes a checkpoint.
+set -euo pipefail
+export PATH=/usr/local/sbin:/usr/sbin:/usr/bin:/sbin:/bin LC_ALL=C
+umask 077
+fail() { echo "$*" >&2; exit 1; }
+[[ $EUID = 0 ]] || fail 'Run as the workstation administrator.'
+base=/var/lib/agent-os-host/volume
+store=$base/snapshots
+[[ -d $store && ! -L $store && $(stat -c '%u:%a' "$store") == 0:700 ]] || fail 'Private checkpoint directory unavailable.'
+if ! mountpoint -q "$base" || ! mountpoint -q /home/agent; then fail 'Missing workstation mount.'; fi
+[[ $(findmnt -rn -T /home/agent -o FSROOT) == /workspace && /home/agent -ef $base/workspace ]] || fail 'Unexpected workspace filesystem.'
+
+readonly_snapshot() {
+    [[ -d $1 && ! -L $1 && $(btrfs property get -ts "$1" ro) == ro=true ]]
+}
+if [[ $* == list ]]; then
+    for snap in "$store"/aos-*; do
+        if readonly_snapshot "$snap"; then
+            printf '%s\n' "${snap##*/aos-}"
+        fi
+    done
+    exit 0
+fi
+label=${2:-}
+[[ $label =~ ^[a-zA-Z0-9][a-zA-Z0-9_-]{0,47}$ ]] || fail 'Use a short name with letters, digits, hyphens or underscores.'
+snap=$store/aos-$label
+case ${1:-} in
+    create)
+        [[ $# == 2 ]] || fail 'Usage: checkpoint create NAME'
+        exec 9</var/lib/agent-os-update/lock
+        flock -xn 9 || fail 'Update or checkpoint in progress.'
+        [[ ! -e /etc/agent-os/drain && ! -e /var/lib/agent-os-update/transaction.json ]] || fail 'Maintenance in progress.'
+        [[ ! -e $snap && ! -L $snap ]] || fail 'Choose a new checkpoint name.'
+        btrfs subvolume snapshot -r /home/agent "$snap"
+        readonly_snapshot "$snap" || fail 'Could not verify the new read-only checkpoint.'
+        ;;
+    read)
+        [[ $# == 3 && $3 == Projects/* && ! -t 1 ]] || fail 'Redirect checkpoint read NAME Projects/repo/file into a new private file.'
+        readonly_snapshot "$snap" || fail 'No matching read-only checkpoint.'
+        file=$snap/$3
+        [[ $(realpath -e -- "$file") == "$file" && -f $file && ! -L $file ]] || fail 'Expected a regular file inside the saved project.'
+        cat -- "$file"
+        ;;
+    *) fail 'Use checkpoint list, create NAME or read NAME Projects/repo/file.' ;;
+esac

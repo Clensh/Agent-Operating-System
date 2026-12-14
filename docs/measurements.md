@@ -41,6 +41,8 @@ With the desktop stopped, the agent service group used about 222 MiB of anonymou
 - A deliberately unhealthy test release in staging restored the previous console and left its worker and T3 processes running. A pending job prevented disruptive work. New job and pairing requests were rejected during a native drain.
 - A signed reboot-required candidate went through the normal maintenance timer on the actual VPS. Its boot ID changed and `agent-os.target` reached active state 9.928 seconds into userspace. Systemd measured 14.999 seconds for total startup. These figures exclude the provider's virtual hardware reset and SSH reconnect.
 - After boot, the workspace, pseudoterminals, cgroups, private networking, Mac launcher, T3 and queue were available. All four prior containers retained their identities, the database health check passed and nginx and SSH were active. The desktop remained off. A subsequent worker update kept the T3 process running.
+- Cutting the SSH connection during a desktop session left its process running. The browser retained its last readings and timestamp through repeated navigation and restored live monitoring and desktop access after reconnection.
+- A read-only checkpoint on the native Btrfs volume recovered an uncommitted test file byte for byte after its live copy was removed. The test rejected duplicate names, links and parent traversal and verified that the workspace user could not read the snapshot directly.
 
 ## Limits
 
