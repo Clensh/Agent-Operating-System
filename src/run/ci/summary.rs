@@ -65,6 +65,18 @@ pub(crate) fn summary(page: &Value) -> String {
             if let Some(n) = suite["reported_tests"].as_u64() {
                 let _ = write!(log, "  {n} tests reported");
             }
+            let slow = &suite["slowest"];
+            if let Some(name) = slow["id"].as_str()
+                && count > 1
+            {
+                let ms = get(slow, "elapsed_us").div_ceil(1000);
+                let _ = write!(log, "  slowest {name} {ms} ms");
+                if let Some(cpu) = slow["cpu_ms"].as_u64()
+                    && cpu > 0
+                {
+                    let _ = write!(log, " ({cpu} ms CPU)");
+                }
+            }
         }
         if let Some(scratch) = step["scratch"].as_str() {
             let _ = write!(log, "  scratch {scratch}");

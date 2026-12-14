@@ -63,6 +63,7 @@ impl Outcomes {
     }
 
     pub fn record(&mut self, idx: usize, case: &Case, elapsed: Duration, result: Result<Output>) {
+        let cpu = result.as_ref().ok().and_then(|out| out.cpu_ms);
         let (mut ok, mut reason, stdout, stderr) = match result {
             Ok(out) => {
                 self.clipped |= out.clipped;
@@ -84,6 +85,9 @@ impl Outcomes {
             }
         }
         let mut row = json!({"id":case.id,"ok":ok,"elapsed_us":elapsed.as_micros()});
+        if let Some(ms) = cpu {
+            row["cpu_ms"] = json!(ms);
+        }
         if let Some(n) = count {
             row["reported_tests"] = json!(n);
         }

@@ -107,6 +107,16 @@ def report_steps(steps, previous):
             metrics = f" · {suite['execution_ms']} ms execution"
             if type(suite.get("reported_tests")) is int:
                 metrics += f" · {suite['reported_tests']} tests reported"
+            fixture = suite.get("fixture") or {}
+            if type(fixture.get("setup_ms")) is int:
+                metrics += f" · {fixture['setup_ms']} ms fixture"
+            slow = suite.get("slowest") or {}
+            if (suite.get("groups", 0) > 1
+                    and re.fullmatch(r"[A-Za-z0-9._-]{1,48}", slow.get("id", ""))
+                    and type(slow.get("elapsed_us")) is int):
+                metrics += f" · slowest {slow['id']} {(slow['elapsed_us'] + 999) // 1000} ms"
+                if type(slow.get("cpu_ms")) is int and slow["cpu_ms"] > 0:
+                    metrics += f" ({slow['cpu_ms']} ms CPU)"
         print(f"{state:<8} {name}{elapsed}{metrics}", flush=True)
         previous[name] = state
 

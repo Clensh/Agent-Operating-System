@@ -29,6 +29,19 @@ pub(crate) struct Snapshot {
 }
 
 #[derive(Serialize, Deserialize)]
+struct Slowest {
+    id: String,
+    elapsed_us: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    cpu_ms: Option<u64>,
+}
+
+#[derive(Serialize, Deserialize)]
+struct FixtureTime {
+    setup_ms: u64,
+}
+
+#[derive(Serialize, Deserialize)]
 struct SuiteProgress {
     groups: usize,
     finished: usize,
@@ -39,6 +52,10 @@ struct SuiteProgress {
     execution_ms: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     discovery_ms: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    slowest: Option<Slowest>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    fixture: Option<FixtureTime>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -163,6 +180,8 @@ impl<'a> Progress<'a> {
                 reported_tests: reported,
                 execution_ms: None,
                 discovery_ms: None,
+                slowest: None,
+                fixture: None,
             });
             self.changed.set(true);
         }

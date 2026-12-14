@@ -106,7 +106,7 @@ def check(home, binary):
             config = {"version": 1, "steps": [{"id": "tests", "suite": suite}]}
             file.write_text(json.dumps(config))
             report = run(None)
-            if " ms execution · 5 tests reported" not in report:
+            if not re.search(r" ms execution · 5 tests reported · slowest (first|second) \d+ ms",report):
                 raise RuntimeError("no per-suite result received")
             # Exercise the cross-process wakeup with a second database connection.
             suite["cases"][1] = {

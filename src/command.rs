@@ -1,4 +1,5 @@
 //! Shared execution boundary for finite terminal steps and durable checks.
+mod usage;
 use anyhow::{Context, Result, ensure};
 use rustix::process::{Pid, Signal, kill_process_group};
 use serde::Serialize;
@@ -18,6 +19,8 @@ use tokio::{
 pub(crate) struct Output {
     pub ok: bool,
     pub(crate) code: Option<i32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cpu_ms: Option<u64>,
     pub reason: String,
     pub stdout: String,
     pub stderr: String,
@@ -99,7 +102,7 @@ pub(crate) async fn step(
     limit: Duration,
     cancel: impl Future<Output = ()>,
 ) -> Result<Output> {
-    step_observed(command, root, limit, cancel, |_| {}).await
+    execute(command, root, limit, cancel, |_| {}, Format::Log, false).await
 }
 
 pub(crate) async fn discover(
@@ -115,6 +118,7 @@ pub(crate) async fn discover(
         std::future::pending(),
         observe,
         Format::Discovery,
+        false,
     )
     .await?;
     ensure!(
@@ -137,7 +141,7 @@ pub(crate) async fn step_observed(
     cancel: impl Future<Output = ()>,
     observe: impl Fn(&[u8]),
 ) -> Result<Output> {
-    execute(command, root, limit, cancel, observe, Format::Log).await
+    execute(command, root, limit, cancel, observe, Format::Log, true).await
 }
 
 async fn execute(
@@ -147,6 +151,7 @@ async fn execute(
     cancel: impl Future<Output = ()>,
     observe: impl Fn(&[u8]),
     format: Format,
+    measure: bool,
 ) -> Result<Output> {
     let start = Instant::now();
     let mut child = command
@@ -166,15 +171,15 @@ async fn execute(
         collect(child.stdout.take().unwrap(), &observe, format),
         collect(child.stderr.take().unwrap(), &observe, Format::Log),
     ));
-    let ((ok, code, reason), read) = {
+    let ((ok, code, reason, cpu_ms), read) = {
         let finish = async {
             tokio::select! {
-                result=child.wait() => {
-                    let status = result?;
-                    Ok::<_, std::io::Error>((status.success(),status.code(),status.to_string()))
+                result=usage::wait(&mut child, measure) => {
+                    let (status,cpu) = result?;
+                    Ok::<_, std::io::Error>((status.success(),status.code(),status.to_string(),cpu))
                 },
-                _=time::sleep(limit) => Ok((false,None,"Time limit exceeded".into())),
-                _=cancel => Ok((false,None,"Cancelled".into())),
+                _=time::sleep(limit) => Ok((false,None,"Time limit exceeded".into(),None)),
+                _=cancel => Ok((false,None,"Cancelled".into(),None)),
             }
         };
         tokio::pin!(finish);
@@ -199,6 +204,7 @@ async fn execute(
     Ok(Output {
         ok,
         code,
+        cpu_ms,
         reason,
         stdout,
         stderr,
