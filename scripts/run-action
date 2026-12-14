@@ -1,0 +1,68 @@
+#!/usr/bin/env python3
+"""Run the same graph as the terminal, without installing a service on the runner."""
+
+import os
+import platform
+import re
+import secrets
+import shutil
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def download(folder: Path) -> Path:
+    if (platform.system(), platform.machine()) != ("Linux", "x86_64"):
+        raise SystemExit(
+            "Pass an aos executable using the binary input for this runner"
+        )
+    if sys.version_info < (3, 12):
+        raise SystemExit(
+            "Install Python 3.12+ for automatic download or pass the binary input"
+        )
+    import tomllib
+
+    sys.path.insert(0, str(ROOT / "os/update"))
+    import artifact
+
+    version = tomllib.loads((ROOT / "Cargo.toml").read_text())["package"]["version"]
+    prefix = f"{artifact.RELEASES_URL}/download/v{version}"
+    for name, limit in [(artifact.MANIFEST, 16384), (artifact.SIGNATURE, 4096)]:
+        artifact.fetch(f"{prefix}/{name}", folder / name, limit)
+    meta = artifact.verify(folder, ROOT / "os/trust/release-signers")
+    ref = os.environ.get("AOS_ACTION_REF", "")
+    if meta["version"] != version or (
+        re.fullmatch(r"[a-fA-F0-9]{40}", ref) and meta["commit"] != ref.lower()
+    ):
+        raise SystemExit("The signed release does not match the requested action")
+    source = folder / artifact.BUNDLE
+    artifact.fetch(f"{prefix}/{artifact.BUNDLE}", source, meta["size"])
+    verified = artifact.verify_bundle(source, meta, folder / "verified")
+    artifact.unpack(verified, folder / "release")
+    return folder / "release/bin/aos"
+
+
+def main() -> int:
+    with tempfile.TemporaryDirectory(dir=os.environ.get("RUNNER_TEMP")) as work:
+        binary = (
+            os.environ.get("AOS_ACTION_BINARY")
+            or shutil.which("aos")
+            or download(Path(work))
+        )
+        command = [binary, "ci", "run", "--summary"]
+        if base := os.environ.get("AOS_ACTION_BASE"):
+            command.extend(["--base", base])
+        # Prevent child output from accidentally becoming runner workflow commands.
+        resume = secrets.token_hex(24)
+        print(f"::stop-commands::{resume}", flush=True)
+        try:
+            return subprocess.run(command, check=False).returncode
+        finally:
+            print(f"\n::{resume}::", flush=True)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

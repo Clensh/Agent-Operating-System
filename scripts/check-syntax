@@ -1,0 +1,10 @@
+#!/bin/bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+for file in web/*.js os/runtime/*.mjs; do
+    node --input-type=module --check < "$file"
+done
+find os scripts -type f -print0 | while IFS= read -r -d '' file; do
+    IFS= read -r first < "$file" || continue
+    case "$first" in '#!/bin/sh'|'#!/bin/bash'|'#!/usr/bin/env bash') bash -n "$file" ;; esac
+done

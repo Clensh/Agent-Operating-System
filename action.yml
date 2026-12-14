@@ -1,0 +1,21 @@
+name: Agent OS CI
+description: Run the project's .aos/ci.json using a local or verified release of aos
+inputs:
+  binary:
+    description: Path to an existing aos executable. Defaults to PATH, then a signed Linux x86-64 download.
+    required: false
+    default: ''
+  base:
+    description: Optional local Git revision for change selection. Omit for all steps.
+    required: false
+    default: ''
+runs:
+  using: composite
+  steps:
+    - name: Run project checks
+      shell: bash
+      env:
+        AOS_ACTION_BINARY: ${{ inputs.binary }}
+        AOS_ACTION_BASE: ${{ inputs.base }}
+        AOS_ACTION_REF: ${{ github.action_ref }}
+      run: python3 -IB "$GITHUB_ACTION_PATH/scripts/run-action"

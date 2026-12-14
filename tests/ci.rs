@@ -152,3 +152,50 @@ fn init_detects_a_native_suite_and_never_overwrites_a_project_config() {
     fs::write(root.join("tests/test_sum.py"), "").unwrap();
     invoke(root, &["run"], false);
 }
+
+#[test]
+fn init_cannot_follow_a_redirected_configuration_directory() {
+    let dir = tempfile::tempdir().unwrap();
+    let outside = tempfile::tempdir().unwrap();
+    symlink(outside.path(), dir.path().join(".aos")).unwrap();
+    invoke(dir.path(), &["init", "rust"], false);
+    assert!(!outside.path().join("ci.json").exists());
+}
+
+#[test]
+fn action_preserves_failures_and_treats_the_base_and_build_output_as_data() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    write(
+        root,
+        json!({"version":1,"steps":[
+            {"id":"failing","argv":["sh","-c","echo '::warning::example'; exit 5"]},
+            {"id":"downstream","after":["failing"],"argv":["true"]}
+        ]}),
+    );
+    let run = Command::new("python3")
+        .current_dir(root)
+        .env("AOS_CONFIG", root.join("config"))
+        .env("XDG_CACHE_HOME", root.join(".cache"))
+        .env("AOS_ACTION_BINARY", env!("CARGO_BIN_EXE_aos"))
+        .env("AOS_ACTION_BASE", "HEAD; touch unexpected")
+        .env("RUNNER_TEMP", root)
+        .args([
+            "-IB",
+            concat!(env!("CARGO_MANIFEST_DIR"), "/scripts/run-action"),
+        ])
+        .output()
+        .unwrap();
+    assert!(!run.status.success());
+    assert!(!root.join("unexpected").exists());
+    let log = String::from_utf8(run.stdout).unwrap();
+    let prefix = log
+        .lines()
+        .next()
+        .unwrap()
+        .strip_prefix("::stop-commands::")
+        .unwrap();
+    assert!(!prefix.is_empty() && log.ends_with(&format!("::{prefix}::\n")));
+    assert!(log.contains("failed  failing") && log.contains("skipped  downstream"));
+    assert!(log.contains("::warning::example"));
+}

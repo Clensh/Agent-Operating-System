@@ -10,6 +10,20 @@ pub(crate) fn summary(page: &Value) -> String {
         get(page, "wall_ms"),
         get(page, "peak_parallelism")
     );
+    if let Some(scope) = page["scope"]["reason"].as_str() {
+        let _ = writeln!(log, "Coverage · {scope}");
+        if let Some(omitted) = page["scope"]["omitted"]
+            .as_array()
+            .filter(|v| !v.is_empty())
+        {
+            let ids = omitted
+                .iter()
+                .filter_map(Value::as_str)
+                .collect::<Vec<_>>()
+                .join(", ");
+            let _ = writeln!(log, "Omitted · {ids}");
+        }
+    }
     if let Some(reason) = page["reason"].as_str() {
         let _ = writeln!(log, "{reason}");
     }

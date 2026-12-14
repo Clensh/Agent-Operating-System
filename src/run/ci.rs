@@ -182,6 +182,7 @@ pub fn terminal(args: &[String]) -> Result<()> {
         ..Options::default()
     };
     let mut patch = false;
+    let mut human = false;
     let mut flags = options.iter().map(String::as_str);
     while let Some(key) = flags.next() {
         match key {
@@ -193,6 +194,7 @@ pub fn terminal(args: &[String]) -> Result<()> {
             }
             "--fresh" if action == "run" && !config.fresh => config.fresh = true,
             "--patch" if config.prime && !patch => patch = true,
+            "--summary" if action == "run" && !human => human = true,
             _ => bail!("unknown or duplicate CI option"),
         }
     }
@@ -213,7 +215,11 @@ pub fn terminal(args: &[String]) -> Result<()> {
                 }
             }
             let value = interruptible(run(&root, &paths, config))?;
-            println!("{value}");
+            if human {
+                print!("{}", summary(&value));
+            } else {
+                println!("{value}");
+            }
             ensure!(value["ok"] == true, "CI failed");
         }
         _ => bail!("expected aos ci init, plan, prime or run"),

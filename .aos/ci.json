@@ -1,0 +1,32 @@
+{
+  "version": 1,
+  "timeout_ms": 600000,
+  "steps": [
+    {
+      "id": "test",
+      "argv": ["./scripts/test"],
+      "exclusive": "cargo",
+      "threads": "auto",
+      "memory_mib": 896,
+      "estimate_ms": 16000
+    },
+    {
+      "id": "clippy",
+      "argv": ["cargo", "clippy", "--locked", "--all-targets", "--", "-D", "warnings"],
+      "exclusive": "cargo",
+      "threads": "auto",
+      "memory_mib": 768,
+      "estimate_ms": 9000
+    },
+    {
+      "id": "format",
+      "argv": ["cargo", "fmt", "--check"],
+      "memory_mib": 128
+    },
+    {
+      "id": "syntax",
+      "argv": ["./scripts/check-syntax"],
+      "memory_mib": 128
+    }
+  ]
+}

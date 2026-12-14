@@ -19,13 +19,8 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
-      - run: |
-          cargo fmt --check
-          cargo clippy --locked --all-targets -- -D warnings
-          ./scripts/test
-      - name: Check client and installer syntax
-        run: |
-          for f in web/*.js os/runtime/*.mjs; do node --input-type=module --check < "$f"; done
-          while read -r f; do
-            if head -1 "$f" | grep -Eq '^#!.*/(ba)?sh$'; then bash -n "$f"; fi
-          done < <(git ls-files os scripts)
+      - name: Build the checkout's CI engine
+        run: cargo build --locked --bin aos
+      - uses: ./
+        with:
+          binary: ./target/debug/aos

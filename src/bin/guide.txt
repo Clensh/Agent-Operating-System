@@ -34,6 +34,7 @@ aos ci init [RUNNER ...]                Create the manifest without replacing an
 aos ci plan [--base REF]                Preview scheduling and change coverage without running steps
 aos ci prime --patch < edits.json       Prepare opted-in artifacts without applying the proposed patch
 aos ci run [--fresh] [--expect SHA256]  Run the whole graph. Tests execute even on a prepared artifact hit
+aos ci run --summary [--base REF]       Read step results, logs and any omitted checks
 aos check ci                            Queue a full pipeline pinned to current Git inputs
 aos github status                       Check GitHub access. The human owner runs aos github login
 
