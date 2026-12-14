@@ -4,6 +4,8 @@ Uses a local ephemeral thread and direct tool calls. Sends no model turns.
 Run with an absolute path to the aos executable on a host with Codex installed.
 """
 
+import contextlib
+import errno
 import json
 import os
 import signal
@@ -41,12 +43,41 @@ def timeout(sig, frame):
     raise TimeoutError("app server timeout")
 
 
+@contextlib.contextmanager
+def scratch_home():
+    # A detached plugin installer may complete a final rename during cleanup.
+    # Retry that race only. Unrelated errors must still fail the check.
+    folder = tempfile.TemporaryDirectory(prefix=".aos-test-", dir=Path.home())
+    try:
+        yield folder.name
+    finally:
+        for i in range(6):
+            try:
+                folder.cleanup()
+                break
+            except OSError as error:
+                if error.errno != errno.ENOTEMPTY or i == 5:
+                    raise
+                time.sleep(0.05 * (i + 1))
+
+
+def stop_group(server):
+    # EOF lets the server finish pending writes. A wedged test helper cannot
+    # keep the run alive. Its process group is private to this test.
+    try:
+        server.communicate(timeout=2)
+    except subprocess.TimeoutExpired:
+        with contextlib.suppress(ProcessLookupError):
+            os.killpg(server.pid, signal.SIGKILL)
+        server.wait(timeout=3)
+
+
 if len(sys.argv) != 2 or not Path(sys.argv[1]).is_absolute():
     sys.exit("Pass the absolute path to the Agent OS CLI")
 signal.signal(signal.SIGALRM, timeout)
 signal.alarm(40)
 # Codex rejects helper binary creation in a system-wide temporary directory.
-with tempfile.TemporaryDirectory(prefix=".aos-test-", dir=Path.home()) as tmp:
+with scratch_home() as tmp:
     home = Path(tmp)
     env = {
         "HOME": tmp,
@@ -72,6 +103,7 @@ with tempfile.TemporaryDirectory(prefix=".aos-test-", dir=Path.home()) as tmp:
         ["codex", "app-server"],
         env=env,
         cwd=home,
+        start_new_session=True,
         stdin=subprocess.PIPE,
         stdout=subprocess.PIPE,
         stderr=subprocess.DEVNULL,
@@ -159,8 +191,4 @@ with tempfile.TemporaryDirectory(prefix=".aos-test-", dir=Path.home()) as tmp:
             assert after["unverified"] == 0 and before["sha256"] != after["sha256"]
             print("Harness tool invocation verified. No hosted turn started.", flush=True)
         finally:
-            p.terminate()
-            try:
-                p.wait(timeout=2)
-            except subprocess.TimeoutExpired:
-                p.kill()
+            stop_group(p)
