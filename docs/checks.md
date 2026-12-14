@@ -1,6 +1,6 @@
 # Verify work from the console or a terminal
 
-In **Projects**, choose a trusted checkout, pick a check and press **Run**. Use **Jobs** to follow it later. The same queue is available from the terminal at the root of a Git repository directly under `~/Projects`. One worker runs one task at a time. T3 can keep working independently.
+In **Projects**, choose a trusted checkout, pick a check and press **Run**. Use **Jobs** to follow it later. The same queue is available from the terminal at the root of a Git repository directly under `~/Projects`. One worker runs one task at a time. T3 can keep working independently. Run `aos capabilities` in a checkout for the installed tools and detected project files. All 15 language runners ship with the native system. Projects still supply their own dependencies and tests.
 
 | Terminal command | What runs |
 | --- | --- |
@@ -10,6 +10,18 @@ In **Projects**, choose a trusted checkout, pick a check and press **Run**. Use 
 | `aos check rust` | Run `cargo test --locked` with bounded compiler and test parallelism. Requires a lockfile. |
 | `aos check python` | Run `python3 -B -m unittest discover`. Use `.venv/bin/python` if present and start discovery in `tests/` if it exists. |
 | `aos check npm` | Run `npm --offline test` with `CI=true`. The project supplies its own test command. Install dependencies separately. |
+| `aos check pytest` | Run pytest without bytecode writes or its cache plugin, using the local virtual environment when present. |
+| `aos check node` | Run the built-in Node test runner with bounded concurrency. |
+| `aos check typescript` | Type-check the root `tsconfig.json` with `tsc --noEmit`. |
+| `aos check go` | Test all packages with the local toolchain and module proxy disabled. |
+| `aos check cmake` | Configure and build in `build/`, then run CTest. Missing tests fail the check. |
+| `aos check maven` | Run the Maven test phase offline with `failIfNoTests`. |
+| `aos check dotnet` | Run `dotnet test --no-restore` for an existing solution or project. |
+| `aos check ruby` | Run `rake test` from the project’s Rakefile. |
+| `aos check php` | Use project PHPUnit or the packaged version with an existing configuration. |
+| `aos check swift` | Run package tests with automatic dependency resolution disabled. |
+| `aos check zig` | Run the build file’s `test` step with bounded parallelism. |
+| `aos check elixir` | Run Mix tests in the test environment with Hex offline and bounded schedulers. |
 
 Only run tests in projects you trust. Tests and their lifecycle scripts run as the owner of the workspace. The npm offline option applies to npm's package access. Project code can still use the network. A passing command only establishes the result of that command. Check discovery and coverage for your project.
 

@@ -2,11 +2,11 @@
 
 A private workstation for running T3 Code, hosted Codex and Claude Code, Git and verification jobs on a VPS or an x86-64 PC. Start a desktop only when a task needs one. Disconnect your laptop and come back to the same work.
 
-**0.3 runs directly on Ubuntu 24.04 LTS.** It uses the host kernel, systemd and hardware drivers, sets `agent-os.target` as the default boot target and adds an independently signed release channel. The native installation preserves existing host services. The Debian image in `os/host` is a separate staging option. There is no bare-metal ISO or custom kernel in this release.
+**0.4 runs directly on Ubuntu 24.04 LTS.** It uses the host kernel, systemd and hardware drivers, sets `agent-os.target` as the default boot target and adds an independently signed release channel. The native installation preserves existing host services. The Debian image in `os/host` is a separate staging option. There is no bare-metal ISO or custom kernel in this release.
 
 ## Open your workstation
 
-On a configured Mac, launch **Agent OS** from Applications. The menu bar server icon opens another console tab, reconnects or closes the private tunnel. The console and T3 use local loopback addresses through SSH. No public dashboard, T3 or VNC port is required.
+On a configured Mac, launch **Agent OS** from Applications. The menu bar icon opens the console, T3 Code or the Linux desktop. It also reconnects or closes the private tunnel. The console follows the Mac’s light or dark appearance. The console and T3 use local loopback addresses through SSH. No public dashboard, T3 or VNC port is required.
 
 1. Choose **Open T3 Code** to work on a project. Use **Start desktop** for Xfce, a terminal, Firefox and a file manager. Closing a tab preserves the desktop. **End session** closes its applications and releases memory.
 2. Open **System** and check sign-in. In a terminal on the workstation, sign into the providers you use with `codex login --device-auth`, `claude auth login` or `gh auth login --web`. Credentials stay in that account.
@@ -16,9 +16,12 @@ See the [installation and recovery guide](docs/operations.md) for a new host, th
 
 ## How agents use it
 
-The same Rust implementation serves the `aos` command, project tools in the console and a local MCP server registered with Codex and Claude. Run in a Git working tree. Use [the shared check queue](docs/checks.md) on the installed workstation to run Rust, Python and npm tests from a terminal or the console.
+The same Rust implementation serves the `aos` command, project tools in the console and a local MCP server registered with Codex and Claude. Run in a Git working tree. Start with the [agent workflow](docs/agent-workflow.md). The [shared check queue](docs/checks.md) has 15 language runners. The console shows which match the selected checkout.
 
 ```sh
+aos guide
+aos capabilities
+aos resources
 aos map
 aos tree src
 aos find router
@@ -26,6 +29,7 @@ aos symbols dispatch
 aos refs dispatch src
 aos trace dispatch,serve src
 aos grep 'fn dispatch'
+aos outline src/protocol.rs
 aos context src/protocol.rs
 aos read src/protocol.rs 10
 aos git
@@ -52,7 +56,9 @@ The Rust worker records accepted jobs in SQLite, prevents duplicate submissions 
 
 ## Updates
 
-The root-owned manager checks [stable releases on GitHub](https://github.com/Clensh/Agent-Operating-System/releases) hourly. It verifies the operator signature, channel, sequence, expiry and bundle digest. Compatible console changes apply live. Runtime changes, including T3 and harness pins, wait for a quiet machine. A required reboot happens automatically after an additional idle check. The previous working release is retained. [Release procedure](docs/releasing.md)
+The root-owned manager checks [stable releases on GitHub](https://github.com/Clensh/Agent-Operating-System/releases) about every 15 minutes. It verifies the operator signature, channel, sequence, expiry and bundle digest. Compatible console changes apply live. Runtime changes, including T3 and harness pins, wait for a quiet machine. A required reboot happens automatically after an additional idle check. The previous working release is retained. [Release procedure](docs/releasing.md)
+
+The native install includes the complete [development package list](os/native/development.txt). The manager checks those Ubuntu packages daily and installs verified changes at idle. T3 Code, Codex, Claude Code, Swift, Zig, Node.js, TypeScript and the other [pinned tools](os/runtime/tools.json) advance with signed Agent OS releases. Check **System → Updates** or run `aos update status` for installed versions. Project dependencies stay under the project’s control.
 
 ## Development
 

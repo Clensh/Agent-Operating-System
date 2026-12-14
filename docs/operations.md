@@ -12,7 +12,7 @@ Hosted models need network connectivity and provider authorization. They need no
 | Daily development with several hosted agents | 8 dedicated vCPU | 32 GiB | 500 GiB NVMe |
 | Large projects on a dedicated PC | 12–16 cores | 64 GiB | 2 TiB NVMe |
 
-The initial installation needs at least 3 GiB RAM and 16 GiB free **after** base packages, plus room for provider downloads, SDKs and upgrades. Reserve at least 25 GiB free before starting. Use an extra filesystem or expand the workspace for large projects. Capacity settings protect host memory, leave a CPU available where possible and cap compiler parallelism. The check queue runs one task at a time. T3 can run independent interactive work.
+The initial installation needs at least 3 GiB RAM and 16 GiB free **after** base packages, plus room for provider downloads, SDKs and upgrades. Plan for at least 30 GiB free before starting. The 0.4 tool archives and their expanded files need about 7.2 GiB of staging space on a fresh machine, plus a 3 GiB system reserve. Reused versions are verified in place. Use an extra filesystem or expand the workspace for large projects. Capacity settings protect host memory, leave a CPU available where possible and cap compiler parallelism. The check queue runs one task at a time. T3 can run independent interactive work.
 
 The worker checks the host and both of its [cgroup v2 memory budgets](https://docs.kernel.org/admin-guide/cgroup-v2.html) before starting a heavy task. The estimate allows for reclaiming clean file cache and reserves mapped, shared and dirty pages. It limits compiler parallelism to the smallest applicable CPU, memory and configured slot count. Builds and Git verification wait below 640 MiB of estimated headroom, below 768 MiB of workspace space, below 2 GiB of free host space or during high memory or I/O pressure. Lightweight map and diff checks can still run. These estimates cannot predict an unusually large allocation.
 
@@ -69,7 +69,9 @@ The Mac launcher handles login and reconnect for you. Never publish these ports 
 
 ## Workspace tools
 
-In T3 Code and the desktop terminal, use `gh`, `git lfs`, `uv`, `uvx`, `node`, `npm` and `npx` from the workstation SDK. Tool updates travel with a signed Agent OS release. The system Python stays under Ubuntu package management. Use [uv](https://docs.astral.sh/uv/pip/environments/) for isolated environments and package installation. A fresh installation omits Ubuntu's optional `python3-venv` and bundled pip wheels. Projects that call `python3 -m venv` with pip seeding directly may need that optional package.
+Open **Agent OS** on the Mac and use the menu bar to launch T3 Code or the desktop directly. On Linux the dock opens Projects, Terminal, T3 Code, Firefox and the editor. The first launch upgrades the previous stock panel only when its saved configuration still matches. Customized panels keep their settings.
+
+The default SDK is shared by the desktop, T3 and the worker. Use `aos capabilities` to check availability, `aos resources` to see build headroom and [the agent workflow](agent-workflow.md) for examples. The native image includes Python venv, pip, pipx and uv. Use a project environment such as `python3 -m venv .venv` or [uv](https://docs.astral.sh/uv/pip/environments/) to keep project dependencies separate from system Python.
 
 ```sh
 uv venv --python /usr/bin/python3 .venv
@@ -110,7 +112,13 @@ There is no automatic expiration. After checking that a checkpoint is no longer 
 
 ## Maintenance and recovery
 
-The stable release channel pins T3, the provider CLIs, Node.js 26 LTS, its bundled npm, the Git helpers, uv and the browser desktop client. Ubuntu manages the distribution packages and kernel independently. On the native installation, the daily unattended updater also accepts Firefox ESR from the signed Mozilla repository. The APT preference file blocks other packages from that source. Keep Ubuntu's daily timers enabled. The Agent OS maintenance timer controls reboots after idle. An active browser may require relaunching after a package update.
+The workstation checks the signed stable release about every 15 minutes. T3 Code, Codex, Claude Code, Swift, Zig, Node.js and npm, TypeScript, pnpm, Yarn, esbuild, GitHub CLI, Git LFS, uv and the browser desktop client follow reviewed release pins. Binaries are staged before the quiet period. A release switch rechecks the unpacked files offline.
+
+Once a day the manager resolves the [default Ubuntu development packages](../os/native/development.txt) against the machine’s signed APT indexes. This also repairs missing packages. New releases can extend the list. An unavailable GitHub feed leaves daily package checks for the installed release independent. Host security updates and the kernel stay under Ubuntu’s package manager. Its daily unattended updater also accepts Firefox ESR from the signed Mozilla repository. The APT preference file blocks other packages from that source. An active browser may need relaunching after a package update.
+
+Open **System → Updates** for the most recent check, the installed release and pending versions. Expand **Ubuntu development packages** to see individual versions and holds. `aos update status` returns the same information. **Check now** or `aos update check` asks the existing manager to check the stable channel and package candidates. Repeated requests coalesce and have a two-minute cooldown. They cannot choose a URL, run an installer or override an idle check. APT candidates reflect the last successful index refresh by `apt-daily.timer`.
+
+The manager waits for two minutes of observed idle time and a further minute without new work before a disruptive update. **End session** stops a desktop when its work is saved. Closing the viewer alone leaves it running. The Mac app is installed separately using `./scripts/install-mac`.
 
 ```sh
 sudo systemctl list-timers 'agent-*'

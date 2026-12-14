@@ -2,6 +2,30 @@
 
 Measured on 14 December 2026 on a small VPS shared with existing applications. These are engineering measurements for a particular build. They do not predict model latency, hosted token throughput or performance on another machine.
 
+## Agent tools in 0.4
+
+The 0.4 candidate and installed 0.3 binary ran in turn on the same two-vCPU VPS. Each process built a fresh inventory, followed by 40 warm calls per query over MCP. The fixture used 100,000 Git index entries. It measures path queries without opening 100,000 source files. Values are milliseconds.
+
+| Operation | 0.3 | 0.4 |
+| --- | ---: | ---: |
+| First map, single run | 124.981 | 140.533 |
+| Warm map, median / p95 | 0.072 / 0.105 | 0.109 / 0.212 |
+| Exact file, median / p95 | 0.645 / 0.783 | 0.443 / 0.592 |
+| Broad file search, median / p95 | 4.574 / 5.179 | 2.928 / 3.381 |
+
+Broad searches can reuse a matching prefix across adjacent names. A separate 16-round alternating run compared ranked results for 13 queries. The median for `module` fell from 5.710 to 4.183 ms. The `.rs` suffix was effectively unchanged at 4.669 and 4.685 ms. First maps and some warm results took longer in the paired run. Host load, page cache, filesystem state and names all matter.
+
+With 10,000 files on disk, the 0.4 first map took 15.342 ms and warm maps took 0.089 ms at p50. Four independent symbol scans took 210.104 ms. One grouped trace took 46.362 ms on the same build. These calls include JSON and local transport, excluding a hosted agent turn.
+
+The fast suite runs 47 Rust and 31 Python tests on the Mac and VPS. Separate commissioning checks exercised all 18 MCP tools through a temporary Codex app server, all 15 language runners on offline fixture projects, and language server inspection in eight languages. SourceKit returned hover and a definition but no references on a cold Swift fixture. Inspect partial results before editing. The full compiler tests are deliberately separate from the fast loop. A cold Zig build in a disposable home took about 142 seconds.
+
+```sh
+python3 scripts/check-codex /usr/local/bin/aos
+python3 scripts/check-runners /usr/local/bin/aos
+python3 scripts/check-inspect /usr/local/bin/aos
+python3 scripts/check-browser /usr/local/bin/aos
+```
+
 ## Project tools in 0.1
 
 The candidates used the native x86-64 Rust release binaries, a 2-vCPU VPS with about 3.7 GiB of RAM, a 38 GiB host disk and a compressed 12 GiB Btrfs workspace. The test invoked the installed Git executable and one long-lived `aos mcp` process per fixture, accounting for the stdio and JSON round trip. Each warm measurement used 40 requests. The p95 is the nearest-rank 38th sorted sample. Time is in milliseconds.

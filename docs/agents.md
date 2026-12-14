@@ -2,6 +2,8 @@
 
 [Plan](../README.md) · [Git and GitHub](version-control.md) · [Extensions](extensions.md) · [Release rules](updates.md)
 
+For the installed CLI, MCP tools, language servers and default package policy see the [agent workflow](agent-workflow.md) and [operations guide](operations.md). The following sections describe the longer-term architecture.
+
 ## Upgrade Codex, Claude and other harnesses independently
 
 Track OS, T3, each provider CLI, tool protocol and index schema separately. Detect the owning installer. Use one update mechanism per component. Test pinned candidates in a disposable workspace with synthetic credentials before promotion. Check login discovery, model listing, streaming, tool calls, cancellation, permissions, resume and T3 compatibility. Keep running turns on their current binary. Route new sessions to the tested version and retire the old one after drain. Defer in-place upgrades until idle. Quarantine failures, retain compatible state and never loosen permissions to recover. Surface expired tokens, incompatible migrations, revoked releases, rate limits and provider outages separately.

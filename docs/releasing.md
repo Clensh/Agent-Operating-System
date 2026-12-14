@@ -4,7 +4,7 @@ Agent OS follows the latest stable [GitHub release](https://github.com/Clensh/Ag
 
 ## Check providers and workspace tools
 
-Run `python3 scripts/check-providers` on the build machine to compare the pinned versions with the stable GitHub and npm releases. For a proposed change, run the following from the repository root.
+Run `python3 scripts/check-providers` on the build machine to compare the pins with upstream releases. Use Python 3.12 or newer. For a proposed change, run the following from the repository root.
 
 ```sh
 mkdir -p .build
@@ -12,9 +12,12 @@ python3 scripts/check-providers --candidate .build/proposed-pins.json
 diff -u os/providers.json .build/proposed-pins.json
 python3 scripts/check-providers --tools --candidate .build/proposed-tools.json
 diff -u os/runtime/tools.json .build/proposed-tools.json
+# After reviewing new pins, construct the final manifests from verified archives.
+python3 scripts/seal-tools .build/proposed-pins.json --output .build/sealed-pins.json
+python3 scripts/seal-tools .build/proposed-tools.json --output .build/sealed-tools.json
 ```
 
-The command refuses to overwrite an existing proposal. It rejects downgrades and changed metadata for a pinned version. Verify the publisher, platform, archive layout and executable paths independently. Review `os/providers.json` for T3 Code, Codex and Claude Code. Review `os/runtime/tools.json` separately for GitHub CLI, Git LFS, uv, the browser desktop client and Node.js. The Node checker follows the selected LTS major and records the bundled npm version. Verify [Node release checksums and signatures](https://github.com/nodejs/node#verifying-binaries) before accepting changes. Test the actual binaries and T3 profile migration against a disposable copy before signing. An upstream announcement alone never authorizes code execution on the host.
+The command refuses to overwrite an existing proposal. It rejects downgrades and changed metadata for a pinned version. Verify the publisher, platform, archive layout and executable paths independently. Review `os/providers.json` for T3 Code, Codex and Claude Code. Review `os/runtime/tools.json` for GitHub CLI, Git LFS, uv, the desktop client, Node.js, TypeScript, pnpm, Yarn, esbuild, Swift and Zig. The candidate check authenticates new Swift and Zig archives with GPG and minisign. Verify the [Swift signing key](https://www.swift.org/keys/active/) and [Zig public key](https://ziglang.org/download/) independently before changing anchors. The sealing step hashes normalized extracted trees and computes space requirements. Diff both sealed files against the proposals and copy the reviewed outputs into the corresponding tracked manifests. The Node checker follows the selected LTS major and records the bundled npm version. Verify [Node release checksums and signatures](https://github.com/nodejs/node#verifying-binaries) before accepting changes. Test the actual binaries and T3 profile migration against a disposable copy before signing. An upstream announcement alone never authorizes code execution on the host.
 
 ## Build and promote
 
@@ -39,9 +42,9 @@ The signing script defaults to `~/.config/agent-os/release`. Add `--reboot` for 
 
 ## What changes automatically
 
-The manager checks the stable feed hourly with jitter. OpenSSH verifies a detached signature in namespace `agent-os-v1`. The signed metadata binds repository, target, channel, sequence, version, commit, size, hash, validity window and reboot policy. The manager refuses older sequences and conflicting content at a known sequence. A new manifest lasts 90 days. Publish a fresh higher sequence before expiry. Expired metadata prevents new installation and activation. It does not stop a running machine.
+The manager checks the stable feed every 15 minutes with up to 90 seconds of jitter. An unchanged manifest can reuse a cached detached signature. Its bytes, signer and expiry are verified on every check. OpenSSH verifies a detached signature in namespace `agent-os-v1`. The signed metadata binds repository, target, channel, sequence, version, commit, size, hash, validity window and reboot policy. The manager refuses older sequences and conflicting content at a known sequence. A new manifest lasts 90 days. Publish a fresh higher sequence before expiry. Expired metadata prevents new installation and activation. It does not stop a running machine.
 
-A verified bundle contains the Rust binaries, UI, native policy, runtime, update manager, public signer and both sets of tool pins. The release manager verifies the bundle before extraction and fingerprints the unpacked files before switching. Tools are downloaded separately from the specified upstream URLs. Each archive has its own pinned digest. Workspace tools switch at idle with the runtime. Only a provider change triggers a T3 profile checkpoint. A provider upgrade requires a tested, signed Agent OS release. Workspace processes do not need root or permission to replace their binaries.
+A verified bundle contains the Rust binaries, UI, native policy, runtime, update manager, public signer and both sets of tool pins. The release manager verifies the bundle before extraction and fingerprints the unpacked files before switching. Tools are downloaded separately from the specified upstream URLs. Each archive has a pinned digest and a second digest for the unpacked files and permissions. The manager stages two components at a time and reserves 3 GiB beyond the estimated staging cost. Activation rechecks the installed trees offline. Workspace tools switch at idle with the runtime. Only a provider change triggers a T3 profile checkpoint. A provider upgrade requires a tested, signed Agent OS release. Workspace processes do not need root or permission to replace their binaries.
 
 | Change | Behavior |
 | --- | --- |
@@ -49,7 +52,10 @@ A verified bundle contains the Rust binaries, UI, native policy, runtime, update
 | Worker binary | Wait for idle, stop the worker, switch, run checks and resume. |
 | Runtime or provider set | Wait for idle. Stop the worker and T3. Checkpoint the T3 profile before a pin change. Apply policies, start services, check tool versions, socket responses and readable activity state. |
 | Host reboot required | Record the boot ID. Check for idle again. A new boot consumes the request, preventing a reboot loop. |
-| Distribution packages | Ubuntu's package manager remains responsible for packages and the kernel. Agent OS defers automatic restart until activity checks pass. |
+| Default development profile | The signed list in `os/native/development.txt` is installed on first bootstrapping. An upgrade stages missing packages. Daily checks resolve Ubuntu updates independently of GitHub availability and apply them only at idle. |
+| Host security and Firefox ESR | Ubuntu’s daily timers use the host security sources and the limited Mozilla source. Agent OS defers automatic restart until activity checks pass. |
+
+The package planner checks signed Ubuntu origins, explicit versions, holds, dependencies and the complete simulated transaction. Before invoking APT offline, it verifies the same plan and all archive digests again. It rejects removals and downgrades. If package state drifts during staging, check the journal and request a new plan. APT package changes have their own recovery procedure and are outside the application slot rollback.
 
 The manager samples pending work about every 20 seconds. At least 120 seconds of quiet start a 60-second drain. A new job, active T3 connection, desktop, other workspace process, maintenance hold, unreadable state or a long gap in observations resets the window. A reboot also checks host logins and package maintenance. This policy covers the managed workspace. Administrators of unrelated applications should use the hold file during other sensitive work.
 
