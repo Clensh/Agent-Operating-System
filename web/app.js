@@ -2,7 +2,7 @@ import { $, icon, button, duration, stamp, failure, update, text, invalidate } f
 import { connect, api, events, popup, launchT3 } from './client.js';
 import { trace, traceControls, record, readings, seed } from './trace.js';
 import { projectsPage, overviewList } from './projects.js';
-import { jobsPage, renderJobs, refreshJobs, openJob, cancelJob } from './jobs.js';
+import { jobsPage, renderJobs, refreshJobs, openJob, cancelJob, pipelineProgress } from './jobs.js';
 import { systemPage, systemStatus, desktopPage, checkProviders, requestCheck } from './system.js';
 import { signIn } from './sign-in.js';
 
@@ -61,6 +61,7 @@ function syncSample(sample) {
   data=sample;
   const agents=data.roles?.agents!==false, ci=data.roles?.ci!==false;
   $('a[href="#desktop"]').hidden=!agents;
+  $('.rail-link[data-action="pair"]').hidden=!agents;
   if (reconnected) {
     text('#connection','Live');
     $('#connection').className='live';
@@ -75,6 +76,7 @@ function syncSample(sample) {
   if (banner.hidden!==!notice) banner.hidden=!notice;
   text('#notice',notice);
   record(data);
+  pipelineProgress(data.pipeline,data.at);
   if (!section || modeChanged) navigate(false);
   else {
     if (reconnected && section==='overview') loadProjects();

@@ -63,6 +63,40 @@ fn revision(root: &Path, name: &str) -> Result<String> {
 }
 
 impl Git {
+    /// Include staged-only changes, removed names, untracked files and dirty
+    /// submodules. Invalid encoding or any truncation disables selection.
+    pub(crate) fn ci_changes(root: &Path, base: &str) -> Result<(String, Vec<String>)> {
+        ensure!(root.join(".git").exists(), "run at the checkout root");
+        let id = revision(root, base)?;
+        let mut paths = std::collections::BTreeSet::new();
+        let diff = [
+            "diff",
+            "--name-only",
+            "--no-renames",
+            "--no-ext-diff",
+            "--no-textconv",
+            "--ignore-submodules=none",
+            "-z",
+        ];
+        let mut work = diff.to_vec();
+        work.extend([id.as_str(), "--"]);
+        let mut staged = diff.to_vec();
+        staged.extend(["--cached", id.as_str(), "--"]);
+        for args in [
+            work,
+            staged,
+            vec!["ls-files", "--others", "--exclude-standard", "-z"],
+        ] {
+            let raw = git(root, &args, 1024 * 1024)?;
+            for item in std::str::from_utf8(&raw)?.split_terminator('\0') {
+                ensure!(crate::project::visible_path(item), "unclassified change");
+                paths.insert(item.to_owned());
+                ensure!(paths.len() <= 4096, "too many changes to classify");
+            }
+        }
+        Ok((id, paths.into_iter().collect()))
+    }
+
     pub(crate) fn compare(root: &Path, base: &str, tip: &str, limit: usize) -> Result<Value> {
         ensure!(root.join(".git").exists(), "run at the checkout root");
         let base = revision(root, base)?;

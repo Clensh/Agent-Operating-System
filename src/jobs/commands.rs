@@ -5,7 +5,7 @@ use anyhow::{Context, Result, bail, ensure};
 use std::path::Path;
 use tokio::process::Command;
 
-pub(super) fn plan(task: Task, root: &Path, slots: usize) -> Result<Vec<Command>> {
+pub(crate) fn plan(task: Task, root: &Path, slots: usize) -> Result<Vec<Command>> {
     let git = |args: &[&str]| {
         let mut cmd = Command::from(crate::project::inspection(root));
         cmd.args(args);
@@ -165,6 +165,7 @@ pub(super) fn plan(task: Task, root: &Path, slots: usize) -> Result<Vec<Command>
                 .env("ERL_FLAGS", format!("+S {slots}"));
             vec![cmd]
         }
+        Task::Ci => bail!("CI is executed by the pipeline scheduler"),
         Task::Unsupported => bail!("This check requires a different Agent OS release."),
         Task::Map => {
             let mut cmd = Command::new(std::env::current_exe()?.with_file_name("aos"));

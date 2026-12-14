@@ -1,0 +1,154 @@
+mod support;
+
+use serde_json::{Value, json};
+use std::{fs, os::unix::fs::symlink, path::Path, process::Command};
+use support::git;
+
+fn invoke(root: &Path, args: &[&str], ok: bool) -> Value {
+    let output = Command::new(env!("CARGO_BIN_EXE_aos"))
+        .current_dir(root)
+        .env("AOS_CONFIG", root.join("config"))
+        .env("XDG_CACHE_HOME", root.join(".cache"))
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .arg("ci")
+        .args(args)
+        .output()
+        .unwrap();
+    assert_eq!(output.status.success(), ok, "{args:?} {output:?}");
+    if !ok && output.stdout.is_empty() {
+        return Value::Null;
+    }
+    serde_json::from_slice(&output.stdout).unwrap()
+}
+
+fn write(root: &Path, value: Value) {
+    fs::create_dir_all(root.join(".aos")).unwrap();
+    fs::write(root.join(".aos/ci.json"), value.to_string()).unwrap();
+}
+
+#[test]
+fn validate_the_whole_dag_before_work_and_do_not_execute_during_preview() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let valid = json!({"id":"first","argv":["touch","started"]});
+    for invalid in [
+        json!({"id":"later","runner":"unknown"}),
+        json!({"id":"later","argv":["true"],"runner":"go"}),
+        json!({"id":"later","argv":["true"],"after":["later"]}),
+        json!({"id":"later","argv":["true"],"typo":1}),
+        json!({"id":"later","argv":["true"],"cwd":".."}),
+        json!({"id":"later","argv":["true"],"threads":"auto","cpu_millicores":50}),
+        json!({"id":"later","argv":["true"],"inputs":["a/../b"]}),
+        json!({"id":"first","argv":["true"]}),
+    ] {
+        write(root, json!({"version":1,"steps":[valid,invalid]}));
+        invoke(root, &["run"], false);
+    }
+    write(root, json!({"version":1,"steps":[valid]}));
+    let preview = invoke(root, &["plan"], true);
+    assert_eq!(preview["waves"], json!([["first"]]));
+    assert!(!root.join("started").exists());
+    fs::rename(root.join(".aos/ci.json"), root.join("indirect")).unwrap();
+    symlink("../indirect", root.join(".aos/ci.json")).unwrap();
+    invoke(root, &["run"], false);
+    assert!(!root.join("started").exists());
+}
+
+#[test]
+fn bottleneck_first_declaration_order_reporting_failure_isolation_and_timeouts() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    write(
+        root,
+        json!({"version":1,"parallelism":1,"steps":[
+            {"id":"small","argv":["sh","-c","echo C >> done; printf $CI"]},
+            {"id":"start","argv":["sh","-c","echo A >> done"]},
+            {"id":"build","argv":["sh","-c","echo B >> done; exit 7"],"after":["start"],"estimate_ms":900},
+            {"id":"blocked","argv":["touch","wrong"],"after":["build"]},
+            {"id":"timeout","argv":["sleep","5"],"timeout_ms":20}
+        ]}),
+    );
+    let v = invoke(root, &["run"], false);
+    assert_eq!(v["priority"][0], "start");
+    assert_eq!(v["steps"][0]["stdout"], "true");
+    assert_eq!(v["steps"][2]["code"], 7);
+    assert_eq!(v["steps"][3]["blocked_by"], "build");
+    assert_eq!(v["steps"][4]["reason"], "Time limit exceeded");
+    assert!(!root.join("wrong").exists());
+    assert_eq!(fs::read_to_string(root.join("done")).unwrap(), "A\nB\nC\n");
+}
+
+#[test]
+fn changed_graph_covers_staged_and_untracked_paths_and_rejects_stale_results() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    git(root, &["init", "-q"]);
+    write(
+        root,
+        json!({"version":1,"steps":[
+            {"id":"base","argv":["true"],"inputs":["base"]},
+            {"id":"lib","argv":["true"],"inputs":["src"],"after":["base"]},
+            {"id":"other","argv":["true"],"inputs":["src2"],"after":["base"]},
+            {"id":"use","argv":["true"],"inputs":["app"],"after":["lib"]},
+            {"id":"audit","argv":["true"]}
+        ]}),
+    );
+    fs::create_dir(root.join("src")).unwrap();
+    fs::write(root.join("src/file"), "old").unwrap();
+    git(root, &["add", "."]);
+    git(root, &["commit", "-qm", "fixture"]);
+    fs::write(root.join("src/file"), "new").unwrap();
+    git(root, &["add", "."]);
+    fs::write(root.join("src/file"), "old").unwrap();
+    let subset = invoke(root, &["run", "--base", "HEAD"], true);
+    assert_eq!(subset["scope"]["omitted"], json!(["other"]));
+    assert_eq!(subset["steps"].as_array().unwrap().len(), 4);
+    let digest = subset["checked_sha256"].as_str().unwrap();
+    fs::write(root.join("src/extra"), "extra").unwrap();
+    invoke(root, &["run", "--expect", digest], false);
+    fs::remove_file(root.join("src/file")).unwrap();
+    assert_eq!(
+        invoke(root, &["plan", "--base", "HEAD"], true)["scope"]["omitted"],
+        json!(["other"])
+    );
+    fs::write(root.join("package-lock.json"), "{}").unwrap();
+    for base in ["HEAD", "missing"] {
+        assert_eq!(
+            invoke(root, &["plan", "--base", base], true)["scope"]["full"],
+            true
+        );
+    }
+    write(
+        root,
+        json!({"version":1,"steps":[{"id":"stale","argv":["sh","-c","echo '{}' > .aos/ci.json"]}]}),
+    );
+    let stale = invoke(root, &["run"], false);
+    assert_eq!(stale["reason"], "CI manifest changed during execution");
+}
+
+#[test]
+fn init_detects_a_native_suite_and_never_overwrites_a_project_config() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::create_dir(root.join("tests")).unwrap();
+    fs::write(root.join("tests/test_sum.py"),"import unittest\nclass Suite(unittest.TestCase):\n def test_sum(self): self.assertEqual(4,2+2)\n").unwrap();
+    let value = invoke(root, &["init"], true);
+    assert!(
+        value["steps"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|s| s["runner"] == "python")
+    );
+    invoke(root, &["init", "rust"], false);
+    let output = invoke(root, &["run"], true);
+    assert!(
+        output["steps"][0]["stderr"]
+            .as_str()
+            .unwrap()
+            .contains("Ran 1 test")
+    );
+    fs::write(root.join("tests/test_sum.py"), "").unwrap();
+    invoke(root, &["run"], false);
+}

@@ -28,7 +28,7 @@
 .host,.link,#connection { display: flex; align-items: center; gap: 10px; font-size: 14px }
 .host { min-width: 0 }
 .host .icon { width:20px; height:20px }
-nav a[hidden] { display:none }
+.rail nav a[hidden],.rail button.rail-link[hidden] { display:none }
 .host strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
 .host .icon,.link,#region { color:var(--muted) }
 #region:not(:empty)::before { content: "/"; margin-right: 10px; color: #98a7b2 }

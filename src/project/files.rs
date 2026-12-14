@@ -2,7 +2,7 @@ use anyhow::{Result, ensure};
 use rustix::fs::{Mode, OFlags, openat};
 use std::{fs::File, io::Read, path::Path};
 
-pub(super) fn digest(text: &str) -> String {
+pub(crate) fn digest(text: &str) -> String {
     use sha2::{Digest, Sha256};
     format!("{:x}", Sha256::digest(text.as_bytes()))
 }
@@ -82,7 +82,7 @@ pub fn visible_path(path: &str) -> bool {
 /// Keep the entire lookup relative to an open root. Linux resolves the path
 /// in one syscall. On older kernels, walk one no-follow descriptor at a time.
 /// Never retry a rejected path with different resolution rules.
-pub(super) fn open_relative(root: &File, path: &str, directory: bool) -> Result<File> {
+pub(crate) fn open_relative(root: &File, path: &str, directory: bool) -> Result<File> {
     ensure!(visible_path(path), "path excluded");
     let mut flags = OFlags::RDONLY | OFlags::CLOEXEC | OFlags::NOFOLLOW | OFlags::NONBLOCK;
     if directory {
@@ -112,7 +112,7 @@ pub(super) fn open_relative(root: &File, path: &str, directory: bool) -> Result<
     Ok(parent.expect("validated nonempty path"))
 }
 
-pub(super) fn read_data(root: &File, path: &str, bytes: &mut Vec<u8>) -> Result<bool> {
+pub(crate) fn read_data(root: &File, path: &str, bytes: &mut Vec<u8>) -> Result<bool> {
     use std::os::unix::fs::PermissionsExt;
     bytes.clear();
     let mut file = open_relative(root, path, false)?;

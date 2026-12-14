@@ -1,9 +1,13 @@
+#[cfg(test)]
+#[path = "runner_tests.rs"]
+mod tests;
 use super::{Job, Report, Store, commands, verification};
 use crate::{
     project::resolve,
     system::{Metrics, Paths, Sampler},
 };
 use anyhow::{Context, Result};
+use futures_util::{StreamExt, stream::FuturesUnordered};
 use std::{
     fs,
     time::{Duration, Instant},
@@ -11,39 +15,40 @@ use std::{
 use tokio::{net::UnixDatagram, time};
 
 pub async fn execute(job: &Job, paths: &Paths, store: &Store, metrics: &Metrics) -> Result<Report> {
+    execute_slots(job, paths, store, metrics.parallelism()).await
+}
+
+async fn execute_slots(job: &Job, paths: &Paths, store: &Store, slots: usize) -> Result<Report> {
     let root = resolve(&paths.projects, &job.project)?;
+    if job.task == super::Task::Ci {
+        return pipeline(job, paths, store, &root).await;
+    }
     let limit = Duration::from_secs(if job.task.is_test() { 1200 } else { 120 });
     let mut log = String::new();
-    let steps = commands::plan(job.task, &root, metrics.parallelism())?;
+    let steps = commands::plan(job.task, &root, slots)?;
     let deadline = Instant::now() + limit;
     let testing = job.task.is_test();
     let before = testing.then(|| verification::observe(&root)).flatten();
     verification::validate(job.expected_sha256.as_deref(), before.as_ref())?;
-    for cmd in steps {
+    for mut cmd in steps {
+        if job.task.is_test() {
+            crate::run::hint_threads(&mut cmd, slots);
+        }
         if store.stopping(&job.id)? {
             return Ok(Report::new(false, "Cancelled before start"));
         }
         let Some(remaining) = deadline.checked_duration_since(Instant::now()) else {
             return Ok(Report::new(false, format!("{log}Time limit exceeded")));
         };
-        let cancel = async {
-            loop {
-                time::sleep(Duration::from_millis(200)).await;
-                if store.stopping(&job.id).unwrap_or(true) {
-                    break;
-                }
-            }
-        };
-        let output = crate::command::step(cmd, &root, remaining, cancel).await?;
+        let cancel = cancellation(store, &job.id);
+        let mut output = crate::command::step(cmd, &root, remaining, cancel).await?;
+        super::no_tests::validate(job.task, &mut output);
         log.push_str(&format!(
             "{}\n{}{}\n",
             output.reason, output.stdout, output.stderr
         ));
         if !output.ok {
             return Ok(Report::new(false, log));
-        }
-        if let Some(reason) = super::no_tests::rejection(job.task, &output.stdout, output.clipped) {
-            return Ok(Report::new(false, format!("{reason}\n{log}")));
         }
     }
     if testing {
@@ -57,6 +62,88 @@ pub async fn execute(job: &Job, paths: &Paths, store: &Store, metrics: &Metrics)
     Ok(Report::new(true, log))
 }
 
+async fn cancellation(store: &Store, id: &str) {
+    loop {
+        time::sleep(Duration::from_millis(200)).await;
+        if store.stopping(id).unwrap_or(true) {
+            break;
+        }
+    }
+}
+
+async fn pipeline(
+    job: &Job,
+    paths: &Paths,
+    store: &Store,
+    root: &std::path::Path,
+) -> Result<Report> {
+    use crate::run::ci;
+    let expected = job
+        .expected_sha256
+        .as_deref()
+        .context("missing CI fingerprint")?;
+    if store.stopping(&job.id)? {
+        return Ok(Report::new(false, "Cancelled before start"));
+    }
+    let progress = ci::progress::Progress::new(paths, &job.id);
+    let task = ci::run(root, paths, ci::Options::guarded(expected, &progress));
+    let value = tokio::select! {
+        result=task=>result?,
+        _=progress.publish()=>unreachable!(),
+        _=cancellation(store,&job.id)=>return Ok(Report::new(false,"Cancelled")),
+        _=time::sleep(Duration::from_secs(1200))=>return Ok(Report::new(false,"Time limit exceeded")),
+    };
+    let ok = value["ok"] == true
+        && value["scope"]["full"] == true
+        && value["checked_sha256"] == expected
+        && value["preparation_only"] == false;
+    let mut report = Report::new(ok, ci::summary(&value));
+    report.pipeline = ci::progress::Progress::finished(&value);
+    if ok {
+        report.verified = Some(expected.to_owned());
+    }
+    Ok(report)
+}
+
+async fn timed(job: Job, paths: &Paths, status: &Store, slots: usize) -> (String, Report, usize) {
+    let started = Instant::now();
+    let mut result = execute_slots(&job, paths, status, slots)
+        .await
+        .unwrap_or_else(|e| Report::new(false, format!("{e:#}")));
+    result.elapsed_ms = started.elapsed().as_millis().try_into().ok();
+    (job.id, result, slots)
+}
+
+fn claim(store: &mut Store, m: &Metrics, active: usize, free: usize) -> Result<Vec<(Job, usize)>> {
+    let mut ready = Vec::new();
+    for _ in 0..free {
+        let Some(job) = store.claim_for_worker(m, active + free)? else {
+            break;
+        };
+        let pipeline = job.task == super::Task::Ci;
+        ready.push((job, 1));
+        if pipeline {
+            break;
+        }
+    }
+    // A native compiler can absorb spare slots. Scripts and read-only Git
+    // jobs keep one each. CI reserves the machine and schedules its own DAG.
+    let mut spare = free - ready.len();
+    let mut elastic: Vec<_> = ready
+        .iter_mut()
+        .filter(|(job, _)| job.task.is_test() && !super::Task::SCRIPTS.contains(&job.task))
+        .collect();
+    if !elastic.is_empty() {
+        let mut i = 0;
+        while spare > 0 {
+            elastic[i].1 += 1;
+            spare -= 1;
+            i = (i + 1) % elastic.len();
+        }
+    }
+    Ok(ready)
+}
+
 pub async fn run_worker(paths: Paths) -> Result<()> {
     let lease = fs::File::create(paths.run.join("worker.lock"))?;
     lease.try_lock().context("another worker is active")?;
@@ -66,31 +153,34 @@ pub async fn run_worker(paths: Paths) -> Result<()> {
     }
     let mut store = Store::open(&paths.database())?;
     store.recover()?;
-    // Both health checks and clients use the socket as a readiness signal.
-    // Publish it only after the schema and any interrupted jobs are durable.
+    let status = Store::attach(&paths.database(), false)?;
     let wake = UnixDatagram::bind(socket)?;
     let mut sampler = Sampler::default();
     let mut buf = [0; 1];
+    let mut running = FuturesUnordered::new();
+    let mut used = 0;
     loop {
-        // A datagram wakes pending work immediately. The timeout covers a
-        // lost wakeup, without taking a write lock or sampling an idle host.
-        if !store.waiting()? {
-            let _ = time::timeout(Duration::from_secs(8), wake.recv(&mut buf)).await;
-            continue;
+        if store.waiting()? && !paths.draining() {
+            let metrics = sampler.measure_worker(&paths.projects);
+            let room = metrics
+                .parallelism()
+                .min(crate::system::build_cap())
+                .saturating_sub(used);
+            for (job, slots) in claim(&mut store, &metrics, running.len(), room)? {
+                running.push(timed(job, &paths, &status, slots));
+                used += slots;
+            }
         }
-        let metrics = sampler.measure_worker(&paths.projects);
-        if !paths.draining()
-            && let Some(job) = store.claim_eligible(&metrics)?
-        {
-            let started = Instant::now();
-            let mut result = execute(&job, &paths, &store, &metrics)
-                .await
-                .unwrap_or_else(|e| Report::new(false, format!("{e:#}")));
-            result.elapsed_ms = started.elapsed().as_millis().try_into().ok();
-            store.finish(&job.id, &result)?;
-            store.compact()?;
-            continue;
+        // The socket handles submissions. A bounded fallback covers lost
+        // notifications and pressure changes without polling at idle.
+        tokio::select! {
+            Some((id,result,slots))=running.next(),if !running.is_empty()=>{
+                used-=slots;
+                store.finish(&id,&result)?;
+                store.compact()?;
+            }
+            received=wake.recv(&mut buf)=> {received?;}
+            _=time::sleep(Duration::from_secs(8))=>{}
         }
-        let _ = time::timeout(Duration::from_secs(8), wake.recv(&mut buf)).await;
     }
 }

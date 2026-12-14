@@ -2,8 +2,28 @@
 //! Never infer that all work was empty from a truncated multi-suite log.
 use super::Task;
 
-pub(super) fn rejection(task: Task, stdout: &str, clipped: bool) -> Option<&'static str> {
+pub(crate) fn validate(task: Task, output: &mut crate::command::Output) {
+    if !output.ok {
+        return;
+    }
+    let stdout = if task == Task::TestPython {
+        &output.stderr
+    } else {
+        &output.stdout
+    };
+    if let Some(reason) = rejection(task, stdout, output.clipped) {
+        output.ok = false;
+        output.reason = reason.into();
+    }
+}
+
+fn rejection(task: Task, stdout: &str, clipped: bool) -> Option<&'static str> {
     let empty = match task {
+        Task::TestPython => stdout
+            .lines()
+            .rev()
+            .take(6)
+            .any(|s| s.starts_with("Ran 0 tests in ")),
         // We select Node's TAP reporter explicitly. Its final summary is at
         // the end of stdout, preserved by bounded capture even for large runs.
         Task::TestNode => match stdout

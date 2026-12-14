@@ -161,12 +161,41 @@ pub fn edit_file(root: &Path, input: Value, apply: bool) -> Result<Value> {
 
 pub fn patch(root: &Path, input: Value, apply: bool) -> Result<Value> {
     let Patch { edits } = serde_json::from_value(input)?;
+    let (index, changes) = prepare_patch(root, &edits)?;
+    publish(&index, &changes, apply)?;
+    let files = changes
+        .iter()
+        .map(|change| change.receipt(apply))
+        .collect::<Vec<_>>();
+    Ok(json!({"applied":apply,"files":files,
+        "note":"Checks all targets before changing any. Each replacement is atomic. Other processes can observe intermediate states. Inspect the worktree after an interruption."}))
+}
+
+/// Validate exactly as patch application would, but transfer the proposed bytes
+/// to the disposable build snapshot without acquiring any publication locks.
+pub(crate) type Overlay = std::collections::BTreeMap<String, (String, Vec<u8>)>;
+
+pub(crate) fn proposed(root: &Path, input: Value) -> Result<Overlay> {
+    let Patch { edits } = serde_json::from_value(input)?;
+    let (_, changes) = prepare_patch(root, &edits)?;
+    Ok(changes
+        .into_iter()
+        .map(|c| {
+            (
+                c.edit.path.clone(),
+                (c.edit.expected_sha256.clone(), c.text.into_bytes()),
+            )
+        })
+        .collect())
+}
+
+fn prepare_patch<'a>(root: &Path, edits: &'a [Edit]) -> Result<(Index, Vec<Prepared<'a>>)> {
     ensure!(
         (1..=MAX_EDITS).contains(&edits.len()),
         "expected 1–{MAX_EDITS} files"
     );
     let mut paths = Vec::new();
-    for edit in &edits {
+    for edit in edits {
         let path = edit.path.as_str();
         ensure!(files::visible_path(path), "path excluded");
         ensure!(!paths.contains(&path), "duplicate path");
@@ -181,13 +210,7 @@ pub fn patch(root: &Path, input: Value, apply: bool) -> Result<Value> {
                 .with_context(|| format!("cannot prepare {}", edit.path))
         })
         .collect::<Result<Vec<_>>>()?;
-    publish(&index, &changes, apply)?;
-    let files = changes
-        .iter()
-        .map(|change| change.receipt(apply))
-        .collect::<Vec<_>>();
-    Ok(json!({"applied":apply,"files":files,
-        "note":"Checks all targets before changing any. Each replacement is atomic. Other processes can observe intermediate states. Inspect the worktree after an interruption."}))
+    Ok((index, changes))
 }
 
 struct Prepared<'a> {

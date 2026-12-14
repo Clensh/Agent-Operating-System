@@ -47,6 +47,14 @@ pub(super) fn query<'a>(
             .transpose()
     };
     Ok(match name {
+        "ci_plan" => crate::run::ci::preview(
+            root,
+            optional("base")?,
+            crate::system::Paths::from_env()
+                .run
+                .join("wakeup.sock")
+                .exists(),
+        )?,
         "plan_commands" => crate::run::preview(root, args.clone())?,
         "preview_edits" => crate::project::patch(root, args.clone(), false)?,
         "workspace_capabilities" => crate::system::capabilities(root),

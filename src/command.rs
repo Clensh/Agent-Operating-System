@@ -82,32 +82,41 @@ pub(crate) async fn step(
         .context("could not start task")?;
     let group =
         Group(Pid::from_raw(child.id().context("missing pid")? as i32).context("invalid pid")?);
-    let mut stdout = tokio::spawn(collect(child.stdout.take().unwrap()));
-    let mut stderr = tokio::spawn(collect(child.stderr.take().unwrap()));
-    let (ok, code, reason) = tokio::select! {
-        result=child.wait() => {
-            let status=result?;
-            (status.success(),status.code(),status.to_string())
-        },
-        _=time::sleep(limit) => (false,None,"Time limit exceeded".into()),
-        _=cancel => (false,None,"Cancelled".into()),
+    // Own the readers inside this future. Dropping a cancelled check closes
+    // both pipes, even if a descendant has moved into another process group.
+    let mut logs = Box::pin(futures_util::future::join(
+        collect(child.stdout.take().unwrap()),
+        collect(child.stderr.take().unwrap()),
+    ));
+    let ((ok, code, reason), read) = {
+        let finish = async {
+            tokio::select! {
+                result=child.wait() => {
+                    let status = result?;
+                    Ok::<_, std::io::Error>((status.success(),status.code(),status.to_string()))
+                },
+                _=time::sleep(limit) => Ok((false,None,"Time limit exceeded".into())),
+                _=cancel => Ok((false,None,"Cancelled".into())),
+            }
+        };
+        tokio::pin!(finish);
+        tokio::select! {
+            result = &mut finish => (result?, None),
+            early = &mut logs => (finish.await?, Some(early)),
+        }
     };
     drop(group);
     let _ = child.wait().await;
-    let logs = time::timeout(Duration::from_millis(500), async {
-        tokio::join!(&mut stdout, &mut stderr)
-    })
-    .await;
-    let ((stdout, a), (stderr, b)) = match logs {
-        Ok((a, b)) => (a??, b??),
-        Err(_) => {
-            stdout.abort();
-            stderr.abort();
-            (
-                ("Log pipes remained open".into(), true),
-                (String::new(), true),
-            )
-        }
+    let read = match read {
+        Some(read) => Some(read),
+        None => time::timeout(Duration::from_millis(500), logs).await.ok(),
+    };
+    let ((stdout, a), (stderr, b)) = match read {
+        Some((a, b)) => (a?, b?),
+        None => (
+            ("Log pipes remained open".into(), true),
+            (String::new(), true),
+        ),
     };
     Ok(Output {
         ok,

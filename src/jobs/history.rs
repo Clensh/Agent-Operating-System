@@ -19,6 +19,7 @@ pub(super) fn read(row: &Row) -> rusqlite::Result<Job> {
         expected_sha256: row.get(7)?,
         verified_sha256: row.get(8)?,
         elapsed_ms: row.get(9)?,
+        pipeline: None,
         output: row.get(10)?,
     })
 }
@@ -51,7 +52,20 @@ impl Store {
     }
 
     pub fn get(&self, id: &str) -> Result<Option<Job>> {
-        lookup(&self.0, id)
+        let mut job = lookup(&self.0, id)?;
+        if let Some(row) = &mut job
+            && row.task == Task::Ci
+            && row.output.is_some()
+        {
+            let steps: Option<String> = self
+                .0
+                .query_row("SELECT steps FROM job_steps WHERE job_id=?", [id], |r| {
+                    r.get(0)
+                })
+                .optional()?;
+            row.pipeline = steps.and_then(|s| serde_json::from_str(&s).ok());
+        }
+        Ok(job)
     }
 
     pub(super) fn latest_tests(&self, project: &str) -> Result<Vec<Job>> {
@@ -64,8 +78,12 @@ impl Store {
             WHERE project=? AND task=? ORDER BY rowid DESC LIMIT 1",
             SUMMARY
         ))?;
-        for check in super::CHECKS {
-            if let Some(job) = stmt.query_map((project, check.name), read)?.next() {
+        for name in super::CHECKS
+            .iter()
+            .map(|c| c.name)
+            .chain([Task::Ci.name()])
+        {
+            if let Some(job) = stmt.query_map((project, name), read)?.next() {
                 jobs.push(job?);
             }
         }

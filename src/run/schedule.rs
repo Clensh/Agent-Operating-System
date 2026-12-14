@@ -1,0 +1,130 @@
+//! Shared execution loop for interactive plans and CI. The priority order must
+//! remain topological so a blocked branch can finish in one pass.
+use super::{Budget, Plan, Pool};
+use anyhow::{Result, ensure};
+use futures_util::{StreamExt, stream::FuturesUnordered};
+use serde_json::{Value, json};
+use std::{
+    future::Future,
+    time::{Duration, Instant},
+};
+
+pub(super) struct Scheduler<'a> {
+    plan: &'a Plan,
+    pool: Pool<'a>,
+    sample: fn() -> Budget,
+    deps: Vec<Vec<usize>>,
+    pub order: Vec<usize>,
+    pub elastic: Vec<bool>,
+}
+
+impl<'a> Scheduler<'a> {
+    pub fn new(plan: &'a Plan, deps: Vec<Vec<usize>>, sample: fn() -> Budget) -> Result<Self> {
+        Ok(Self {
+            plan,
+            pool: Pool::new(plan, sample())?,
+            sample,
+            deps,
+            order: (0..plan.steps.len()).collect(),
+            elastic: vec![false; plan.steps.len()],
+        })
+    }
+
+    pub fn preview(self) -> Result<Value> {
+        self.pool.ordered_preview(&self.deps, &self.order)
+    }
+
+    pub async fn run<F: Future<Output = Result<Value>>>(
+        self,
+        start: impl Fn(usize, Instant, usize) -> F,
+    ) -> Result<Value> {
+        self.run_observed(start, |_, _| {}).await
+    }
+
+    pub async fn run_observed<F: Future<Output = Result<Value>>>(
+        self,
+        start: impl Fn(usize, Instant, usize) -> F,
+        mut observe: impl FnMut(&[Value], &[usize]),
+    ) -> Result<Value> {
+        let Self {
+            plan,
+            mut pool,
+            sample,
+            deps,
+            order,
+            elastic,
+        } = self;
+        let begin = Instant::now();
+        let mut last_sample = begin;
+        let deadline = begin + Duration::from_millis(plan.timeout_ms.unwrap_or(120000));
+        let mut out = vec![Value::Null; plan.steps.len()];
+        let mut started = vec![false; out.len()];
+        let mut running = FuturesUnordered::new();
+        let mut peak = 0;
+        let mut pending = Vec::with_capacity(pool.limit);
+        loop {
+            if last_sample.elapsed() >= Duration::from_millis(100) && started.contains(&false) {
+                pool.refresh(sample());
+                last_sample = Instant::now();
+            }
+            for &i in &order {
+                if pool.active.len() >= pool.limit {
+                    break;
+                }
+                if started[i] || deps[i].iter().any(|&p| out[p].is_null()) {
+                    continue;
+                }
+                let step = &plan.steps[i];
+                let blocked = deps[i].iter().find(|&&p| out[p]["ok"] != true);
+                if let Some(&j) = blocked {
+                    out[i] = json!({"id":step.id,"ok":false,"skipped":true,"blocked_by":plan.steps[j].id});
+                } else if Instant::now() >= deadline {
+                    out[i] = json!({"id":step.id,"ok":false,"skipped":true,"reason":"Plan deadline reached"});
+                } else if pool.fits(step) {
+                    pool.active.push(i);
+                    pending.push(i);
+                } else if pool.active.is_empty() {
+                    out[i] = json!({"id":step.id,"ok":false,"skipped":true,"reason":"Available resources fell below the requested budget"});
+                } else {
+                    continue;
+                }
+                started[i] = true;
+            }
+            pool.distribute(&pending, &elastic);
+            for i in pending.drain(..) {
+                let threads = pool.threads(i);
+                let future = start(i, deadline, threads);
+                running.push(async move {
+                    let start = Instant::now();
+                    let mut page = match future.await {
+                        Ok(data) => data,
+                        Err(err) => json!({"ok":false,"reason":format!("{err:#}")}),
+                    };
+                    if page.get("elapsed_ms").is_none() {
+                        page["elapsed_ms"] = json!(start.elapsed().as_millis());
+                    }
+                    page["id"] = json!(plan.steps[i].id);
+                    page["threads"] = json!(threads);
+                    (i, page)
+                });
+            }
+            peak = peak.max(running.len());
+            if !running.is_empty() {
+                observe(&out, &pool.active);
+            }
+            let Some((index, page)) = running.next().await else {
+                break;
+            };
+            pool.active.retain(|&i| i != index);
+            out[index] = page;
+        }
+        ensure!(
+            out.iter().all(|v| !v.is_null()),
+            "incomplete dependency order"
+        );
+        Ok(
+            json!({"ok":out.iter().all(|item|item["ok"]==true), "steps":out,
+        "parallelism":pool.limit,"peak_parallelism":peak,"elapsed_ms":begin.elapsed().as_millis()}),
+        )
+    }
+}

@@ -7,6 +7,7 @@ pub enum Task {
     CheckDiff,
     VerifyGit,
     Map,
+    Ci,
     TestRust,
     TestPython,
     TestNpm,
@@ -181,13 +182,14 @@ impl Task {
             Self::CheckDiff => "check_diff",
             Self::VerifyGit => "verify_git",
             Self::Map => "map",
+            Self::Ci => "ci",
             Self::Unsupported => "unsupported",
             _ => self.check().expect("registered test").name,
         }
     }
 
     pub fn is_test(self) -> bool {
-        self.check().is_some()
+        self == Self::Ci || self.check().is_some()
     }
 }
 

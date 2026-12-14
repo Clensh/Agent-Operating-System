@@ -128,3 +128,8 @@ def exercise(root, call):
     file.write_text(file.read_text().replace("demo()", "show()"))
     after = call("git_fingerprint")
     assert after["unverified"] == 0 and before["sha256"] != after["sha256"]
+    (root / ".aos").mkdir()
+    (root / ".aos/ci.json").write_text(
+        '{"version":1,"steps":[{"id":"ci","argv":["touch","no-execution"]}]}'
+    )
+    assert call("ci_plan")["waves"] == [["ci"]] and not never.exists()

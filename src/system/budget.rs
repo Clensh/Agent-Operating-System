@@ -27,7 +27,25 @@ fn affinity() -> usize {
 
 impl Budget {
     pub fn local() -> Self {
-        let limits = Limits::current();
+        Self::sample(8, Limits::current())
+    }
+
+    pub fn ci() -> Self {
+        Self::sample(64, Limits::current())
+    }
+
+    pub fn worker() -> Self {
+        let mut limits = Limits::worker();
+        limits.io_pressure = limits
+            .io_pressure
+            .max(pressure(Path::new("/proc/pressure/io")));
+        limits.memory_pressure = limits
+            .memory_pressure
+            .max(pressure(Path::new("/proc/pressure/memory")));
+        Self::sample(64, limits)
+    }
+
+    fn sample(ceiling: usize, limits: Limits) -> Self {
         let host = fs::read_to_string("/proc/meminfo").ok().and_then(|s| {
             let line = s.lines().find(|line| line.starts_with("MemAvailable:"))?;
             line.split_whitespace()
@@ -36,10 +54,15 @@ impl Budget {
                 .ok()?
                 .checked_mul(1024)
         });
-        Self::compute(limits, host, affinity())
+        Self::with_ceiling(limits, host, affinity(), ceiling)
     }
 
+    #[cfg(test)]
     fn compute(l: Limits, host: Option<u64>, cores: usize) -> Self {
+        Self::with_ceiling(l, host, cores, 8)
+    }
+
+    fn with_ceiling(l: Limits, host: Option<u64>, cores: usize, ceiling: usize) -> Self {
         let cpu_millicores = l.millicores.unwrap_or(usize::MAX).min(cores * 1000);
         let memory_available_bytes = host.into_iter().chain(l.memory).min();
         // Leave some space for other activity even if only the host has a cap.
@@ -69,11 +92,11 @@ impl Budget {
             memory_pressure_10s: l.memory_pressure,
             io_pressure_10s: l.io_pressure,
             read_parallelism: cap(4, 48),
-            command_parallelism: cap(8, 128),
+            command_parallelism: cap(ceiling, 128),
             // Even explicitly tiny I/O reservations need process space.
             hinted_parallelism: max_procs
-                .min(memory.map_or(8, |n| (n / 16) as usize))
-                .clamp(1, if pressure { 1 } else { 8 }),
+                .min(memory.map_or(ceiling, |n| (n / 16) as usize))
+                .clamp(1, if pressure { 1 } else { ceiling }),
             command_memory_mib: memory,
         }
     }

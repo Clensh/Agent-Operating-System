@@ -1,0 +1,222 @@
+//! The CI executor is shared by the terminal and durable worker. Planning
+//! is a separate read-only entry point with no switch that can start a task.
+mod cache;
+mod execute;
+mod inputs;
+mod manifest;
+mod prepare;
+mod priority;
+pub(crate) mod progress;
+mod select;
+mod summary;
+use super::{Budget, interruptible, schedule::Scheduler};
+use crate::{
+    project::{Git, Overlay, files, proposed},
+    system::Paths,
+};
+use anyhow::{Context, Result, bail, ensure};
+use manifest::Pipeline;
+use select::Scope;
+use serde_json::{Value, json};
+use std::{io::Read, path::Path, time::Instant};
+pub(crate) use summary::summary;
+
+struct Request {
+    pipeline: Pipeline,
+    scope: Scope,
+    order: Vec<usize>,
+}
+
+impl Request {
+    fn load(root: &Path, base: Option<&str>, prime: Option<&Overlay>) -> Result<Self> {
+        let mut pipeline = Pipeline::load(root)?;
+        let mut scope = Scope::select(&mut pipeline, root, base);
+        if let Some(changes) = prime {
+            prepare::select(&mut pipeline, changes)?;
+            scope.info = json!({"full":false,"reason":"prepare only","patch_files":changes.len()});
+        }
+        let order = priority::order(&pipeline);
+        Ok(Self {
+            pipeline,
+            scope,
+            order,
+        })
+    }
+
+    fn scheduler(&self, budget: fn() -> Budget) -> Result<Scheduler<'_>> {
+        let mut s = Scheduler::new(&self.pipeline.plan, self.pipeline.deps.clone(), budget)?;
+        s.order.clone_from(&self.order);
+        s.elastic = self.pipeline.recipes.iter().map(|r| r.elastic).collect();
+        Ok(s)
+    }
+
+    fn describe(&self, mut result: Value) -> Value {
+        result["scope"] = self.scope.info.clone();
+        result["manifest_sha256"] = json!(self.pipeline.hash);
+        result["priority"] = json!(
+            self.order
+                .iter()
+                .map(|&i| &self.pipeline.plan.steps[i].id)
+                .collect::<Vec<_>>()
+        );
+        result
+    }
+}
+
+pub(crate) fn preview(root: &Path, base: Option<&str>, worker: bool) -> Result<Value> {
+    let request = Request::load(root, base, None)?;
+    let mut result = request
+        .scheduler(if worker { Budget::worker } else { Budget::ci })?
+        .preview()?;
+    result["target"] = json!(if worker { "queue" } else { "terminal" });
+    result["steps"] = json!(request.pipeline.plan.steps.iter().zip(&request.pipeline.recipes)
+        .map(|(s,r)|json!({"id":s.id,"runner":r.runner.map(|t|t.name().trim_start_matches("test_")),
+        "after":s.after,"prepare":r.prepare.is_some(),"auto_threads":r.elastic,"inputs":r.inputs.len()})).collect::<Vec<_>>());
+    Ok(request.describe(result))
+}
+
+fn matches(root: &Path, expected: &str) -> bool {
+    Git.fingerprint(root)
+        .ok()
+        .and_then(|fp| fp.sha256)
+        .as_deref()
+        == Some(expected)
+}
+
+#[derive(Default)]
+pub(crate) struct Options<'a> {
+    base: Option<&'a str>,
+    expected: Option<&'a str>,
+    fresh: bool,
+    prime: bool,
+    patch: Option<Value>,
+    observer: Option<&'a progress::Progress<'a>>,
+}
+
+impl<'a> Options<'a> {
+    pub(crate) fn guarded(expected: &'a str, observer: &'a progress::Progress<'a>) -> Self {
+        Self {
+            expected: Some(expected),
+            observer: Some(observer),
+            ..Self::default()
+        }
+    }
+}
+
+pub(crate) async fn run(root: &Path, paths: &Paths, options: Options<'_>) -> Result<Value> {
+    let started = Instant::now();
+    let Options {
+        base,
+        expected,
+        fresh,
+        prime,
+        patch,
+        observer,
+    } = options;
+    ensure!(paths.mode().ci, "CI is disabled on this host");
+    ensure!(!paths.draining(), "maintenance pending");
+    let overlay = patch
+        .map(|input| proposed(root, input))
+        .transpose()?
+        .unwrap_or_default();
+    let request = Request::load(root, base, prime.then_some(&overlay))?;
+    let guard = request.scope.fingerprint.as_deref();
+    if let Some(hash) = expected {
+        ensure!(
+            guard.map_or_else(|| matches(root, hash), |v| hash == v),
+            "Git fingerprint changed or cannot be verified"
+        );
+    }
+    let pipeline = &request.pipeline;
+    let builds = prepare::Builds::open(root, paths, pipeline, overlay, fresh, prime)?;
+    let schedule = request.scheduler(Budget::ci)?;
+    let mut result = schedule
+        .run_observed(
+            |index, deadline, threads| {
+                execute::step(root, pipeline, builds.as_ref(), index, deadline, threads)
+            },
+            |out, active| {
+                if let Some(live) = observer {
+                    live.observe(pipeline, out, active)
+                }
+            },
+        )
+        .await?;
+    if result["ok"] == true {
+        if manifest::read(root)
+            .ok()
+            .is_none_or(|s| files::digest(&s) != pipeline.hash)
+        {
+            result["ok"] = json!(false);
+            result["reason"] = json!("CI manifest changed during execution");
+        } else if builds.as_ref().is_some_and(|b| !b.unchanged(root)) {
+            result["ok"] = json!(false);
+            result["reason"] = json!("Prepared inputs or the compiler changed during execution");
+        } else if let Some(hash) = expected.or(guard) {
+            if matches(root, hash) {
+                result["checked_sha256"] = json!(hash);
+            } else {
+                result["ok"] = json!(false);
+                result["reason"] = json!("Git inputs changed during execution");
+            }
+        }
+    }
+    result["preparation_only"] = json!(prime);
+    result["wall_ms"] = json!(started.elapsed().as_millis());
+    Ok(request.describe(result))
+}
+
+pub fn terminal(args: &[String]) -> Result<()> {
+    let root = std::env::current_dir()?.canonicalize()?;
+    let paths = Paths::from_env();
+    let (action, options) = args
+        .split_first()
+        .context("expected aos ci init, plan, prime or run")?;
+    if action == "init" {
+        ensure!(paths.mode().ci && !paths.draining(), "CI unavailable");
+        println!("{}", manifest::init(&root, options)?);
+        return Ok(());
+    }
+    let mut config = Options {
+        prime: action == "prime",
+        ..Options::default()
+    };
+    let mut patch = false;
+    let mut flags = options.iter().map(String::as_str);
+    while let Some(key) = flags.next() {
+        match key {
+            "--base" if !config.prime && config.base.is_none() => {
+                config.base = Some(flags.next().context("missing base")?)
+            }
+            "--expect" if action == "run" && config.expected.is_none() => {
+                config.expected = Some(flags.next().context("missing fingerprint")?)
+            }
+            "--fresh" if action == "run" && !config.fresh => config.fresh = true,
+            "--patch" if config.prime && !patch => patch = true,
+            _ => bail!("unknown or duplicate CI option"),
+        }
+    }
+    match action.as_str() {
+        "plan" => println!("{}", preview(&root, config.base, false)?),
+        "run" | "prime" => {
+            if config.prime {
+                let _ = rustix::process::nice(10);
+                if patch {
+                    let mut data = Vec::new();
+                    let max = crate::protocol::MAX_REQUEST;
+                    std::io::stdin()
+                        .lock()
+                        .take(max + 1)
+                        .read_to_end(&mut data)?;
+                    ensure!(data.len() as u64 <= max, "patch too large");
+                    config.patch = Some(serde_json::from_slice(&data)?);
+                }
+            }
+            let value = interruptible(run(&root, &paths, config))?;
+            println!("{value}");
+            ensure!(value["ok"] == true, "CI failed");
+        }
+        _ => bail!("expected aos ci init, plan, prime or run"),
+    }
+    Ok(())
+}

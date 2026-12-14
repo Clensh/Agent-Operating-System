@@ -1,0 +1,59 @@
+//! A bounded human-readable queue record. Put every status before the logs,
+//! and retain failing diagnostics ahead of successful, noisy build steps.
+use serde_json::Value;
+use std::fmt::Write;
+
+pub(crate) fn summary(page: &Value) -> String {
+    let get = |item: &Value, key: &str| item[key].as_u64().unwrap_or_default();
+    let mut log = format!(
+        "CI · {} ms · peak {} parallel steps\n",
+        get(page, "wall_ms"),
+        get(page, "peak_parallelism")
+    );
+    if let Some(reason) = page["reason"].as_str() {
+        let _ = writeln!(log, "{reason}");
+    }
+    if let Some(hash) = page["checked_sha256"].as_str() {
+        let _ = writeln!(log, "Checked Git inputs {hash}");
+    }
+    let Some(steps) = page["steps"].as_array() else {
+        return log;
+    };
+    for step in steps {
+        let state = if step["ok"] == true {
+            "passed"
+        } else if step["skipped"] == true {
+            "skipped"
+        } else {
+            "failed"
+        };
+        let id = step["id"].as_str().unwrap_or("?");
+        let _ = write!(log, "{state}  {id}  {} ms", get(step, "elapsed_ms"));
+        if let Some(cache) = step["artifact"]["status"].as_str() {
+            let _ = write!(log, "  artifact {cache}");
+        }
+        if let Some(reason) = step["blocked_by"].as_str() {
+            let _ = write!(log, "  blocked by {reason}");
+        }
+        log.push('\n');
+    }
+    const LIMIT: usize = 48 * 1024;
+    for passed in [false, true] {
+        for step in steps.iter().filter(|s| (s["ok"] == true) == passed) {
+            let id = step["id"].as_str().unwrap_or("?");
+            let reason = step["reason"].as_str().unwrap_or("");
+            let stdout = step["stdout"].as_str().unwrap_or("");
+            let stderr = step["stderr"].as_str().unwrap_or("");
+            if passed && stdout.is_empty() && stderr.is_empty() {
+                continue;
+            }
+            let _ = writeln!(log, "\n[{id}] {reason}\n{stdout}{stderr}");
+            if log.len() > LIMIT {
+                log.truncate(log.floor_char_boundary(LIMIT));
+                log.push_str("\n[CI log truncated]\n");
+                return log;
+            }
+        }
+    }
+    log
+}

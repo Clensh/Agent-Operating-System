@@ -2,6 +2,7 @@
 @import url("layout.css");
 @import url("panels.css");
 @import url("trace.css");
+@import url("pipeline.css");
 
 @font-face {
   font-family: "Instrument Sans";

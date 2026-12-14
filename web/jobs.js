@@ -1,8 +1,19 @@
 import { $, button, icon, update, escape as esc, date, duration, failure } from './ui.js';
 import { api } from './client.js';
+import { showSteps } from './pipeline.js';
 import { names, comparison, bindComparison } from './checks.js';
 
 let jobs = [];
+let live = null, serverTime = 0;
+
+export function pipelineProgress(info,at) {
+  serverTime=at;
+  const timer=$('#job-duration');
+  if (timer && detail && active(detail)) timer.textContent=elapsed(detail);
+  if (!info && !live) return;
+  live=info;
+  if (detail && active(detail) && detail.id===info?.id) showSteps($('#ci-progress'),info.steps,elapsed);
+}
 let selected = null;
 let detail = null;
 let pending, refreshAgain=false, detailLoad=0;
@@ -17,7 +28,7 @@ function elapsed(job) {
     return ms < 60000 ? (ms / 1000).toFixed(2)+' s' : duration(ms / 1000);
   }
   if (job.started == null) return active(job) ? 'Waiting' : 'Never started';
-  if (active(job)) return 'In progress';
+  if (active(job)) return serverTime>job.started ? duration(serverTime-job.started) : 'Starting…';
   const seconds = job.ended - job.started;
   return seconds < 0 ? 'Unavailable' : seconds ? 'About '+duration(seconds) : 'Under 1 s';
 }
@@ -95,12 +106,14 @@ export async function openJob(id) {
   update($('#job-output'), `<div class="section-title"><h2 id="job-title">${esc(label(item))}</h2><span class="state ${esc(item.state)}">${esc(item.state)}</span></div>
     <dl><dt>Project</dt><dd>${esc(item.project)}</dd>
       <dt>Submitted</dt><dd>${esc(date(item.created))}</dd>
-      <dt>Duration</dt><dd>${esc(elapsed(item))}</dd>
+      <dt>Duration</dt><dd id="job-duration">${esc(elapsed(item))}</dd>
     </dl>
     ${comparison(item)}
-    ${item.output ? `<pre>${esc(item.output)}</pre>` : `<p class="empty">${active(item) ? 'Output appears when this job ends.' : 'No saved output.'}</p>`}
+    ${item.task==='ci'?'<div id="ci-progress" class="pipeline"></div>':''}
+    ${item.pipeline && item.output ? `<details id="ci-log"${item.state==='passed'?'':' open'}><summary>View log</summary><pre>${esc(item.output)}</pre></details>` : item.output ? `<pre>${esc(item.output)}</pre>` : `<p class="empty">${active(item) ? 'Output appears when this job ends.' : 'No saved output.'}</p>`}
     ${active(item) && item.state!=='stopping' ? button('cancel','Cancel job','close') : ''}`);
   bindComparison(item);
+  if (item.task==='ci') showSteps($('#ci-progress'),item.pipeline || (live?.id===item.id && live.steps),elapsed);
   if (node.dataset.jobId !== id) {
     node.dataset.jobId = id;
     if ($('#job-back').offsetHeight) {

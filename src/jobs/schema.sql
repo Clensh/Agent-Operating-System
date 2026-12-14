@@ -15,6 +15,17 @@ CREATE TABLE IF NOT EXISTS jobs (
 CREATE INDEX IF NOT EXISTS jobs_waiting ON jobs(state) WHERE ended IS NULL;
 CREATE INDEX IF NOT EXISTS jobs_state ON jobs(state);
 
+-- Detailed steps follow the same retention window as the corresponding logs.
+CREATE TABLE IF NOT EXISTS job_steps (
+    job_id TEXT PRIMARY KEY REFERENCES jobs(id),
+    steps TEXT NOT NULL
+) STRICT, WITHOUT ROWID;
+CREATE TRIGGER IF NOT EXISTS prune_steps AFTER UPDATE OF output ON jobs
+WHEN OLD.output IS NOT NULL AND NEW.output IS NULL AND OLD.task='ci'
+BEGIN
+    DELETE FROM job_steps WHERE job_id=OLD.id;
+END;
+
 -- A consumed grant stays consumed through a restart. No bearer bytes on disk.
 CREATE TABLE IF NOT EXISTS consumed_grants (
     digest BLOB PRIMARY KEY CHECK(length(digest) = 32),

@@ -115,21 +115,36 @@ impl Store {
     }
 
     pub fn claim(&mut self, heavy: bool) -> Result<Option<Job>> {
-        self.claim_allowed(heavy, heavy)
+        self.claim_allowed(heavy, heavy, 1)
     }
 
     pub fn claim_eligible(&mut self, metrics: &crate::system::Metrics) -> Result<Option<Job>> {
+        self.claim_for_worker(metrics, 1)
+    }
+
+    pub(super) fn claim_for_worker(
+        &mut self,
+        metrics: &crate::system::Metrics,
+        limit: usize,
+    ) -> Result<Option<Job>> {
         self.claim_allowed(
             metrics.restriction().is_none(),
             metrics.script_restriction().is_none(),
+            limit,
         )
     }
 
-    fn claim_allowed(&mut self, builds: bool, scripts: bool) -> Result<Option<Job>> {
+    fn claim_allowed(&mut self, builds: bool, scripts: bool, limit: usize) -> Result<Option<Job>> {
         let [python, pytest, ruby, php] = Task::SCRIPTS.map(Task::name);
         let sql = format!("UPDATE jobs SET state='running', started=unixepoch()
-            WHERE rowid=(SELECT rowid FROM jobs WHERE state='queued' AND (? OR task IN (?,?) OR (? AND task IN (?,?,?,?)))
-            ORDER BY rowid LIMIT 1) AND NOT EXISTS(SELECT 1 FROM jobs WHERE state IN ('running','stopping'))
+            WHERE rowid=(SELECT q.rowid FROM jobs q
+              WHERE q.state='queued' AND (?1 OR q.task IN (?2,?3) OR (?4 AND q.task IN (?5,?6,?7,?8)))
+                AND NOT EXISTS (SELECT 1 FROM jobs b WHERE b.state IN ('running','stopping')
+                  AND (q.task='ci' OR b.task='ci' OR b.project=q.project))
+                AND (?1=0 OR NOT EXISTS (SELECT 1 FROM jobs prior WHERE prior.state='queued'
+                  AND prior.task='ci' AND prior.rowid < q.rowid))
+              ORDER BY q.rowid LIMIT 1)
+            AND (SELECT COUNT(*) FROM jobs WHERE state IN ('running','stopping')) < ?9
             RETURNING {SUMMARY}, output");
         Ok(self
             .0
@@ -143,7 +158,8 @@ impl Store {
                     python,
                     pytest,
                     ruby,
-                    php
+                    php,
+                    limit as i64
                 ],
                 read,
             )
@@ -184,6 +200,12 @@ impl Store {
             ],
         )?;
         ensure!(n == 1, "job no longer running");
+        if let Some(steps) = &result.pipeline {
+            tx.execute(
+                "INSERT INTO job_steps(job_id,steps) VALUES(?,?)",
+                params![id, steps.to_string()],
+            )?;
+        }
         if let Some(hash) = &result.verified {
             tx.execute(
                 "INSERT INTO job_inputs(job_id, verified)

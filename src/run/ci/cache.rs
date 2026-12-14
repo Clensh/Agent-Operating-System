@@ -1,0 +1,266 @@
+//! Private content-addressed artifacts. Writers build outside the published
+//! tree. A hit is copied into a new inode and verified before any test sees it.
+use crate::{project::files, system::Paths};
+use anyhow::{Context, Result, ensure};
+use sha2::{Digest, Sha256};
+use std::{
+    env,
+    fs::{self, File, OpenOptions, TryLockError},
+    io::{self, Read},
+    os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt},
+    path::{Path, PathBuf},
+    time::{Duration, Instant, SystemTime},
+};
+use tempfile::{Builder, TempDir};
+
+const MIB: u64 = 1 << 20;
+const LIMIT: u64 = 64 * MIB;
+const MAX_ENTRIES: usize = 256;
+
+pub(super) fn base(paths: &Paths) -> PathBuf {
+    env::var_os("XDG_CACHE_HOME")
+        .map(PathBuf::from)
+        .filter(|p| p.is_absolute())
+        .unwrap_or_else(|| paths.home.join(".cache"))
+        .join("agent-os/ci-v1")
+}
+
+fn available(path: &Path) -> Result<u64> {
+    let stat = rustix::fs::statvfs(path)?;
+    Ok((stat.f_bavail as u64).saturating_mul(stat.f_frsize as u64))
+}
+
+pub(super) struct Cache {
+    dir: PathBuf,
+    work: TempDir,
+    _lease: File,
+}
+
+pub(super) struct Entry {
+    path: PathBuf,
+    _lock: File,
+    pub waited: bool,
+}
+
+fn private_dir(path: &Path) -> Result<()> {
+    fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(path)?;
+    let meta = path.symlink_metadata()?;
+    ensure!(
+        meta.is_dir()
+            && meta.mode() & 0o077 == 0
+            && meta.uid() == rustix::process::geteuid().as_raw(),
+        "expected private CI storage"
+    );
+    Ok(())
+}
+
+impl Cache {
+    pub fn open(paths: &Paths, root: &Path) -> Result<Self> {
+        let dir = base(paths);
+        private_dir(&dir)?;
+        let dir = dir.canonicalize()?;
+        ensure!(
+            !dir.starts_with(root),
+            "set XDG_CACHE_HOME outside this checkout"
+        );
+        ensure!(
+            available(&dir)? > 96 * MIB,
+            "insufficient disk space for CI artifacts"
+        );
+        let work = Builder::new().prefix(".work-").tempdir_in(&dir)?;
+        let lease = File::open(work.path())?;
+        lease.try_lock()?;
+        Ok(Self {
+            dir,
+            work,
+            _lease: lease,
+        })
+    }
+    pub fn output(&self, i: usize) -> PathBuf {
+        self.work.path().join(i.to_string())
+    }
+    pub fn sandbox(&self) -> Result<TempDir> {
+        Ok(Builder::new()
+            .prefix("build-")
+            .tempdir_in(self.work.path())?)
+    }
+
+    pub async fn entry(&self, key: &str, deadline: Instant) -> Result<Entry> {
+        // A bounded collection of lock files avoids creating an inode per
+        // historic key or unlinking a lock while another process waits on it.
+        let lock = OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .mode(0o600)
+            .custom_flags(rustix::fs::OFlags::NOFOLLOW.bits() as i32)
+            .open(self.dir.join(format!(".lock-{}", &key[..2])))?;
+        let mut waited = false;
+        let mut delay = Duration::from_millis(2);
+        loop {
+            match lock.try_lock() {
+                Ok(()) => break,
+                Err(TryLockError::WouldBlock) => {
+                    let left = deadline
+                        .checked_duration_since(Instant::now())
+                        .context("waiting for prepared build timed out")?;
+                    tokio::time::sleep(delay.min(left)).await;
+                    delay = (delay * 2).min(Duration::from_millis(40));
+                    waited = true;
+                }
+                Err(TryLockError::Error(e)) => return Err(e.into()),
+            }
+        }
+        Ok(Entry {
+            path: self.dir.join(key),
+            _lock: lock,
+            waited,
+        })
+    }
+
+    /// Evict oldest artifacts first. Reclaim stale build directories only
+    /// after a non-blocking lease check. Never follow symlinks during cleanup.
+    pub fn trim(&self) -> Result<()> {
+        let guard = File::open(&self.dir)?;
+        if guard.try_lock().is_err() {
+            return Ok(());
+        }
+        let mut items = Vec::new();
+        let limit = (available(&self.dir)?.saturating_sub(768 * MIB) / 8).min(512 * MIB);
+        for entry in self.dir.read_dir()?.flatten() {
+            let name = entry.file_name();
+            let Some(name) = name.to_str() else { continue };
+            let path = entry.path();
+            if !entry.file_type().is_ok_and(|t| t.is_dir()) {
+                continue;
+            }
+            let modified = entry
+                .metadata()?
+                .modified()
+                .unwrap_or(SystemTime::UNIX_EPOCH);
+            if name.starts_with(".work-") || name.starts_with(".publish-") {
+                if modified.elapsed().is_ok_and(|d| d.as_secs() > 3600)
+                    && let Ok(lock) = File::open(&path)
+                    && lock.try_lock().is_ok()
+                {
+                    let _ = fs::remove_dir_all(path);
+                }
+            } else if hex(name) {
+                let size = stored(&path).map_or(LIMIT, |(_, file)| {
+                    file.metadata().map_or(LIMIT, |m| m.len())
+                });
+                items.push((modified, path, size));
+            }
+        }
+        items.sort_unstable_by_key(|a| std::cmp::Reverse(a.0));
+        let mut kept = 0;
+        for (i, (_, path, size)) in items.into_iter().enumerate() {
+            if i >= MAX_ENTRIES || kept + size > limit {
+                let _ = fs::remove_dir_all(path);
+            } else {
+                kept += size;
+            }
+        }
+        Ok(())
+    }
+}
+
+fn hex(name: &str) -> bool {
+    name.len() == 64 && name.bytes().all(|c| c.is_ascii_hexdigit())
+}
+fn stored(path: &Path) -> Result<(String, File)> {
+    let dir = files::directory(path)?;
+    let mut list = path.read_dir()?;
+    let item = list.next().context("missing artifact")??;
+    let name = item.file_name().to_string_lossy().into_owned();
+    ensure!(
+        list.next().is_none() && hex(&name),
+        "invalid artifact directory"
+    );
+    let file = files::open_relative(&dir, &name, false)?;
+    Ok((name, file))
+}
+
+pub(super) struct Artifact {
+    pub bytes: u64,
+    pub hash: String,
+    pub cloned: bool,
+}
+
+impl Artifact {
+    pub fn copy(mut from: File, to: &Path) -> Result<Self> {
+        let meta = from.metadata()?;
+        ensure!(
+            meta.is_file() && meta.nlink() == 1 && (1..=LIMIT).contains(&meta.len()),
+            "artifact must be one regular file of 1 byte to 64 MiB"
+        );
+        let executable = meta.mode() & 0o111 != 0;
+        let mut dest = File::create_new(to)?;
+        #[cfg(target_os = "linux")]
+        let cloned = rustix::fs::ioctl_ficlone(&dest, &from).is_ok();
+        #[cfg(not(target_os = "linux"))]
+        let cloned = false;
+        if !cloned {
+            io::copy(&mut (&mut from).take(LIMIT + 1), &mut dest)?;
+        }
+        let bytes = dest.metadata()?.len();
+        ensure!(bytes == meta.len(), "artifact changed while copying");
+        dest.set_permissions(fs::Permissions::from_mode(if executable {
+            0o700
+        } else {
+            0o600
+        }))?;
+        let mut digest = Sha256::new();
+        digest.update([executable as u8]);
+        io::copy(&mut File::open(to)?, &mut digest)?;
+        Ok(Self {
+            bytes,
+            hash: format!("{:x}", digest.finalize()),
+            cloned,
+        })
+    }
+}
+
+impl Entry {
+    fn record(&self, artifact: &Artifact) -> String {
+        let mut sha = Sha256::new();
+        sha.update(self.path.file_name().unwrap().as_encoded_bytes());
+        sha.update(artifact.hash.as_bytes());
+        format!("{:x}", sha.finalize())
+    }
+
+    pub fn restore(&self, to: &Path) -> Option<Artifact> {
+        let (expected, source) = stored(&self.path).ok()?;
+        if let Ok(artifact) = Artifact::copy(source, to)
+            && expected == self.record(&artifact)
+        {
+            return Some(artifact);
+        }
+        let _ = fs::remove_file(to);
+        None
+    }
+    pub fn publish(&self, from: &Path, artifact: &Artifact) -> Result<()> {
+        let base = self.path.parent().context("missing cache root")?;
+        ensure!(
+            available(base)? > 768 * MIB + artifact.bytes * 9,
+            "insufficient cache headroom"
+        );
+        let publish = Builder::new().prefix(".publish-").tempdir_in(base)?;
+        let copy = Artifact::copy(
+            File::open(from)?,
+            &publish.path().join(self.record(artifact)),
+        )?;
+        ensure!(
+            copy.hash == artifact.hash,
+            "artifact changed before publication"
+        );
+        if self.path.try_exists()? {
+            fs::remove_dir_all(&self.path)?;
+        }
+        fs::rename(publish.path(), &self.path)?;
+        Ok(())
+    }
+}

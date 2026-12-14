@@ -6,7 +6,7 @@ Description=Agent OS verification queue
 # Background builds use explicitly provisioned CI credentials only.
 InaccessiblePaths=/home/agent/.config/gh
 ExecStart=/opt/agent-os/current/bin/aos-worker
-ExecStopPost=/usr/bin/rm -f /run/agent-os-user/wakeup.sock
+ExecStopPost=/usr/bin/rm -f /run/agent-os-user/wakeup.sock /run/agent-os-user/pipeline.json
 KillMode=control-group
 Restart=on-failure
 Nice=5

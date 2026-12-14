@@ -6,6 +6,8 @@ use anyhow::{Result, ensure};
 use serde_json::{Value, json};
 use tokio::process::Command;
 
+const EXTRA_MIB: u64 = 384;
+
 fn label(value: &str) -> bool {
     (1..=48).contains(&value.len())
         && value
@@ -49,6 +51,10 @@ impl Step {
         let Some(n) = self.threads.or(self.cpu_millicores.map(|_| 1)) else {
             return;
         };
+        Self::thread_env(cmd, n);
+    }
+
+    pub(super) fn thread_env(cmd: &mut Command, n: usize) {
         // CLI flags and project configuration may take precedence. Keep
         // explicitly smaller numeric limits from the user's environment.
         for key in [
@@ -92,6 +98,7 @@ pub(super) struct Pool<'a> {
     active_at_sample: Vec<usize>,
     pub limit: usize,
     pub active: Vec<usize>,
+    extra: Vec<usize>,
 }
 
 #[derive(Clone, Copy)]
@@ -135,6 +142,7 @@ impl<'a> Pool<'a> {
             active_at_sample: vec![],
             limit,
             active: vec![],
+            extra: vec![0; plan.steps.len()],
         };
         for s in &plan.steps {
             ensure!(
@@ -175,8 +183,8 @@ impl<'a> Pool<'a> {
             if next.exclusive.is_some() && next.exclusive == step.exclusive {
                 return false;
             }
-            cpu += step.cpu(available);
-            let cost = Reservation::for_step(step, 128);
+            cpu += step.cpu(available) + 1000 * self.extra[idx];
+            let cost = self.cost(idx);
             total.add(cost);
             if !self.active_at_sample.contains(&idx) {
                 fresh.add(cost);
@@ -185,11 +193,73 @@ impl<'a> Pool<'a> {
         cpu <= available && total.fits(self.initial) && fresh.fits(now)
     }
 
-    pub fn preview(mut self, deps: &[Vec<usize>]) -> Result<Value> {
+    /// Distribute whole spare cores only after all ready steps have reserved
+    /// their minimum. Charge the extra compiler threads until their step exits.
+    pub fn distribute(&mut self, pending: &[usize], elastic: &[bool]) {
+        if pending.is_empty() || !pending.iter().any(|&i| elastic[i]) {
+            return;
+        }
+        let budget = self.current;
+        let cpu = budget.cpu_millicores.min(self.initial.cpu_millicores);
+        let mut room = cpu;
+        let mut total = Reservation {
+            memory_mib: 0,
+            tasks: 0,
+        };
+        let mut fresh = total;
+        for &idx in &self.active {
+            room = room.saturating_sub(self.plan.steps[idx].cpu(cpu) + 1000 * self.extra[idx]);
+            let cost = self.cost(idx);
+            total.add(cost);
+            if !self.active_at_sample.contains(&idx) {
+                fresh.add(cost);
+            }
+        }
+        let max = budget
+            .command_parallelism
+            .min(self.initial.command_parallelism);
+        let extra = Reservation {
+            memory_mib: EXTRA_MIB,
+            tasks: 1,
+        };
+        for _ in 1..max {
+            for &i in pending {
+                if !elastic[i] {
+                    continue;
+                }
+                total.add(extra);
+                fresh.add(extra);
+                if room < 1000 || !total.fits(self.initial) || !fresh.fits(budget) {
+                    return;
+                }
+                room -= 1000;
+                self.extra[i] += 1;
+            }
+        }
+    }
+
+    pub fn threads(&self, i: usize) -> usize {
+        self.plan.steps[i].threads.unwrap_or(1) + self.extra[i]
+    }
+
+    fn cost(&self, i: usize) -> Reservation {
+        let mut cost = Reservation::for_step(&self.plan.steps[i], 128);
+        cost.tasks += self.extra[i] as u64;
+        cost.memory_mib += self.extra[i] as u64 * EXTRA_MIB;
+        cost
+    }
+
+    pub fn preview(self, deps: &[Vec<usize>]) -> Result<Value> {
+        let order: Vec<_> = (0..self.plan.steps.len()).collect();
+        self.ordered_preview(deps, &order)
+    }
+
+    pub fn ordered_preview(mut self, deps: &[Vec<usize>], order: &[usize]) -> Result<Value> {
         let mut done = vec![false; self.plan.steps.len()];
         let mut waves = Vec::new();
         while done.contains(&false) {
-            for (i, s) in self.plan.steps.iter().enumerate() {
+            for &i in order {
+                let s = &self.plan.steps[i];
                 if !done[i] && deps[i].iter().all(|&d| done[d]) && self.fits(s) {
                     self.active.push(i);
                 }

@@ -7,7 +7,7 @@ mod diagnostics;
 mod duplicates;
 mod edit;
 mod excerpt;
-mod files;
+pub(crate) mod files;
 mod fingerprint;
 mod git;
 mod history;
@@ -26,7 +26,7 @@ mod vcs;
 pub(crate) mod watch;
 
 pub use checkout::{pull_request, worktree};
-pub(crate) use edit::MAX_EDITS;
+pub(crate) use edit::{MAX_EDITS, Overlay, proposed};
 pub use edit::{edit_file, patch};
 pub use excerpt::Excerpt;
 pub use files::{read_text, visible_path};

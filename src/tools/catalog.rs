@@ -77,6 +77,14 @@ pub(super) const TOOLS: &[Tool] = &[
         "Combine 1–16 independent Agent OS reads in one call. Supply calls with tool and optional arguments. Shares inventory and compatible text scans, coalesces duplicates and returns one result or error per input in order. Files can change between reads. No nested batches, writes or shell commands.",
     ),
     tool(
+        "ci_plan",
+        Standalone,
+        Normal,
+        &[],
+        &[Base],
+        "Preview .aos/ci.json, priority and optional changes from a local base. Capacity uses the queue when available or the terminal otherwise. No build or test runs. A partial selection is never full evidence. Use the approved terminal for aos ci run or aos check ci.",
+    ),
+    tool(
         "plan_commands",
         Standalone,
         Inline,

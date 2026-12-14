@@ -142,6 +142,11 @@ pub(super) fn start(app: &App, tx: watch::Sender<Reading>) {
                     } else {
                         0
                     });
+                    if sample["worker"] == true
+                        && let Some(live) = crate::run::ci::progress::read(&paths)
+                    {
+                        sample["pipeline"] = json!(live);
+                    }
                     sample["jobRevision"] =
                         json!(db.lock().ok().and_then(|store| store.revision().ok()));
                     sample

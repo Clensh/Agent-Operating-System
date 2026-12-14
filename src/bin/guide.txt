@@ -1,6 +1,7 @@
 Agent OS · terminal examples
 
 Discover the tools in this session. Every MCP tool also accepts JSON on stdin.
+aos mode
 aos capabilities
 aos tools
 aos tools read_ranges
@@ -27,6 +28,14 @@ Use aos patch --apply with the same input to write. Inspect any conflict before 
 aos patch <<'JSON'
 {"edits":[{"path":"src/main.rs","expected_sha256":"REPLACE_WITH_FILE_DIGEST","changes":[{"old":"old_name()","new":"new_name()"}]}]}
 JSON
+
+CI in a trusted checkout. Inspect .aos/ci.json before executing project code.
+aos ci init [RUNNER ...]                Create the manifest without replacing an existing one
+aos ci plan [--base REF]                Preview scheduling and change coverage without running steps
+aos ci prime --patch < edits.json       Prepare opted-in artifacts without applying the proposed patch
+aos ci run [--fresh] [--expect SHA256]  Run the whole graph. Tests execute even on a prepared artifact hit
+aos check ci                            Queue a full pipeline pinned to current Git inputs
+aos github status                       Check GitHub access. The human owner runs aos github login
 
 aos resources                           Inspect foreground and queue capacity
 aos storage [DIRECTORY [AREA]]          Estimate build, dependency or Git storage

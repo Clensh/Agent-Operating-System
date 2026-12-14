@@ -86,6 +86,8 @@ pub fn capabilities(root: &Path) -> Value {
     let mode = paths.mode();
     json!({
         "roles":mode,
+        "ci":{"enabled":mode.ci,"configured":root.join(".aos/ci.json").is_file(),
+            "preview":"aos ci plan","execute":"aos ci run","queue":"aos check ci","prepare":"aos ci prime --patch"},
         "version": VERSION, "commands": commands, "checks":checks, "build_slots":slots(&metrics), "local":super::Budget::local(),
         "read_tools":crate::tools::descriptions().map(|(name,_)|name).collect::<Vec<_>>(),
         "desktop":paths.desktop_state(), "queue":mode.ci && paths.run.join("wakeup.sock").exists(),

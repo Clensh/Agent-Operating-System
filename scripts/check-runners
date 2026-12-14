@@ -57,7 +57,31 @@ def check(home, binary, names):
                 )
             if name == "dotnet":
                 assert "C# probe passed" in result["output"], "no .NET test executed"
-            print(name, "passed", result["elapsed_ms"], "ms", flush=True)
+            aos("ci", "init", name)
+            command("git", "add", ".aos/ci.json")
+            preview = aos("ci", "plan")
+            assert preview["waves"] == [[name]]
+            pipeline = aos("check", "ci")
+            try:
+                checked = aos("wait", pipeline["id"], str(timeout))
+            except subprocess.CalledProcessError:
+                print(aos("job", pipeline["id"])["output"], file=sys.stderr)
+                raise
+            assert checked["verified_sha256"] == pipeline["expected_sha256"]
+            assert "passed  " + name in checked["output"]
+            assert any(
+                row["task"] == "ci" and row["matches_current"]
+                for row in aos("evidence")["tests"]
+            )
+            print(
+                name,
+                "passed",
+                result["elapsed_ms"],
+                "ms, pipeline",
+                checked["elapsed_ms"],
+                "ms",
+                flush=True,
+            )
             if name in {"node", "go", "rust"}:
                 if name == "node":
                     for test in project.glob("*.test.js"):

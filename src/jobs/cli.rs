@@ -5,7 +5,7 @@ use crate::system::Paths;
 use anyhow::{Context, Result, bail, ensure};
 use std::{thread, time::Duration};
 
-pub const HELP: &str = "  aos check <map|diff|git|RUNNER> [--id UUID] [--expect SHA256]
+pub const HELP: &str = "  aos check <ci|map|diff|git|RUNNER> [--id UUID] [--expect SHA256]
   aos jobs
   aos job UUID
   aos wait UUID [SECONDS]
@@ -13,6 +13,7 @@ pub const HELP: &str = "  aos check <map|diff|git|RUNNER> [--id UUID] [--expect 
 
 fn request(project: String, args: &[String]) -> Result<Submit> {
     let task = match args.first().map(String::as_str) {
+        Some("ci") => Task::Ci,
         Some("git") => Task::VerifyGit,
         Some("diff") => Task::CheckDiff,
         Some("map") => Task::Map,
@@ -54,7 +55,15 @@ pub fn run(action: &str, args: &[String]) -> Result<()> {
     let mut store = Store::attach(&paths.database(), matches!(action, "check" | "cancel"))
         .context("cannot open the Agent OS workstation queue")?;
     let job = match action {
-        "check" => store.enqueue(&paths, &request(name, args)?)?,
+        "check" => {
+            let mut req = request(name, args)?;
+            if req.task == Task::Ci && req.expected_sha256.is_none() {
+                req.expected_sha256 = crate::project::Git
+                    .fingerprint(&std::env::current_dir()?)?
+                    .sha256;
+            }
+            store.enqueue(&paths, &req)?
+        }
         "jobs" if args.is_empty() => {
             println!("{}", serde_json::to_string(&store.project_jobs(&name)?)?);
             return Ok(());

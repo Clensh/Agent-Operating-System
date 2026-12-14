@@ -1,10 +1,10 @@
 //! Small durable queue for explicit, named work. The worker is independent
 //! of the interactive service so reconnecting or replacing the UI is safe.
 pub mod cli;
-mod commands;
+pub(crate) mod commands;
 mod evidence;
 mod history;
-mod no_tests;
+pub(crate) mod no_tests;
 pub(crate) use evidence::diagnostics;
 pub use evidence::evidence;
 mod runner;
@@ -36,6 +36,8 @@ pub struct Job {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub elapsed_ms: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub pipeline: Option<serde_json::Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub output: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub expected_sha256: Option<String>,
@@ -58,6 +60,10 @@ impl Submit {
         ensure!(
             uuid::Uuid::try_parse(&self.id).is_ok(),
             "invalid request id"
+        );
+        ensure!(
+            self.task != Task::Ci || self.expected_sha256.is_some(),
+            "queued CI requires verifiable Git inputs, run aos ci run locally for an unpinned project"
         );
         if let Some(hash) = &self.expected_sha256 {
             ensure!(
