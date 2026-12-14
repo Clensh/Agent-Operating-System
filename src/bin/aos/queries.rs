@@ -17,6 +17,11 @@ pub fn parse(
 ) -> Result<(&'static str, Value)> {
     let number = |s: String| s.parse::<usize>();
     let call = match command {
+        "packages" => (
+            "project_packages",
+            json!({"directory":args.next(),"offset":args.next().map(number).transpose()?,"expected_inventory":args.next()}),
+        ),
+        "test-plan" => ("verification_plan", json!({})),
         "map" => ("project_map", json!({})),
         "tree" => (
             "directory_tree",
@@ -47,6 +52,14 @@ pub fn parse(
                 }),
             )
         }
+        "deps" => (
+            "file_dependencies",
+            json!({"path":args.next(),"expected_sha256":args.next()}),
+        ),
+        "impact" => (
+            "change_impact",
+            json!({"path":args.next(),"depth":args.next().map(number).transpose()?,"directory":args.next(),"expected_sha256":args.next()}),
+        ),
         "context" => ("file_context", json!({"path":args.next()})),
         "outline" => (
             "file_outline",

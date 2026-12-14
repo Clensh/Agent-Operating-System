@@ -195,10 +195,7 @@ impl Index {
                 .filter(|e| e.len() <= 16)
                 .unwrap_or("other");
             *exts.entry(ext).or_default() += 1;
-            if ENTRIES.contains(&name)
-                || MANIFESTS.contains(&name)
-                || matches!(ext, "csproj" | "sln" | "slnx" | "fsproj" | "vbproj")
-            {
+            if ENTRIES.contains(&name) || super::packages::marker(name) {
                 entries.push(path.clone());
             }
         }

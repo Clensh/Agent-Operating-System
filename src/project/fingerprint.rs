@@ -33,6 +33,14 @@ fn changed_file(record: &str) -> Option<(&str, bool)> {
 
 impl Git {
     pub fn fingerprint(&self, root: &Path) -> Result<Fingerprint> {
+        self.observe(root, |_, _| {})
+    }
+
+    pub(super) fn observe(
+        &self,
+        root: &Path,
+        mut on_change: impl FnMut(&str, bool),
+    ) -> Result<Fingerprint> {
         ensure!(
             root.join(".git").exists(),
             "run from the Git working tree root"
@@ -90,6 +98,7 @@ impl Git {
                 unverified += 1;
                 continue;
             }
+            on_change(path, present);
             hash.update([0]);
             hash.update(raw);
             hash.update([0]);

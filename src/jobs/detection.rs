@@ -12,6 +12,7 @@ struct Files {
     unittest: bool,
     pytest: bool,
     dotnet: bool,
+    python_tests: bool,
 }
 
 impl<'a> ProjectChecks<'a> {
@@ -34,9 +35,27 @@ impl<'a> ProjectChecks<'a> {
         }
     }
 
+    pub(super) fn python_tests(&self) -> bool {
+        self.files().python_tests
+    }
+
     fn files(&self) -> &Files {
         self.files.get_or_init(|| {
-            let python = self.root.join("tests").is_dir()
+            // A Rust or JavaScript project may also have a tests/ folder.
+            // Avoid routing unittest there just because the folder exists.
+            let folder = self.root.join("tests");
+            let python_tests = folder.symlink_metadata().is_ok_and(|m| m.is_dir())
+                && folder.read_dir().is_ok_and(|entries| {
+                    entries.take(512).flatten().any(|entry| {
+                        let name = entry.file_name();
+                        let name = name.to_string_lossy();
+                        entry.file_type().is_ok_and(|t| {
+                            (t.is_file() && name.ends_with(".py"))
+                                || (t.is_dir() && entry.path().join("__init__.py").is_file())
+                        })
+                    })
+                });
+            let python = python_tests
                 || [
                     "pyproject.toml",
                     "setup.py",
@@ -49,6 +68,7 @@ impl<'a> ProjectChecks<'a> {
                 unittest: python,
                 pytest: python,
                 dotnet: false,
+                python_tests,
             };
             let Ok(entries) = self.root.read_dir() else {
                 return found;

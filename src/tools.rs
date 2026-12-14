@@ -19,7 +19,8 @@ fn need(tool: &str) -> Need {
     match tool {
         "read_excerpt" | "read_ranges" | "file_outline" | "git_line_history" => Need::Files,
         "project_map" | "directory_tree" | "find_files" | "search_code" | "find_symbols"
-        | "find_references" | "trace_symbols" | "file_context" => Need::Project,
+        | "find_references" | "trace_symbols" | "file_context" | "file_dependencies"
+        | "change_impact" | "verification_plan" | "project_packages" => Need::Project,
         _ => Need::None,
     }
 }
@@ -143,6 +144,13 @@ fn query<'a>(
             optional("expected_sha256")?,
         )?,
         "project_map" => json!(snapshot()?.summary()),
+        "verification_plan" => snapshot()?.verification_plan(root, limit)?,
+        "project_packages" => snapshot()?.packages(
+            optional("directory")?.unwrap_or("."),
+            args["offset"].as_u64().unwrap_or(0).try_into()?,
+            limit,
+            optional("expected_inventory")?,
+        )?,
         "directory_tree" => json!(snapshot()?.tree(
             args["path"].as_str().unwrap_or("."),
             args["cursor"].as_str(),
@@ -167,6 +175,18 @@ fn query<'a>(
                 limit
             )?)
         }
+        "file_dependencies" => snapshot()?.dependencies(
+            args["path"].as_str().context("path is required")?,
+            optional("expected_sha256")?,
+            limit,
+        )?,
+        "change_impact" => snapshot()?.impact(
+            args["path"].as_str().context("path is required")?,
+            optional("directory")?.unwrap_or("."),
+            args["depth"].as_u64().unwrap_or(2).try_into()?,
+            limit,
+            optional("expected_sha256")?,
+        )?,
         "file_context" => {
             json!(snapshot()?.context(args["path"].as_str().context("path is required")?)?)
         }

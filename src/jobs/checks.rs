@@ -145,6 +145,31 @@ pub(crate) const CHECKS: &[Check] = &[
 ];
 
 impl Task {
+    pub(crate) fn includes(self, ext: &str) -> bool {
+        match self {
+            TestRust => ext == "rs",
+            TestPython | TestPytest => matches!(ext, "py" | "pyi"),
+            TestNpm | TestNode => matches!(
+                ext,
+                "js" | "jsx" | "mjs" | "cjs" | "ts" | "tsx" | "mts" | "cts" | "vue" | "svelte"
+            ),
+            TestTypescript => matches!(ext, "ts" | "tsx" | "mts" | "cts"),
+            TestGo => ext == "go",
+            TestCmake => matches!(
+                ext,
+                "c" | "cc" | "cpp" | "h" | "hpp" | "cxx" | "cmake" | "cu"
+            ),
+            TestMaven => matches!(ext, "java" | "kt" | "scala"),
+            TestDotnet => matches!(ext, "cs" | "fs" | "vb" | "razor"),
+            TestRuby => ext == "rb",
+            TestPhp => ext == "php",
+            TestSwift => ext == "swift",
+            TestZig => ext == "zig",
+            TestElixir => matches!(ext, "ex" | "exs"),
+            _ => false,
+        }
+    }
+
     pub(crate) fn check(self) -> Option<&'static Check> {
         CHECKS.iter().find(|r| r.task == self)
     }

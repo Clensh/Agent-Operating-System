@@ -2,6 +2,7 @@
 mod checkout;
 mod context;
 mod delta;
+mod dependencies;
 mod edit;
 mod excerpt;
 mod files;
@@ -11,6 +12,8 @@ mod history;
 mod index;
 mod names;
 mod outline;
+mod packages;
+mod planning;
 mod process;
 mod scan;
 mod search;

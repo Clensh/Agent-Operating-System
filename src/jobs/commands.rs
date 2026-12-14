@@ -64,7 +64,7 @@ pub(super) fn plan(task: Task, root: &Path, slots: usize) -> Result<Vec<Command>
                 cmd.args(["-B", "-m", "pytest", "-q", "-p", "no:cacheprovider"]);
             } else {
                 cmd.args(["-B", "-m", "unittest", "discover"]);
-                if root.join("tests").is_dir() {
+                if project.python_tests() {
                     cmd.args(["-s", "tests"]);
                 }
             }

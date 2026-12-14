@@ -116,7 +116,12 @@ impl Toolset {
         let scan = |&i: &usize| {
             matches!(
                 unique[i].tool.as_str(),
-                "search_code" | "find_references" | "find_symbols" | "trace_symbols"
+                "search_code"
+                    | "find_references"
+                    | "find_symbols"
+                    | "trace_symbols"
+                    | "verification_plan"
+                    | "change_impact"
             )
         };
         let parallel =
