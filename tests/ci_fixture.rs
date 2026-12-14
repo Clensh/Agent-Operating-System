@@ -3,6 +3,12 @@ mod ci;
 use serde_json::{Value, json};
 use std::{collections::HashSet, fs, path::Path};
 
+// Keep the workspace cache and project on the build volume. A small
+// disposable TMPDIR must neither disable disk copies nor break hard links.
+fn workspace() -> tempfile::TempDir {
+    tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap()
+}
+
 fn pipeline(producer: &str, check: &str) -> Value {
     let groups = (0..5)
         .map(|id| {
@@ -19,7 +25,7 @@ fn pipeline(producer: &str, check: &str) -> Value {
 
 #[test]
 fn fixture_generation_runs_once_per_invocation_and_each_group_writes_an_independent_copy() {
-    let home = tempfile::tempdir().unwrap();
+    let home = workspace();
     let root = home.path().join("repo");
     let cache = home.path().join("cache");
     ci::write(
@@ -80,7 +86,7 @@ fn fixture_generation_runs_once_per_invocation_and_each_group_writes_an_independ
 
 #[test]
 fn ram_fixtures_charge_the_source_and_every_concurrent_copy() {
-    let home = tempfile::tempdir().unwrap();
+    let home = workspace();
     let root = home.path().join("repo");
     let cache = home.path().join("cache");
     let mut recipe = pipeline(
@@ -106,7 +112,7 @@ fn ram_fixtures_charge_the_source_and_every_concurrent_copy() {
 
 #[test]
 fn bad_fixture_never_starts_a_consumer_or_publishes_data() {
-    let home = tempfile::tempdir().unwrap();
+    let home = workspace();
     let root = home.path().join("repo");
     let cache = home.path().join("cache");
     for prepare in [

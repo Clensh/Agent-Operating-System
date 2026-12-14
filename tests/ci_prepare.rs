@@ -12,6 +12,7 @@ use support::git;
 
 struct Project {
     dir: tempfile::TempDir,
+    cache: tempfile::TempDir,
     root: PathBuf,
 }
 impl Project {
@@ -21,7 +22,10 @@ impl Project {
         fs::create_dir_all(root.join(".aos")).unwrap();
         git(&root, &["init", "-q"]);
         fs::write(root.join("source"), "before").unwrap();
-        let p = Self { dir, root };
+        // TMPDIR may be a small per-test RAM mount. Publish persistent
+        // artifacts on the build volume, with the real free-space checks.
+        let cache = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
+        let p = Self { dir, cache, root };
         p.manifest(
             "cp source artifact",
             "cat \"$1\"; echo x >> tested; echo change > \"$1\"",
@@ -31,7 +35,8 @@ impl Project {
     }
     fn manifest(&self, build: &str, test: &str) {
         let data = json!({"version":1,"steps":[
-            {"id":"build","argv":["sh","-c",build],"prepare":{"sources":["source"],"toolchain":"fixture-v1"}},
+            {"id":"build","argv":["sh","-c",build,"build",self.dir.path().join("built")],
+                "prepare":{"sources":["source"],"toolchain":"fixture-v1"}},
             {"id":"test","argv":["sh","-c",test,"sh","@artifact:build"],"after":["build"]}
         ]});
         fs::write(self.root.join(".aos/ci.json"), data.to_string()).unwrap();
@@ -39,7 +44,7 @@ impl Project {
     fn cli(&self) -> Command {
         let mut c = Command::new(env!("CARGO_BIN_EXE_aos"));
         c.current_dir(&self.root)
-            .env("XDG_CACHE_HOME", self.dir.path().join("cache"))
+            .env("XDG_CACHE_HOME", self.cache.path())
             .env("AOS_CONFIG", self.dir.path())
             .env("GIT_CONFIG_GLOBAL", "/dev/null")
             .env("GIT_CONFIG_NOSYSTEM", "1")
@@ -65,7 +70,7 @@ impl Project {
     }
     fn object(&self, page: &Value) -> PathBuf {
         let key = page["steps"][0]["artifact"]["key"].as_str().unwrap();
-        self.dir.path().join("cache/agent-os/ci-v1").join(key)
+        self.cache.path().join("agent-os/ci-v1").join(key)
     }
 }
 
@@ -159,11 +164,10 @@ fn untracked_private_sources_unsafe_outputs_and_stale_material_are_rejected() {
 fn overlapping_preparation_and_verification_publish_once_and_never_promote_failures() {
     let p = Project::new();
     let counter = p.dir.path().join("built");
-    let build = format!(
-        "echo x >> '{}'; sleep 0.1; cp source artifact",
-        counter.display()
+    p.manifest(
+        r#"echo x >> "$1"; sleep 0.1; cp source artifact"#,
+        "cat \"$1\"",
     );
-    p.manifest(&build, "cat \"$1\"");
     let first = p.cli().args(["ci", "prime"]).spawn().unwrap();
     let v = p.run(&["run"], true);
     let prime = result(first.wait_with_output().unwrap(), true);
