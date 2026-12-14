@@ -2,6 +2,10 @@
 
 Agent OS runs on Ubuntu 24.04 LTS. The useful comparison is how quickly a specific job finishes on the same machine. Agent OS can schedule independent work, shorten a dependency chain's idle time, share file reads and move a build into review time. It cannot change a provider's response time or the CPU's peak throughput.
 
+## Agent OS 0.8.1 project search
+
+Seven queries against this repository took **3.54 ms instead of 10.27 ms** on one VPS core. Server CPU time fell from 9.66 ms to 3.09 ms. All 48 pairs finished in less than half the time. A search for absent names in 880 files split the wins evenly. The [51 workloads](benchmarks/0.8.1.md) include clustered and dense matches, duplicate calls, full result paging and a busy Mac.
+
 ## Agent OS 0.8.0 execution time
 
 The same 178 tests on two vCPUs took **4.19 s directly, 2.99 s in a fixed pool and 2.09 s in the project configuration**. The project configuration used 21.7% less CPU time than direct execution. It won all 16 pairs and halved time in six. With all strategies on RAM, the fixed pool took 2.29 s and the project configuration took 2.06 s. On disk alone, adaptive scheduling was 5.3% slower than the fixed pool.
