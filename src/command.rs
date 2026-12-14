@@ -1,6 +1,8 @@
 //! Shared execution boundary for finite terminal steps and durable checks.
+mod capture;
 mod usage;
 use anyhow::{Context, Result, ensure};
+use capture::{Format, collect};
 use rustix::process::{Pid, Signal, kill_process_group};
 use serde::Serialize;
 use std::{
@@ -9,11 +11,7 @@ use std::{
     process::Stdio,
     time::{Duration, Instant},
 };
-use tokio::{
-    io::{AsyncRead, AsyncReadExt},
-    process::Command,
-    time,
-};
+use tokio::{process::Command, time};
 
 #[derive(Serialize)]
 pub(crate) struct Output {
@@ -26,66 +24,6 @@ pub(crate) struct Output {
     pub stderr: String,
     pub(crate) clipped: bool,
     elapsed_ms: u128,
-}
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Format {
-    Log,
-    Discovery,
-}
-
-// Keep the first diagnostic and the end of a failure, even for long builds.
-// Always drain the pipes so the command can make progress after the limit.
-async fn collect(
-    mut pipe: impl AsyncRead + Unpin,
-    observe: impl Fn(&[u8]),
-    format: Format,
-) -> std::io::Result<(String, bool)> {
-    let half = if format == Format::Discovery {
-        512 * 1024
-    } else {
-        4096
-    };
-    let mut buf = [0; 4096];
-    let mut data = Vec::new();
-    let mut clipped = false;
-    loop {
-        let n = pipe.read(&mut buf).await?;
-        if n == 0 {
-            break;
-        }
-        if format == Format::Log {
-            observe(&buf[..n]);
-        } else if clipped || data.len() + n > half * 2 {
-            // A partial plan must never become executable. Keep draining.
-            clipped = true;
-            continue;
-        }
-        if data.len() + n > half * 2 {
-            let removed = data.len() + n - half * 2;
-            data.drain(half..half + removed);
-            clipped = true;
-        }
-        data.extend_from_slice(&buf[..n]);
-    }
-    let text = if format == Format::Discovery {
-        if clipped {
-            String::new()
-        } else {
-            // Lossy conversion could turn a malformed path into a different command.
-            String::from_utf8(data)
-                .map_err(|_| std::io::Error::other("discovery stdout must be UTF-8"))?
-        }
-    } else if clipped {
-        format!(
-            "{}\n[output truncated]\n{}",
-            String::from_utf8_lossy(&data[..half]),
-            String::from_utf8_lossy(&data[half..])
-        )
-    } else {
-        String::from_utf8_lossy(&data).into_owned()
-    };
-    Ok((text, clipped))
 }
 
 // Also fire if the enclosing CLI future is cancelled by an interrupt.
