@@ -125,9 +125,11 @@ pub async fn run_worker(paths: Paths) -> Result<()> {
     if socket.try_exists()? {
         fs::remove_file(&socket)?
     }
-    let wake = UnixDatagram::bind(socket)?;
     let mut store = Store::open(&paths.database())?;
     store.recover()?;
+    // Both health checks and clients use the socket as a readiness signal.
+    // Publish it only after the schema and any interrupted jobs are durable.
+    let wake = UnixDatagram::bind(socket)?;
     let mut sampler = Sampler::default();
     let mut buf = [0; 1];
     loop {

@@ -4,6 +4,7 @@ PRAGMA synchronous = FULL;
 PRAGMA journal_size_limit = 1048576;
 PRAGMA wal_autocheckpoint = 128;
 
+BEGIN IMMEDIATE;
 CREATE TABLE IF NOT EXISTS jobs (
     id TEXT NOT NULL UNIQUE,
     project TEXT NOT NULL,
@@ -38,3 +39,4 @@ CREATE INDEX IF NOT EXISTS jobs_checks ON jobs(project, task);
 -- Compaction scans retained logs rather than all historical request IDs.
 CREATE INDEX IF NOT EXISTS jobs_log ON jobs(ended)
     WHERE ended IS NOT NULL AND output IS NOT NULL;
+COMMIT;

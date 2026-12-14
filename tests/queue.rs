@@ -90,3 +90,42 @@ fn an_old_blocked_job_stays_visible_as_light_work_and_log_retention_advance() {
     assert!(store.cancel(&blocked.id).unwrap());
     assert!(store.claim(true).unwrap().is_none());
 }
+
+#[tokio::test]
+async fn failed_schema_upgrade_leaves_no_partial_tables_or_false_ready_socket() {
+    use agent_os::{jobs::run_worker, system::Paths};
+    let temp = tempdir().unwrap();
+    let dir = temp.path().to_owned();
+    let paths = Paths {
+        home: dir.clone(),
+        projects: dir.clone(),
+        config: dir.clone(),
+        run: dir.clone(),
+        data: dir.clone(),
+    };
+    let conn = rusqlite::Connection::open(paths.database()).unwrap();
+    // Simulate older, incompatible storage. The new index on task will fail
+    // partway through schema installation. Preserve the existing history.
+    conn.execute_batch(
+        "CREATE TABLE jobs(id TEXT UNIQUE, project TEXT, state TEXT, ended INTEGER, output TEXT);
+        INSERT INTO jobs VALUES ('original', 'app', 'passed', 1, 'log');",
+    )
+    .unwrap();
+    let result = run_worker(paths).await.unwrap_err();
+    assert!(result.to_string().contains("task"), "{result}");
+    assert!(!dir.join("wakeup.sock").exists());
+    let tables: i64 = conn
+        .query_row(
+            "SELECT COUNT(*) FROM sqlite_schema WHERE type='table'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(tables, 1);
+    let output: String = conn
+        .query_row("SELECT output FROM jobs WHERE id='original'", [], |r| {
+            r.get(0)
+        })
+        .unwrap();
+    assert_eq!(output, "log");
+}
