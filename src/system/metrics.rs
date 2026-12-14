@@ -9,6 +9,7 @@ pub struct Metrics {
     pub load: f64,
     pub mem_total: u64,
     pub mem_free: u64,
+    pub build_memory: Option<u64>,
     pub disk_total: u64,
     pub disk_free: u64,
     pub host_free: u64,
@@ -25,6 +26,8 @@ impl Metrics {
             Some("Low disk space")
         } else if self.mem_free < 640 * MIB || self.memory_pressure > 5. {
             Some("Memory pressure")
+        } else if self.build_memory.is_some_and(|bytes| bytes < 640 * MIB) {
+            Some("Low memory in the agent workspace")
         } else if self.io_pressure > 15. {
             Some("Storage busy")
         } else {
@@ -33,7 +36,8 @@ impl Metrics {
     }
 
     pub fn parallelism(&self) -> usize {
-        let memory_jobs = self.mem_free.saturating_sub(512 * MIB) / (768 * MIB);
+        let host = self.mem_free.saturating_sub(512 * MIB);
+        let memory_jobs = host.min(self.build_memory.unwrap_or(host)) / (768 * MIB);
         let cpu_jobs = self.cores.saturating_sub(1);
         cpu_jobs.min(memory_jobs as usize).clamp(1, 16)
     }
@@ -88,6 +92,7 @@ impl Sampler {
                 .max(1),
             mem_total: bytes("MemTotal:"),
             mem_free: bytes("MemAvailable:"),
+            build_memory: super::capacity::available(),
             disk_total,
             disk_free,
             host_free: disk(Path::new("/")).1,
@@ -173,6 +178,11 @@ mod tests {
         assert_eq!(m.parallelism(), 1);
         m.cores = 24;
         assert_eq!(m.parallelism(), 4);
+        m.build_memory = Some(1700 * MIB);
+        assert_eq!(m.parallelism(), 2);
+        m.build_memory = Some(512 * MIB);
+        assert!(m.restriction().is_some());
+        m.build_memory = None;
         m.host_free -= 1;
         assert!(m.restriction().is_some());
         m.host_free += 1;

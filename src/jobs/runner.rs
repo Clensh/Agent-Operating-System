@@ -51,6 +51,7 @@ fn commands(task: Task, root: &Path, slots: usize) -> Result<Vec<Command>> {
             "--no-progress",
         ])],
         Task::TestRust => {
+            let slots = slots.min(crate::system::build_cap());
             ensure!(
                 root.join("Cargo.toml").is_file() && root.join("Cargo.lock").is_file(),
                 "Rust tests require Cargo.toml and Cargo.lock"

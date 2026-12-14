@@ -14,6 +14,8 @@ Hosted models need network connectivity and provider authorization. They need no
 
 The initial installation needs at least 3 GiB RAM and 16 GiB free **after** base packages, plus room for provider downloads, SDKs and upgrades. Reserve at least 25 GiB free before starting. Use an extra filesystem or expand the workspace for large projects. Capacity settings protect host memory, leave a CPU available where possible and cap compiler parallelism. The check queue runs one task at a time. T3 can run independent interactive work.
 
+The worker checks the host and both of its [cgroup v2 memory budgets](https://docs.kernel.org/admin-guide/cgroup-v2.html) before starting a heavy task. The estimate allows for reclaiming clean file cache and reserves mapped, shared and dirty pages. It limits compiler parallelism to the smallest applicable CPU, memory and configured slot count. Builds and Git verification wait below 640 MiB of estimated headroom, below 768 MiB of workspace space, below 2 GiB of free host space or during high memory or I/O pressure. Lightweight map and diff checks can still run. These estimates cannot predict an unusually large allocation.
+
 ## Prepare a new installation
 
 Keep a separate administrative SSH route and console recovery option. Back up the host and verify a restore first. Use a reviewed checkout matching a release tag, including the public signing key. Confirm the key fingerprint over a channel you already trust. A key supplied by the same untrusted download provides no independent identity check.

@@ -1,4 +1,6 @@
+mod capacity;
 mod metrics;
+pub(crate) use capacity::build_cap;
 pub mod t3;
 pub use metrics::{Metrics, Sampler};
 use std::path::PathBuf;
