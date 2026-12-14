@@ -25,6 +25,11 @@ tokio-stream = { version = "0.1", features = ["sync"] }
 tower-http = { version = "0.6", features = ["fs"] }
 uuid = { version = "1", features = ["v4"] }
 
+# sha2 0.10 gates its ARM instruction detection on this feature. Keep
+# the default x86-64 backend and its runtime CPU detection on the VPS.
+[target.'cfg(all(target_os = "macos", target_arch = "aarch64"))'.dependencies]
+sha2 = { version = "0.10", features = ["asm"] }
+
 [dev-dependencies]
 tower = { version = "0.5", features = ["util"] }
 
@@ -34,6 +39,11 @@ debug = 0
 # The test profile inherits this. Keep checks and debug assertions on while
 # letting the byte search used by the index and Git parser use optimized SIMD.
 [profile.dev.package.memchr]
+opt-level = 3
+
+# Git evidence and prepared builds hash the full input on every run.
+# Optimize compression while preserving the project's debug assertions.
+[profile.dev.package.sha2]
 opt-level = 3
 
 [profile.release]

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Compare completed work on Linux with equal limits and every test enabled."""
+"""Measure completed work under equal limits and check the results."""
 
 import argparse
 import json
@@ -14,7 +14,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
-from qa import go_mix
+from qa import fingerprints, go_mix
 from qa.bench import executable
 
 
@@ -60,6 +60,8 @@ def cpu():
 
 
 def compare(root, options):
+    if options.workload == "inputs":
+        return fingerprints.compare(root, options)
     project = root / "project"
     manifest = project / ".aos/ci.json"
     manifest.parent.mkdir(parents=True)
@@ -167,7 +169,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("binary", nargs="?", type=executable, default="aos")
     parser.add_argument("--previous", type=executable)
-    parser.add_argument("--workload", choices=["records", "go"], required=True)
+    parser.add_argument("--workload", choices=["records", "go", "inputs"], required=True)
     parser.add_argument("--trials", type=int, default=8)
     parser.add_argument(
         "--with-workspace",
