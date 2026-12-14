@@ -1,3 +1,18 @@
+#!/bin/bash
+# Read one canonical Ed25519 public key. Ignore an optional comment and keep
+# the validated value in memory until the replacement file is written.
+connection_key() {
+    local algorithm blob
+    local -a lines
+    [[ -f $1 && $(stat -c %s -- "$1") -lt 16384 ]] || return 1
+    mapfile -t lines < "$1"
+    [[ ${#lines[@]} = 1 ]] || return 1
+    read -r algorithm blob _ <<<"${lines[0]}"
+    [[ $algorithm = ssh-ed25519 && $blob =~ ^[a-zA-Z0-9+/]+=*$ ]] || return 1
+    ssh-keygen -lf - <<<"$algorithm $blob" | grep -q '(ED25519)$' || return 1
+    printf '%s %s\n' "$algorithm" "$blob"
+}
+
 # Host account lookup alone misses numeric IDs inside other workloads.
 # Use dedicated IDs and fail installation if either identity is occupied.
 reserve_identity() {

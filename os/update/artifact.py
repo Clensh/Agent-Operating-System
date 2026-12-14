@@ -8,6 +8,7 @@ import re
 import subprocess
 import tarfile
 import time
+from contextlib import nullcontext
 from pathlib import Path, PurePosixPath
 
 from common import CHANNEL, TRUST
@@ -120,12 +121,28 @@ def newer(meta: dict, ledger: dict) -> bool:
     return True
 
 
-def verify_bundle(file: Path, meta: dict) -> None:
-    if file.stat().st_size != meta["size"]:
+def verify_bundle(file: Path, meta: dict, snapshot: Path | None = None) -> Path:
+    """Freeze local input while hashing so a later swap cannot change installed bytes.
+
+    Remote downloads already live in a private updater directory. Only operator
+    imports need an extra copy. Bound reads even if the source keeps growing.
+    """
+    size = meta["size"]
+    if not file.is_file() or file.stat().st_size != size:
         raise ValueError("bundle length mismatch")
-    with file.open("rb") as stream:
-        if hashlib.file_digest(stream, "sha256").hexdigest() != meta["sha256"]:
+    digest = hashlib.sha256()
+    with file.open("rb") as stream, snapshot.open("xb") if snapshot else nullcontext() as copy:
+        while size:
+            block = stream.read(min(size, 256 * 1024))
+            if not block:
+                raise ValueError("short release archive")
+            size -= len(block)
+            digest.update(block)
+            if copy:
+                copy.write(block)
+        if stream.read(1) or digest.hexdigest() != meta["sha256"]:
             raise ValueError("bundle digest mismatch")
+    return snapshot or file
 
 
 def unpack(file: Path, destination: Path) -> None:

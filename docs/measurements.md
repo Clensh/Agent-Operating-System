@@ -11,8 +11,11 @@ The candidates used the native x86-64 Rust release binaries, a 2-vCPU VPS with a
 | `7b00d72` with 100,000 synthetic Git index paths | 125.280 | 0.127 / 0.230 | 0.592 / 0.794 | 5.245 / 6.351 |
 | `7b00d72` with 100,000 files on disk | 159.768 | 0.126 / 0.208 | 0.667 / 1.265 | 3.285 / 5.667 |
 | `d627eed` with 100,000 files and Linux watches during a rebuild | 190.052 | 0.160 / 0.236 | 0.386 / 0.448 | 5.683 / 7.871 |
+| `9252b13` with 100,000 files and a unique final declaration | 221.733 | 0.087 / 0.201 | 0.561 / 0.669 | 3.340 / 6.049 |
 
 The first disk-backed run returned the first 25 text matches in 0.500 ms at p50 and 1.123 ms at p95. The watch-enabled build took 0.942 ms at p50 and 1.268 ms at p95 for the same query. Because the second run overlapped a Cargo rebuild, these runs cannot isolate the cost of the watcher. Every file contains the same short matching line. This measures early results. Rare or absent text may require many more reads. The search stops at a time or byte budget and reports incomplete results. The first map includes inventory creation in a fresh process. The host page cache was left intact and no unrelated VM work was stopped.
+
+The `9252b13` run measured the first 25 text matches at 0.706 ms p50 and 1.203 ms p95. A separate query looked for one whole identifier in the very last file. With the 1,000-file package specified, this took 13.318 ms p50 and 23.348 ms p95. An unrestricted scan reached it in 1,067.584 ms across four requests, counting all 100,000 files and zero skips. This single full scan illustrates the cost of checking every file. An empty page with a `next` token still has work left.
 
 Reproduce with a normal workspace user, Git, Python and enough space for disposable files. Fixture creation and cleanup are outside the timed queries.
 
@@ -22,7 +25,7 @@ TMPDIR="$HOME/.cache" python3 scripts/benchmark --binary /usr/local/bin/aos --pa
 python3 scripts/check-codex /usr/local/bin/aos
 ```
 
-An independent run against the Codex app server discovered ten tools, mapped a one-file temporary repository and found a specific declaration. The test runs with an isolated home, ephemeral read-only thread and no hosted turn. Both the handshake and tool-list tests cover the [MCP 2026-07-28 discovery schema](https://modelcontextprotocol.io/specification/2026-07-28/schema) and older initialization requests. Claude Code was registered separately. Its project trust prompt remains the operator's decision.
+An independent run against the Codex app server discovered eleven tools, mapped a one-file temporary repository, found a specific declaration and continued a scoped reference search to the next line. The test runs with an isolated home, ephemeral read-only thread and no hosted turn. Both the handshake and tool-list tests cover the [MCP 2026-07-28 discovery schema](https://modelcontextprotocol.io/specification/2026-07-28/schema) and older initialization requests. Claude Code was registered separately. Its project trust prompt remains the operator's decision.
 
 ## Queue and desktop
 

@@ -33,11 +33,14 @@ The Mac installer needs Xcode Command Line Tools. The connection profile uses an
 On the server, put the three [release assets](https://github.com/Clensh/Agent-Operating-System/releases) together in a fresh directory. From a trusted checkout, as the administrator, run the following. Substitute the absolute paths to that directory and the client public key.
 
 ```sh
+python3 -IB os/update/verify /srv/agent-os-release
 sudo ./os/native/install /srv/agent-os-release /home/admin/connection.pub
 sudo ./scripts/check-host
 sudo systemctl get-default
 sudo systemctl status agent-os.target agent-boot.service agent-worker.service
 ```
+
+Verify that the reported commit is the one you reviewed. The verification command checks a temporary copy and executes no downloaded programs. The installer repeats verification and imports the verified contents from private storage.
 
 Use a fresh install once. The installer refuses an occupied workspace or conflicting identities. It reserves UID/GID 48171 for `agent` and 48170 for `aos-connect`. It installs Xfce, development tools and an ESR browser, provisions the compressed workspace, installs the signed runtime, checks the private sockets and sets the default target. It keeps distribution package compatibility, the bootloader, SSH administration and existing network interfaces. No reformat is needed.
 

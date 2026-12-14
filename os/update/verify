@@ -1,0 +1,36 @@
+#!/usr/bin/python3 -I
+"""Validate a release in temporary storage without installing or running it."""
+
+import argparse
+import sys
+import tempfile
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(HERE))
+import artifact
+import slots
+
+
+def verify_release(directory: Path, trust: Path) -> None:
+    meta = artifact.verify(directory, trust)
+    with tempfile.TemporaryDirectory() as work:
+        root = Path(work)
+        bundle = artifact.verify_bundle(directory / artifact.BUNDLE, meta, root / "verified")
+        extracted = root / "system"
+        extracted.mkdir()
+        artifact.unpack(bundle, extracted)
+        if (extracted / "os/trust/release-signers").read_bytes() != trust.read_bytes():
+            raise ValueError("unexpected trust root in bundle")
+        slots.fingerprint(extracted)
+    print(f"Verified Agent OS {meta['version']} ({meta['target']}, sequence {meta['sequence']})")
+    print("Source commit", meta["commit"])
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("directory", type=Path)
+    parser.add_argument("--trust", type=Path, default=HERE.parent / "trust/release-signers")
+    args = parser.parse_args()
+    verify_release(args.directory, args.trust)

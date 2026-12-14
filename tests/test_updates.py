@@ -1,5 +1,6 @@
 """Fast real signature and parser tests. No network, root or service manager."""
 
+import hashlib
 import json
 import subprocess
 import sys
@@ -34,6 +35,18 @@ def release():
 
 
 class Updates(unittest.TestCase):
+    def test_operator_import_exposes_only_the_bytes_that_were_verified(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            source = Path(tmp) / "input"
+            original = b"example!" * 40000
+            source.write_bytes(original)
+            meta = {"size": len(original), "sha256": hashlib.sha256(original).hexdigest()}
+            frozen = artifact.verify_bundle(source, meta, Path(tmp) / "private")
+            source.write_bytes(b"changed!" * 40000)
+            self.assertEqual(frozen.read_bytes(), original)
+            with self.assertRaises(ValueError):
+                artifact.verify_bundle(source, meta, Path(tmp) / "rejected")
+
     def test_signed_metadata_is_bound_to_exact_bytes_namespace_and_release(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

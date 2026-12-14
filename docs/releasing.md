@@ -27,6 +27,7 @@ cargo clippy --locked --all-targets -- -D warnings
 ./scripts/test
 ./scripts/assemble
 python3 scripts/pack-release --sequence "$SEQUENCE" --output .build/stable
+python3 -IB os/update/verify .build/stable
 ```
 
 The signing script defaults to `~/.config/agent-os/release`. Add `--reboot` for changes that require a new boot. The timestamp and expiry are signed. The archive uses normalized owners, modes, ordering and modification times. Never reuse an output directory or sequence for different bytes.

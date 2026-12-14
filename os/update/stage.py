@@ -74,19 +74,19 @@ def stage(directory: Path, *, remote: bool = False) -> dict | None:
     if remote:
         url = f"{artifact.RELEASES_URL}/download/v{meta['version']}/{artifact.BUNDLE}"
         artifact.fetch(url, file, meta["size"])
-    artifact.verify_bundle(file, meta)
     target = RELEASES / str(meta["sequence"])
-    if target.exists():
-        # A previous power loss may leave a fully staged but unrecorded release.
-        # Never modify the currently selected tree or adopt unverified files.
-        if target.resolve() == CURRENT.resolve():
-            raise ValueError("refusing to overwrite the running release")
-        shutil.rmtree(target)
     with tempfile.TemporaryDirectory(dir=RELEASES) as tmp:
+        local = None if remote else Path(tmp) / artifact.BUNDLE
+        verified = artifact.verify_bundle(file, meta, local)
         path = Path(tmp) / "system"
         path.mkdir(mode=0o755)
-        artifact.unpack(file, path)
+        artifact.unpack(verified, path)
         save(path / "metadata.json", meta, 0o644)
+        if target.exists():
+            # A previous power loss may leave a fully staged but unrecorded release.
+            if target.resolve() == CURRENT.resolve():
+                raise ValueError("refusing to overwrite the running release")
+            shutil.rmtree(target)
         path.rename(target)
     sync_dir(RELEASES)
     components(target, prepare=True)

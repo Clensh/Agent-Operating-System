@@ -4,10 +4,9 @@ set -euo pipefail
 umask 022
 key=$(realpath "${1:?pass a connection public key}")
 cd "$(dirname "$0")"
-ssh-keygen -lf "$key" >/dev/null
-[[ $(wc -l <"$key") == 1 && $(cut -d' ' -f1 "$key") == ssh-ed25519 ]]
 home=/var/lib/agent-os-connect
 source ./accounts
+public=$(connection_key "$key")
 reserve_identity aos-connect 48170
 if ! id aos-connect >/dev/null 2>&1; then
     useradd --uid 48170 --gid aos-connect --no-create-home --home-dir "$home" --shell /bin/sh aos-connect
@@ -28,6 +27,6 @@ grep -qx 'allowstreamlocalforwarding local' <<<"$effective"
 grep -qx 'forcecommand /usr/local/lib/agent-os/grant' <<<"$effective"
 systemctl reload ssh.service
 # Enforce the command in both places. The login cannot change its own key.
-awk '{print "restrict,port-forwarding,command=\"/usr/local/lib/agent-os/grant\" " $1 " " $2}' "$key" >"$home/.ssh/new-key"
+printf 'restrict,port-forwarding,command="/usr/local/lib/agent-os/grant" %s\n' "$public" >"$home/.ssh/new-key"
 chmod 0644 "$home/.ssh/new-key"
 mv -T "$home/.ssh/new-key" "$home/.ssh/authorized_keys"
