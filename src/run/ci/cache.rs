@@ -73,6 +73,10 @@ impl Cache {
             available(&dir)? > 96 * MIB,
             "insufficient disk space for CI artifacts"
         );
+        Self::temporary(dir)
+    }
+
+    pub fn temporary(dir: PathBuf) -> Result<Self> {
         let work = Builder::new().prefix(".work-").tempdir_in(&dir)?;
         let lease = File::open(work.path())?;
         lease.try_lock()?;

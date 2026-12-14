@@ -72,7 +72,7 @@ impl Suite {
             "memory_mib must cover one case plus scratch_mib"
         );
         if let Some(spec) = &self.fixture {
-            spec.validate()?;
+            spec.validate(scratch_mib)?;
         }
         match (&self.cases, &self.discover) {
             (Some(cases), None) => validate(root, cases),

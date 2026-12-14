@@ -67,6 +67,32 @@ fn fixture_generation_runs_once_per_invocation_and_each_group_writes_an_independ
 }
 
 #[test]
+fn ram_fixtures_charge_the_source_and_every_concurrent_copy() {
+    let home = tempfile::tempdir().unwrap();
+    let root = home.path().join("repo");
+    let cache = home.path().join("cache");
+    let mut recipe = pipeline(
+        r#"echo clean > "$AOS_FIXTURE""#,
+        r#"test "$(cat "$AOS_FIXTURE")" = clean;echo "$1" > "$AOS_FIXTURE""#,
+    );
+    recipe["steps"][0]["suite"]["fixture"]["scratch"] = json!(true);
+    recipe["steps"][0]["scratch_mib"] = json!(1);
+    ci::write(&root, recipe.clone());
+    ci::invoke(&root, &["plan"], false);
+    recipe["steps"][0]["scratch_mib"] = json!(2);
+    ci::write(&root, recipe);
+    let data = ci::with_cache(&root, &cache, &["run"], true);
+    let step = &data["steps"][0];
+    let fixture = &step["suite"]["fixture"];
+    assert_eq!(fixture["copies"], 5);
+    assert_eq!(fixture["scratch"], step["scratch"] == "tmpfs");
+    if fixture["scratch"] == true {
+        assert_eq!(step["suite"]["peak_parallelism"], 1);
+        assert_eq!(fixture["reflinks"], 0);
+    }
+}
+
+#[test]
 fn bad_fixture_never_starts_a_consumer_or_publishes_data() {
     let home = tempfile::tempdir().unwrap();
     let root = home.path().join("repo");

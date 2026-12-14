@@ -66,18 +66,26 @@ def fixture(root, args):
     project = root / "project"
     manifest = project / ".aos/ci.json"
     manifest.parent.mkdir(parents=True)
-    env = {**os.environ, "XDG_CACHE_HOME": str(root / "cache")}
+    env = {**os.environ, "XDG_CACHE_HOME": str(root / "cache"), "TMPDIR": str(root)}
     argv = [sys.executable, "-IB", str(HERE / "qa/ledger.py"), str(args.rows)]
     groups = range(1, args.groups + 1)
     cases = [{"id": f"case{i}", "argv": [*argv, str(i)]} for i in groups]
     expected = None
-    samples = {"per_case": [], "fork": []}
+    samples = {"per_case": [], "fork": [], "per_case_ram": [], "fork_ram": []}
+    maximum = max(4, (args.rows * 48 + (1 << 20) - 1) >> 20)
     for trial in range(args.trials):
         for name in reversed(samples) if trial % 2 else samples:
             suite = {"case_memory_mib": 64, "cases": cases}
-            if name == "fork":
-                suite["fixture"] = {"argv": [*argv, "0"], "max_mib": 64}
-            step = {"id": "test", "memory_mib": 128, "suite": suite}
+            ram = name.endswith("_ram")
+            if name.startswith("fork"):
+                suite["fixture"] = {
+                    "argv": [*argv, "0"],
+                    "max_mib": maximum,
+                    "scratch": ram,
+                }
+            step = {"id": "test", "memory_mib": 192, "suite": suite}
+            if ram:
+                step["scratch_mib"] = 2 * maximum + 8
             manifest.write_text(
                 json.dumps({"version": 1, "parallelism": 1, "steps": [step]})
             )
@@ -110,7 +118,11 @@ def fixture(root, args):
             expected = identities
             result = job["suite"]
             stats = result.get("fixture")
-            if name == "fork" and (not stats or stats["copies"] != args.groups):
+            if name.startswith("fork") and (
+                not stats
+                or stats["copies"] != args.groups
+                or stats["scratch"] != (job.get("scratch") == "tmpfs")
+            ):
                 raise RuntimeError("missing fixture measurements")
             samples[name].append(
                 {
@@ -119,6 +131,7 @@ def fixture(root, args):
                     "execution_ms": result["execution_ms"],
                     "sum_body_ms": round(sum(row["body_ns"] for row in rows) / 1e6, 3),
                     "fixture": stats,
+                    "storage": job.get("scratch", "default"),
                 }
             )
     medians = {

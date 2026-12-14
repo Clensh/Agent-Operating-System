@@ -78,7 +78,7 @@ def main():
     elif "AOS_FIXTURE" in os.environ:
         exercise(os.environ["AOS_FIXTURE"], rows, group)
     else:
-        with tempfile.TemporaryDirectory(dir=".") as scratch:
+        with tempfile.TemporaryDirectory() as scratch:
             path = Path(scratch) / "input"
             populate(path, rows)
             exercise(path, rows, group)

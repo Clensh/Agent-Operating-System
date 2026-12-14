@@ -145,7 +145,7 @@ impl Execution<'_, '_> {
         let scratch = self.runner.scratch.open(recipe.scratch_mib)?;
         let setup = began.elapsed();
         let seed = if let Some(spec) = &suite.fixture {
-            Some(Seed::prepare(self, spec).await?)
+            Some(Seed::prepare(self, spec, scratch.as_ref()).await?)
         } else {
             None
         };
@@ -155,7 +155,10 @@ impl Execution<'_, '_> {
             recipe.elastic,
             spec.memory_mib.unwrap_or(128),
             recipe.scratch_mib.unwrap_or(0),
-            count,
+            seed.as_ref()
+                .and_then(Seed::max_copies)
+                .unwrap_or(count)
+                .min(count),
         )?;
         let start = Instant::now();
         let outcomes = self

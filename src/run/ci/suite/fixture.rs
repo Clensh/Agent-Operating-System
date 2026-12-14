@@ -1,6 +1,6 @@
 //! Build a deterministic input once per run, then give every independent
 //! group its own writable inode. A seed is never published or reused.
-use super::{Execution, execute, program};
+use super::{Execution, Scratch, execute, program};
 use crate::{
     project::files,
     run::{
@@ -30,14 +30,20 @@ const NAME: &str = "input";
 pub(super) struct Spec {
     argv: Vec<String>,
     max_mib: u64,
+    #[serde(default)]
+    scratch: bool,
 }
 
 impl Spec {
-    pub fn validate(&self) -> Result<()> {
+    pub fn validate(&self, scratch_mib: u64) -> Result<()> {
         ensure!(valid_argv(&self.argv), "invalid fixture command");
         ensure!(
             (1..=256).contains(&self.max_mib),
             "fixture max_mib must be 1–256"
+        );
+        ensure!(
+            !self.scratch || scratch_mib >= 2 * self.max_mib,
+            "scratch_mib must cover the fixture and at least one private copy"
         );
         Ok(())
     }
@@ -45,6 +51,7 @@ impl Spec {
 
 pub(super) struct Seed {
     work: Cache,
+    scratch_copies: Option<usize>,
     source: Arc<File>,
     bytes: u64,
     setup: Duration,
@@ -62,15 +69,28 @@ impl PrivateFile {
 }
 
 impl Seed {
-    pub async fn prepare(task: &Execution<'_, '_>, spec: &Spec) -> Result<Self> {
+    pub async fn prepare(
+        task: &Execution<'_, '_>,
+        spec: &Spec,
+        scratch: Option<&Scratch<'_>>,
+    ) -> Result<Self> {
         let start = Instant::now();
         let runner = task.runner;
-        let work = Cache::open(runner.paths, runner.root)?;
-        let _ = work.trim();
+        let memory = scratch.and_then(Scratch::memory).filter(|_| spec.scratch);
+        let work = if let Some((dir, _)) = memory {
+            Cache::temporary(dir.to_path_buf())?
+        } else {
+            let cache = Cache::open(runner.paths, runner.root)?;
+            let _ = cache.trim();
+            cache
+        };
+        // One slot holds the unlinked source. Allow only as many writable
+        // copies as the reservation can fit at their declared maximum size.
+        let scratch_copies = memory.map(|(_, mib)| (mib / spec.max_mib - 1) as usize);
         let staging = work.sandbox()?;
         let path = staging.path().join(NAME);
         let limit = spec.max_mib * MIB;
-        require_space(&staging, limit)?;
+        require_space(&staging, limit, memory.is_some())?;
         let step = &runner.pipeline.plan.steps[task.index].id;
         let label = format!("{step}/fixture");
         let out = execute::run_commands(
@@ -113,6 +133,7 @@ impl Seed {
         fs::remove_file(path)?;
         Ok(Self {
             work,
+            scratch_copies,
             source: Arc::new(source),
             bytes,
             setup: start.elapsed(),
@@ -122,18 +143,23 @@ impl Seed {
         })
     }
 
+    pub fn max_copies(&self) -> Option<usize> {
+        self.scratch_copies
+    }
+
     pub async fn fork(&self, deadline: Instant) -> Result<PrivateFile> {
         let start = Instant::now();
         let file = PrivateFile(self.work.sandbox()?);
         let source = self.source.clone();
         let bytes = self.bytes;
+        let memory = self.scratch_copies.is_some();
         // A filesystem without reflinks may have to read the entire seed.
         // Leave the worker free to cancel commands and drain child output.
         let copy = tokio::task::spawn_blocking(move || -> Result<_> {
-            require_space(&file.0, bytes)?;
+            require_space(&file.0, bytes, memory)?;
             let mut dest = File::create_new(file.path())?;
             dest.set_permissions(fs::Permissions::from_mode(0o600))?;
-            let cloned = cache::reflink(&source, &dest);
+            let cloned = !memory && cache::reflink(&source, &dest);
             if !cloned {
                 let mut buf = vec![0; bytes.min(128 * 1024) as usize];
                 let mut offset = 0;
@@ -160,13 +186,15 @@ impl Seed {
     pub fn report(&self) -> Value {
         json!({"setup_ms":self.setup.as_millis(),"bytes":self.bytes,
                "copies":self.forks.get(),"reflinks":self.cloned.get(),
+               "scratch":self.scratch_copies.is_some(),
                "sum_copy_us":self.fork_time.get().as_micros()})
     }
 }
 
-fn require_space(dir: &TempDir, bytes: u64) -> Result<()> {
+fn require_space(dir: &TempDir, bytes: u64, memory: bool) -> Result<()> {
+    let reserve = if memory { 8 } else { 96 };
     ensure!(
-        crate::system::disk(dir.path())?.1 > 96 * MIB + bytes,
+        crate::system::disk(dir.path())?.1 > reserve * MIB + bytes,
         "insufficient disk space for a private fixture"
     );
     Ok(())

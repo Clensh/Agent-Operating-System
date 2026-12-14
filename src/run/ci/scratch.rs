@@ -100,6 +100,10 @@ impl Drop for Scratch<'_> {
 }
 
 impl Scratch<'_> {
+    pub fn memory(&self) -> Option<(&Path, u64)> {
+        self.reservation.map(|(_, mib)| (self.dir.path(), mib))
+    }
+
     pub fn backend(&self) -> &'static str {
         if self.reservation.is_some() {
             "tmpfs"
