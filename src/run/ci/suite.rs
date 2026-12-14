@@ -230,7 +230,7 @@ impl Execution<'_, '_> {
         let mut results = Outcomes::new(cases.len());
         let mut running = 0;
         if let Some(live) = self.runner.observer {
-            live.groups(self.index, cases.len(), 0, 0, None);
+            live.groups(self.index, cases.len(), 0, 0, None, None);
         }
         loop {
             let waiting = ready.len() > 0 && Instant::now() < self.deadline;
@@ -276,6 +276,7 @@ impl Execution<'_, '_> {
                     cases.len() - ready.len() - active.len(),
                     results.passed,
                     results.reported,
+                    results.first_failure.map(|i| cases[i].id.as_str()),
                 );
             }
         }

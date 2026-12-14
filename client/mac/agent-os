@@ -96,12 +96,21 @@ def report_steps(steps, previous):
     for step in steps:
         name, state = step["id"], step["state"]
         if (state not in ("running", "passed", "failed", "skipped")
-                or not re.fullmatch(r"[A-Za-z0-9._-]{1,48}", name)
-                or previous.get(name) == state):
+                or not re.fullmatch(r"[A-Za-z0-9._-]{1,48}", name)):
+            continue
+        suite = step.get("suite") or {}
+        failed = suite.get("first_failure")
+        # A long suite can fail while independent siblings are still running.
+        # Only print a validated group ID, never a command or log excerpt.
+        if (state in ("running", "failed") and isinstance(failed, str)
+                and re.fullmatch(r"[A-Za-z0-9._-]{1,48}", failed)
+                and (name, "failure") not in previous):
+            print(f"failed   {name}/{failed}", flush=True)
+            previous[name, "failure"] = True
+        if previous.get(name) == state:
             continue
         ms = step.get("elapsed_ms")
         elapsed = f"  {ms} ms" if type(ms) is int and state in ("passed", "failed") else ""
-        suite = step.get("suite") or {}
         metrics = ""
         if state in ("passed", "failed") and type(suite.get("execution_ms")) is int:
             metrics = f" · {suite['execution_ms']} ms execution"
@@ -111,7 +120,7 @@ def report_steps(steps, previous):
             if type(fixture.get("setup_ms")) is int:
                 metrics += f" · {fixture['setup_ms']} ms fixture"
             slow = suite.get("slowest") or {}
-            if (suite.get("groups", 0) > 1
+            if (not failed and suite.get("groups", 0) > 1
                     and re.fullmatch(r"[A-Za-z0-9._-]{1,48}", slow.get("id", ""))
                     and type(slow.get("elapsed_us")) is int):
                 metrics += f" · slowest {slow['id']} {(slow['elapsed_us'] + 999) // 1000} ms"

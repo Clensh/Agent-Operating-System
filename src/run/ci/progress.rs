@@ -41,11 +41,13 @@ struct FixtureTime {
     setup_ms: u64,
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Default, Serialize, Deserialize)]
 struct SuiteProgress {
     groups: usize,
     finished: usize,
     passed: usize,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    first_failure: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     reported_tests: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -171,18 +173,21 @@ impl<'a> Progress<'a> {
         finished: usize,
         passed: usize,
         reported: Option<u64>,
+        first_failure: Option<&str>,
     ) {
         if let Some(snapshot) = self.latest.borrow_mut().as_mut() {
-            snapshot.steps[index].suite = Some(SuiteProgress {
-                groups,
-                finished,
-                passed,
-                reported_tests: reported,
-                execution_ms: None,
-                discovery_ms: None,
-                slowest: None,
-                fixture: None,
-            });
+            let progress = snapshot.steps[index]
+                .suite
+                .get_or_insert_with(|| SuiteProgress {
+                    groups,
+                    ..Default::default()
+                });
+            progress.finished = finished;
+            progress.passed = passed;
+            progress.reported_tests = reported;
+            if progress.first_failure.is_none() {
+                progress.first_failure = first_failure.map(str::to_owned);
+            }
             self.changed.set(true);
         }
     }

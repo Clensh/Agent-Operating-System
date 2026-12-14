@@ -66,7 +66,9 @@ pub(crate) fn summary(page: &Value) -> String {
                 let _ = write!(log, "  {n} tests reported");
             }
             let slow = &suite["slowest"];
-            if let Some(name) = slow["id"].as_str()
+            if let Some(name) = suite["first_failure"].as_str() {
+                let _ = write!(log, "  first failure {name}");
+            } else if let Some(name) = slow["id"].as_str()
                 && count > 1
             {
                 let ms = get(slow, "elapsed_us").div_ceil(1000);

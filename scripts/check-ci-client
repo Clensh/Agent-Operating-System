@@ -108,6 +108,15 @@ def check(home, binary):
             report = run(None)
             if not re.search(r" ms execution · 5 tests reported · slowest (first|second) \d+ ms",report):
                 raise RuntimeError("no per-suite result received")
+            suite["cases"][0] = {
+                "id": "bad",
+                "argv": ["sh", "-ec", "echo private-diagnostic >&2; exit 9"],
+            }
+            file.write_text(json.dumps(config))
+            report = run(None, "did not verify")
+            if (report.count("failed   tests/bad") != 1
+                    or "private-diagnostic" in report or "slowest" in report):
+                raise RuntimeError("incorrect failure summary")
             # Exercise the cross-process wakeup with a second database connection.
             suite["cases"][1] = {
                 "id": "long",
@@ -131,7 +140,9 @@ def check(home, binary):
                 time.sleep(0.01)
             else:
                 raise RuntimeError("missing live group status")
-            if "sleep" in str(snap) or "working" in str(snap):
+            if snap["steps"][0]["suite"].get("first_failure") != "bad":
+                raise RuntimeError("missing first failing group")
+            if any(word in str(snap) for word in ("sleep", "working", "private-diagnostic")):
                 raise RuntimeError("command or log in the progress feed")
             aos("cancel", job)
             until = time.monotonic() + 5

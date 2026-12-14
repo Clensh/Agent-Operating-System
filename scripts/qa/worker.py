@@ -8,6 +8,8 @@ import time
 
 @contextlib.contextmanager
 def isolated_worker(home, binary):
+    if not os.path.isfile("/proc/meminfo"):
+        raise RuntimeError("The test worker requires Linux /proc for job admission")
     runtime = home / "runtime"
     runtime.mkdir()
     env = {

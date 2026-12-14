@@ -63,6 +63,8 @@ fn suite_keeps_real_arguments_outcomes_and_private_workspaces_in_order() {
     let suite = &job["suite"];
     assert_eq!(suite["groups"], 5);
     assert_eq!(suite["passed"], 2);
+    // The timeout finishes before two other failures despite declaration order.
+    assert_eq!(suite["first_failure"], "timeout");
     assert_eq!(suite["reported_tests"], 11);
     assert_eq!(suite["peak_parallelism"], 1);
     assert_eq!(suite["results"][0]["id"], "short");

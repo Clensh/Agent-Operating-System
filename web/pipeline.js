@@ -57,9 +57,10 @@ function groupSummary(step,elapsed) {
   if (!data) return '';
   const count=Number.isInteger(data.reported_tests)?`${data.reported_tests} tests`:'';
   const timing=ms=>elapsed({elapsed_ms:ms});
+  const failure=data.first_failure && `First failure ${data.first_failure}`;
   if (step.state==='running') {
     const failures=data.finished-data.passed;
-    return [`${data.finished}/${data.groups} groups`,failures?`${failures} failed`:count]
+    return [failure,`${data.finished}/${data.groups} groups`,failures?`${failures} failed`:count]
       .filter(Boolean).join(' · ');
   }
   const slow=data.groups>1 && data.slowest;
@@ -67,9 +68,10 @@ function groupSummary(step,elapsed) {
     ? `Slowest ${slow.id} ${timing(Math.ceil(slow.elapsed_us/1000))}`+
       (slow.cpu_ms>0 ? ` (${timing(slow.cpu_ms)} CPU)` : '') : '';
   return [
+    failure,
     step.state==='failed' && `${data.passed}/${data.groups} groups passed`,
     count,Number.isFinite(data.fixture?.setup_ms) && `${timing(data.fixture.setup_ms)} fixture`,
-    Number.isFinite(data.execution_ms) && `${timing(data.execution_ms)} execution`,detail
+    Number.isFinite(data.execution_ms) && `${timing(data.execution_ms)} execution`,!failure && detail
   ].filter(Boolean).join(' · ');
 }
 

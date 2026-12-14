@@ -33,6 +33,7 @@ pub(super) struct Outcomes {
     pub waits: Vec<usize>,
     pub passed: usize,
     pub reported: Option<u64>,
+    pub first_failure: Option<usize>,
     ok_log: String,
     bad_log: String,
     clipped: bool,
@@ -57,6 +58,7 @@ impl Outcomes {
             waits: Vec::new(),
             passed: 0,
             reported: None,
+            first_failure: None,
             ok_log: String::new(),
             bad_log: String::new(),
             clipped: false,
@@ -103,6 +105,7 @@ impl Outcomes {
             self.passed += 1;
             &mut self.ok_log
         } else {
+            self.first_failure.get_or_insert(idx);
             row["reason"] = json!(&reason[..reason.floor_char_boundary(240)]);
             &mut self.bad_log
         };
@@ -155,7 +158,7 @@ impl Outcomes {
             "reason":reason,"stdout":self.ok_log,"stderr":self.bad_log,"clipped":self.clipped,
             "suite":{
                 "groups":cases.len(),"finished":cases.len()-missed,"passed":self.passed,"skipped":missed,
-                "reported_tests":self.reported,
+                "reported_tests":self.reported,"first_failure":self.first_failure.map(|i| &cases[i].id),
                 "discovery_ms":discovery.as_millis(),"execution_ms":execution.as_millis(),
                 "peak_parallelism":self.peak,"adaptive_increases":increases,"learned":learned,
                 "slowest":slowest,"results":self.results
