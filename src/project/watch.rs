@@ -51,17 +51,15 @@ struct Watches {
 #[cfg(target_os = "linux")]
 impl Watches {
     fn unchanged(&self, index: &Index) -> bool {
-        use rustix::fs::inotify::{ReadFlags, Reader};
+        use rustix::fs::inotify::Reader;
         use std::mem::MaybeUninit;
-        // Only accept content changes. The next search reopens each file.
         let mut buf = [MaybeUninit::uninit(); 4096];
         let mut reader = Reader::new(&self.descriptor, &mut buf);
-        let mut budget = 256;
-        while budget > 0 {
-            budget -= 1;
+        let mut edits = exchange::Exchanges::default();
+        for _ in 0..256 {
             let event = match reader.next() {
                 Ok(event) => event,
-                Err(rustix::io::Errno::AGAIN) => return true,
+                Err(rustix::io::Errno::AGAIN) => return edits.complete(),
                 Err(_) => return false,
             };
             let wd = event.wd();
@@ -71,20 +69,7 @@ impl Watches {
             let Some(name) = event.file_name().and_then(|n| n.to_str().ok()) else {
                 return false;
             };
-            if matches!(event.events(), ReadFlags::MODIFY | ReadFlags::CLOSE_WRITE)
-                && !exchange::rules(name)
-            {
-                continue;
-            }
-            if event.events() != ReadFlags::CREATE
-                || budget < exchange::AFTER_CREATE
-                || !exchange::temporary(name)
-            {
-                return false;
-            }
-            budget -= exchange::AFTER_CREATE;
-            let temp = name.to_owned();
-            if exchange::complete(&mut reader, wd, parent, &temp, index).is_none() {
+            if !edits.accept(&event, parent, name, index) {
                 return false;
             }
         }

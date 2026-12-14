@@ -1,14 +1,10 @@
-//! A guarded edit swaps a new temporary file with a known destination, then
-//! removes the old file. Linux reports two moves. Accept only the complete
-//! same-directory sequence. Missing or interleaved events require a rescan.
+//! A guarded edit creates a temporary file, exchanges it with a known
+//! destination and deletes the displaced file. Only a complete same-directory
+//! sequence can preserve the inventory. All events share one read budget.
 use super::super::{Index, files};
-use rustix::fs::inotify::{Event, ReadFlags as F, Reader};
-use std::os::fd::AsFd;
+use rustix::fs::inotify::{Event, ReadFlags as F};
 
-// At most one coalesced write, two move pairs and deletion of the retired name.
-pub(super) const AFTER_CREATE: usize = 6;
-
-pub(super) fn rules(name: &str) -> bool {
+fn rules(name: &str) -> bool {
     [
         ".git",
         ".gitignore",
@@ -20,68 +16,82 @@ pub(super) fn rules(name: &str) -> bool {
     .any(|rule| name.eq_ignore_ascii_case(rule))
 }
 
-pub(super) fn temporary(name: &str) -> bool {
+fn temporary(name: &str) -> bool {
     name.strip_prefix(files::EDIT_PREFIX)
         .is_some_and(|id| id.len() == 36 && uuid::Uuid::try_parse(id).is_ok())
 }
 
-fn step<'a>(reader: &'a mut Reader<'_, impl AsFd>, wd: i32, kind: F) -> Option<Event<'a>> {
-    let event = reader.next().ok()?;
-    (event.wd() == wd && event.events() == kind).then_some(event)
+#[derive(Default, Clone, Copy)]
+enum Next {
+    #[default]
+    Create,
+    FromTemp,
+    ToDestination(u32),
+    FromDestination(u32),
+    ToTemp(u32),
+    Remove,
 }
 
-pub(super) fn complete(
-    reader: &mut Reader<'_, impl AsFd>,
-    wd: i32,
-    parent: &str,
-    temp: &str,
-    index: &Index,
-) -> Option<()> {
-    // Empty replacements can go directly from creation to exchange.
-    // Never consume an interleaved write to a different file or directory.
-    let mut from = reader.next().ok()?;
-    if from.events() == F::MODIFY
-        && from.wd() == wd
-        && from.file_name()?.to_bytes() == temp.as_bytes()
-    {
-        from = reader.next().ok()?;
+#[derive(Default)]
+pub(super) struct Exchanges {
+    next: Next,
+    directory: i32,
+    temp: String,
+    path: String,
+}
+
+impl Exchanges {
+    pub fn complete(&self) -> bool {
+        matches!(self.next, Next::Create)
     }
-    let first = from.cookie();
-    if from.wd() != wd
-        || from.events() != F::MOVED_FROM
-        || from.file_name()?.to_bytes() != temp.as_bytes()
-        || first == 0
-    {
-        return None;
+
+    pub fn accept(&mut self, event: &Event<'_>, parent: &str, name: &str, index: &Index) -> bool {
+        use Next::*;
+        // A prior writer may close during any move. Content is reopened on
+        // every read. Ignore rules and metadata can change the inventory.
+        if matches!(event.events(), F::MODIFY | F::CLOSE_WRITE) {
+            return !rules(name);
+        }
+        if !self.complete() && self.directory != event.wd() {
+            return false;
+        }
+        let cookie = event.cookie();
+        self.next = match (self.next, event.events()) {
+            (Create, F::CREATE) if temporary(name) => {
+                self.directory = event.wd();
+                self.temp.clear();
+                self.temp.push_str(name);
+                FromTemp
+            }
+            (FromTemp, F::MOVED_FROM) if self.temp == name && cookie != 0 => ToDestination(cookie),
+            (ToDestination(first), F::MOVED_TO) if first == cookie && !rules(name) => {
+                self.path.clear();
+                if !parent.is_empty() {
+                    self.path.push_str(parent);
+                    self.path.push('/');
+                }
+                self.path.push_str(name);
+                FromDestination(first)
+            }
+            (FromDestination(first), F::MOVED_FROM)
+                if cookie != 0 && first != cookie && self.path.rsplit('/').next() == Some(name) =>
+            {
+                ToTemp(cookie)
+            }
+            (ToTemp(second), F::MOVED_TO) if second == cookie && self.temp == name => Remove,
+            (Remove, F::DELETE) if self.temp == name => {
+                // Two ordinary renames can leave the destination missing.
+                // Reopen the exact path under the pinned checkout.
+                if !index.contains(&self.path)
+                    || !files::open_relative(&index.root, &self.path, false)
+                        .is_ok_and(|f| f.metadata().is_ok_and(|meta| meta.is_file()))
+                {
+                    return false;
+                }
+                Create
+            }
+            _ => return false,
+        };
+        true
     }
-    let to = step(reader, wd, F::MOVED_TO)?;
-    let dest = to.file_name()?.to_str().ok()?;
-    if to.cookie() != first || rules(dest) {
-        return None;
-    }
-    let path = if parent.is_empty() {
-        dest.to_owned()
-    } else {
-        format!("{parent}/{dest}")
-    };
-    let from = step(reader, wd, F::MOVED_FROM)?;
-    let second = from.cookie();
-    if second == 0
-        || second == first
-        || path.rsplit('/').next()? != from.file_name()?.to_str().ok()?
-    {
-        return None;
-    }
-    let to = step(reader, wd, F::MOVED_TO)?;
-    if to.cookie() != second
-        || to.file_name()?.to_bytes() != temp.as_bytes()
-        || step(reader, wd, F::DELETE)?.file_name()?.to_bytes() != temp.as_bytes()
-        || !index.contains(&path)
-    {
-        return None;
-    }
-    // Two independent renames can produce the same sequence but leave the
-    // old path absent. Verify it relative to the pinned checkout descriptor.
-    let file = files::open_relative(&index.root, &path, false).ok()?;
-    file.metadata().ok()?.is_file().then_some(())
 }

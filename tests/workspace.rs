@@ -47,6 +47,57 @@ fn guarded_replacement_preserves_names_but_refreshes_bytes_and_ignore_rules() {
 
 #[cfg(target_os = "linux")]
 #[test]
+fn delayed_writer_close_during_a_swap_preserves_only_unchanged_visibility() {
+    use rustix::fs::{RenameFlags, renameat_with};
+    use serde_json::json;
+    use std::io::Write;
+
+    let tmp = tempdir().unwrap();
+    let root = tmp.path();
+    git(root, &["init", "-q"]);
+    fs::write(root.join("code.rs"), "before").unwrap();
+    fs::write(root.join(".gitignore"), "*.out\n").unwrap();
+    let dir = fs::File::open(root).unwrap();
+    let mut tools = Toolset::new(root.to_owned());
+    let map = tools.call("project_map", &json!({})).unwrap();
+    let args = json!({"path":"code.rs"});
+    for (n, value) in ["one", "two", "ignored"].into_iter().enumerate() {
+        let held = fs::OpenOptions::new()
+            .write(true)
+            .open(root.join("code.rs"))
+            .unwrap();
+        let temp = format!(".aos-edit-{}", uuid::Uuid::new_v4());
+        let mut next = fs::File::create_new(root.join(&temp)).unwrap();
+        next.write_all(value.as_bytes()).unwrap();
+        if n == 2 {
+            fs::write(root.join(".gitignore"), "*.rs\n").unwrap();
+        }
+        // A child can release the prior file descriptor on either side of
+        // the swap, while the old inode has one of two different names.
+        let swap = || renameat_with(&dir, &temp, &dir, "code.rs", RenameFlags::EXCHANGE).unwrap();
+        if n == 0 {
+            drop(held);
+            swap();
+        } else {
+            swap();
+            drop(held);
+        }
+        fs::remove_file(root.join(temp)).unwrap();
+        drop(next);
+        if n < 2 {
+            assert_eq!(map, tools.call("project_map", &json!({})).unwrap());
+            assert_eq!(
+                tools.call("read_excerpt", &args).unwrap()["lines"],
+                json!([value])
+            );
+        } else {
+            assert!(tools.call("read_excerpt", &args).is_err());
+        }
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
 fn two_ordinary_moves_cannot_pose_as_an_exchange() {
     use serde_json::json;
     let tmp = tempdir().unwrap();
