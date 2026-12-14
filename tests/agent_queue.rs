@@ -5,13 +5,19 @@ use serde_json::Value;
 use std::{fs, path::Path, process::Command};
 use support::git;
 
-fn invoke(home: &Path, project: &str, args: &[&str], success: bool) -> Value {
-    let output = Command::new(env!("CARGO_BIN_EXE_aos"))
+fn workstation(bin: &str, home: &Path, project: &str) -> Command {
+    let mut command = Command::new(bin);
+    command
         .current_dir(home.join("Projects").join(project))
         .env("HOME", home)
         .env("AOS_CONFIG", home)
         .env("AOS_DATA", home)
-        .env("AOS_RUNTIME", home)
+        .env("AOS_RUNTIME", home);
+    command
+}
+
+fn invoke(home: &Path, project: &str, args: &[&str], success: bool) -> Value {
+    let output = workstation(env!("CARGO_BIN_EXE_aos"), home, project)
         .args(args)
         .output()
         .unwrap();
@@ -26,6 +32,40 @@ fn invoke(home: &Path, project: &str, args: &[&str], success: bool) -> Value {
     } else {
         Value::Null
     }
+}
+
+#[tokio::test]
+async fn first_submission_on_a_fresh_worker_gets_a_durable_timed_result() {
+    use std::time::Duration;
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path();
+    let root = home.join("Projects/example");
+    fs::create_dir_all(&root).unwrap();
+    git(&root, &["init", "-q"]);
+    fs::write(root.join("file.rs"), "fn main() {}").unwrap();
+    let cmd = workstation(env!("CARGO_BIN_EXE_aos-worker"), home, "example");
+    let mut worker = tokio::process::Command::from(cmd)
+        .kill_on_drop(true)
+        .spawn()
+        .unwrap();
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while !home.join("wakeup.sock").exists() {
+            assert!(worker.try_wait().unwrap().is_none());
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+    })
+    .await
+    .expect("worker readiness");
+    let cli = |args: &[&str]| invoke(home, "example", args, true);
+    let job = cli(&["check", "map"]);
+    let id = job["id"].as_str().unwrap();
+    let done = cli(&["wait", id, "5"]);
+    worker.kill().await.unwrap();
+    assert_eq!(done["state"], "passed");
+    assert!(done["elapsed_ms"].is_u64());
+    let (_, output) = done["output"].as_str().unwrap().split_once('\n').unwrap();
+    assert_eq!(serde_json::from_str::<Value>(output).unwrap()["files"], 1);
+    assert_eq!(cli(&["job", id]), done);
 }
 
 #[test]

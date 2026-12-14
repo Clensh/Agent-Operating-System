@@ -48,9 +48,38 @@ To compare builds, pass `--baseline /absolute/path/to/older/aos` to the material
 
 A local Codex app server discovered 13 tools. It queried two symbols together, used the resulting SHA-256 to read a file, and detected a same-length edit with `git_fingerprint`. The native verification worker correctly failed a successful Cargo command when its test changed an input. An unchanged rerun passed with the expected hash. Adding an untracked private file produced a successful test with an explicit incomplete comparison and no digest.
 
+## Search and mapping in 0.3
+
+The VPS repeated the same on-disk fixture with the released 0.1.1 and 0.2 binaries and two signed 0.3 builds. Run A tested oldest first, ending with `d66b58a`. Run B tested newest first, starting with `aaf2211`. Each run used a fresh set of 100,000 small files. All full scans visited every file with zero skips. Each column includes a fresh tool process, 40 warm samples per common query, seven in-place edits and a single measurement per full scan.
+
+| Time in milliseconds | A · 0.1.1 | A · 0.2 | A · 0.3 | B · 0.3 | B · 0.2 | B · 0.1.1 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| First map | 226.318 | 155.093 | 220.752 | 174.711 | 117.871 | 139.943 |
+| Warm map p95 | 0.240 | 0.136 | 0.216 | 0.144 | 0.132 | 0.149 |
+| Exact filename p95 | 0.963 | 0.429 | 0.781 | 0.576 | 0.557 | 0.748 |
+| Map after in-place edit p50 | 186.486 | 0.178 | 0.104 | 0.082 | 0.081 | 224.315 |
+| Scoped last reference p95 | 19.384 | 7.802 | 9.543 | 7.381 | 8.401 | 16.163 |
+| One full reference scan | 1,801.786 | 414.756 | 675.851 | 535.735 | 465.096 | 1,039.959 |
+| Four separate full scans | 4,753.202 | 1,763.070 | 2,522.951 | 1,893.521 | 1,805.920 | 4,183.183 |
+| Four names together in one pass | unavailable | 519.933 | 439.769 | 474.757 | 451.381 | unavailable |
+
+In run B, asking for four symbols together took about a quarter of the time required for four individual scans in 0.3. The first map still took about 175 ms. The two 0.3 builds took longer to produce the first map than 0.2 in both runs. The combined scan timings varied in both directions. Treat these runs as workload checks on a shared machine.
+
+## Verification in 0.3
+
+A real startup test caught a race between creation of the worker socket and creation of all queue tables. The corrected worker installs the schema and upgrades in one transaction, recovers interrupted work and only then binds its socket. On the VPS, all 16 starts with new databases accepted the first submitted map. The median for creating the worker, creating a small repository, submitting and observing a completed job and stopping the worker was 84.3 ms.
+
+The signed candidate ran synthetic npm and Python checks on the workspace volume. Worker time was 571 ms for npm and 103 ms for Python. Including the deliberate duplicate submission, CLI processes and polling for completion, the same requests took 803 ms and 214 ms. The npm script wrote one marker. After another edit, both prior results reported a mismatch and the worker refused to launch a test pinned to the old fingerprint. An empty Python suite failed.
+
+After activation, the live queue passed the same checks. The database integrity and foreign key checks passed after upgrading 129 existing job records. A browser queued pinned Python and npm tests, compared the inputs and paged through 85 references. A second client edited the file. The browser rejected the obsolete excerpt, displayed the new content after a fresh query and marked the prior result stale. At a 360 × 780 viewport, keyboard navigation opened the last of 40 jobs and restored focus to that row on return.
+
+On macOS, one warm run of `./scripts/test` took 0.87 seconds for 35 Rust and 18 Python tests, including a real worker process and retrieval of its result after shutdown. The Linux suite also exercises file watches. On both machines, `scripts/check-codex` started a signed-out Codex app server, discovered all 14 local tools and called each one. The test did not submit a provider turn.
+
 ## Queue and desktop
 
-A real queue test exposed a delay of several seconds when a worker socket had just been registered. The fix waits for writability before sending the hint and retains the periodic recovery scan. With the fix on the VPS, eight map submissions against the Agent OS checkout took 13.85–18.26 ms from local HTTP submission through observing completion. Three warm Rust test jobs took 779–865 ms. The queue includes process startup, Git and SQLite writes. It is separate from cached in-process tool time.
+A real queue test exposed a delay of several seconds when a worker socket had just been registered. The original fix waited for writability before sending the hint. With the fix on the VPS, eight map submissions against the Agent OS checkout took 13.85–18.26 ms from local HTTP submission through observing completion. Three warm Rust test jobs took 779–865 ms. The queue includes process startup, Git and SQLite writes. It is separate from cached in-process tool time.
+
+In 0.3 both HTTP and CLI clients send a nonblocking datagram after committing the request. The worker also polls for durable jobs every eight seconds in case delivery fails. Log cleanup uses the partial index of retained logs. On the VPS, an in-memory SQLite 3.45.1 fixture with 100,000 jobs and 201 retained logs returned the same single log to discard in 9.69 ms with a table scan and 0.059 ms with the index. These are medians of 25 selections each on the system SQLite. This isolates the selection query and excludes updates, disk writes and the worker's bundled SQLite.
 
 A later native run of the expanded suite required about 26.5 seconds to rebuild changed dependencies and 748 ms for the next warm check. A full initial build took roughly 136 seconds with a single compiler slot. Keep cold build time separate from test execution.
 
@@ -64,6 +93,7 @@ With the desktop stopped, the agent service group used about 222 MiB of anonymou
 - After boot, the workspace, pseudoterminals, cgroups, private networking, Mac launcher, T3 and queue were available. All four prior containers retained their identities, the database health check passed and nginx and SSH were active. The desktop remained off. A subsequent worker update kept the T3 process running.
 - Cutting the SSH connection during a desktop session left its process running. The browser retained its last readings and timestamp through repeated navigation and restored live monitoring and desktop access after reconnection.
 - A read-only checkpoint on the native Btrfs volume recovered an uncommitted test file byte for byte after its live copy was removed. The test rejected duplicate names, links and parent traversal and verified that the workspace user could not read the snapshot directly.
+- A simulated interruption after closing the real T3 gateway socket and desktop path left the pending reboot marker in place. The next maintenance pass restored both entry points. T3 and the worker kept their process IDs. This test stopped before issuing a reboot.
 
 ## Limits
 
