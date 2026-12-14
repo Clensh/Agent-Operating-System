@@ -93,8 +93,9 @@ pub(crate) fn slots(metrics: &Metrics) -> usize {
 pub fn resources(root: &Path) -> Value {
     let m = Sampler::default().measure(root);
     let services = Workloads::default().sample(m.cores);
+    let mode = super::Paths::from_env().mode();
     json!({
-        "at":now(), "local":super::Budget::local(), "build_slots":slots(&m),
+        "at":now(), "roles":mode, "local":super::Budget::local(), "build_slots":if mode.ci {slots(&m)}else{0},
         "build_task_slots":m.build_tasks,"build_cpu_quota_millicores":m.build_millicores, "restriction":m.restriction(),"script_restriction":m.script_restriction(),
         "workspace_free_bytes":m.disk_free,"host_free_bytes":m.host_free,
         "available_memory_bytes":m.mem_free,"build_memory_bytes":m.build_memory,

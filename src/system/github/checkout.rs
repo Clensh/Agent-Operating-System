@@ -28,8 +28,7 @@ fn destination<'a>(repository: &'a str, alias: Option<&'a str>) -> Result<(&'a s
 }
 
 fn room(dir: &Path) -> bool {
-    rustix::fs::statvfs(dir)
-        .is_ok_and(|s| (s.f_bavail as u64).saturating_mul(s.f_frsize as u64) > 1024 * 1024 * 1024)
+    crate::system::disk(dir).is_ok_and(|(_, free)| free > 1024 * 1024 * 1024)
 }
 
 impl Client<'_> {

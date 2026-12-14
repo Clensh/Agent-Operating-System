@@ -21,11 +21,13 @@
     {
       "id": "format",
       "argv": ["cargo", "fmt", "--check"],
+      "estimate_ms": 250,
       "memory_mib": 128
     },
     {
       "id": "syntax",
       "argv": ["./scripts/check-syntax"],
+      "estimate_ms": 800,
       "memory_mib": 128
     }
   ]

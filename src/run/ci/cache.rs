@@ -26,8 +26,7 @@ pub(super) fn base(paths: &Paths) -> PathBuf {
 }
 
 fn available(path: &Path) -> Result<u64> {
-    let stat = rustix::fs::statvfs(path)?;
-    Ok((stat.f_bavail as u64).saturating_mul(stat.f_frsize as u64))
+    Ok(crate::system::disk(path)?.1)
 }
 
 pub(super) struct Cache {

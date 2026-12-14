@@ -118,7 +118,9 @@ impl Pipeline {
                 "auto threads cannot have a fractional CPU request"
             );
             let elastic = auto
-                || (runner.is_some() && step.threads.is_none() && step.cpu_millicores.is_none());
+                || (runner.is_some_and(|t| !Task::SCRIPTS.contains(&t))
+                    && step.threads.is_none()
+                    && step.cpu_millicores.is_none());
             if let Some(ref build) = decl.prepare {
                 ensure!(
                     runner.is_none() && !elastic && step.cwd.is_none() && step.after.is_empty(),

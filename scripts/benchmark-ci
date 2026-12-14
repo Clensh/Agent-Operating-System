@@ -22,7 +22,7 @@ def main():
         "--previous", type=executable, help="another CI-capable aos for CPU trials"
     )
     parser.add_argument(
-        "--workload", choices=["all", "cpu", "order", "build"], default="all"
+        "--workload", choices=["all", "cpu", "order", "build", "packing"], default="all"
     )
     parser.add_argument("--slots", type=int, default=2)
     parser.add_argument(
@@ -45,12 +45,14 @@ def main():
     os.environ.update(GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull)
     with tempfile.TemporaryDirectory(prefix="ci-bench-") as work:
         os.environ["XDG_CACHE_HOME"] = str(Path(work).resolve() / "cache")
-        for task in ("cpu", "order", "build"):
+        for task in ("cpu", "order", "build", "packing"):
             if args.workload not in ("all", task):
                 continue
             root = Path(work) / task
             root.mkdir()
-            if task == "build":
+            if task == "packing":
+                report[task] = build_latency.packing(root, args.binary, args.slots, args.trials)
+            elif task == "build":
                 report[task] = build_latency.benchmark(root, args.binary, args.trials)
             else:
                 report[task] = cpu_work(

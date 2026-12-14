@@ -130,3 +130,64 @@ def benchmark(root, binary, count):
             timed(name, cases[name])
         timed("make_unchanged", lambda: direct(False))
     return {"reflink_hits": clones, "results": summarize(times)}
+
+
+def packing(root, binary, slots, count):
+    """Eight CPU-bound translations and a very short independent header check."""
+    from qa.ceiling import measure
+
+    (root / ".aos").mkdir()
+    (root / "main.c").write_text(source())
+    header = "#define INPUT 7u\n"
+    (root / "input.h").write_text(header)
+    targets = " ".join(f"exe-{i}" for i in range(8))
+    (root / "Makefile").write_text(
+        f".PHONY: test {targets}\n"
+        f"test: {targets}\n\t@for t in $^; do ./$$t || exit 1; done\n"
+        f"{targets}:\n\t@$(CC) -O2 main.c -o $@\n"
+    )
+    header_check = ["cat", "input.h"]
+    expected = (answer(7) + "\n") * 8
+    manifest = root / ".aos/ci.json"
+    threads = {}
+
+    def direct():
+        def command(*args):
+            return subprocess.check_output(args, cwd=root, timeout=60, text=True)
+
+        if (
+            command("make", "-s", "-j", str(slots), "test") != expected
+            or command(*header_check) != header
+        ):
+            raise RuntimeError("incorrect Make output")
+
+    def graph(estimate):
+        work = {"id": "compile", "runner": "make", "estimate_ms": 750}
+        quick = {"id": "inspect", "argv": header_check}
+        if estimate:
+            quick["estimate_ms"] = 5
+        manifest.write_text(json.dumps({"version": 1, "steps": [work, quick]}))
+        page = json.loads(
+            subprocess.check_output(
+                [binary, "ci", "run", "--fresh"], cwd=root, timeout=90
+            )
+        )
+        built, checked = page["steps"]
+        threads.setdefault(
+            "with_estimates" if estimate else "unestimated_check", []
+        ).append(built["threads"])
+        if not page["ok"] or built["stdout"] != expected or checked["stdout"] != header:
+            raise RuntimeError("incorrect build graph result")
+
+    results = measure(
+        {
+            "direct_make": direct,
+            "unestimated_check": lambda: graph(False),
+            "with_estimates": lambda: graph(True),
+        },
+        count,
+    )
+    return {
+        "results": results,
+        "build_threads": {name: items[1:] for name, items in threads.items()},
+    }

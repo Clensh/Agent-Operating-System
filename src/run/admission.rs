@@ -95,6 +95,14 @@ impl Plan {
     }
 }
 
+/// An ordinary command graph has no scalable steps. CI may request a first
+/// allocation before a short tail of independent checks, then share leftovers.
+#[derive(Default)]
+pub(super) struct ThreadPlan {
+    pub targets: Vec<usize>,
+    pub early: Option<(usize, Vec<usize>)>,
+}
+
 pub(super) struct Pool<'a> {
     plan: &'a Plan,
     initial: Budget,
@@ -210,10 +218,17 @@ impl<'a> Pool<'a> {
         cpu <= self.capacity(automatic) && total.fits(self.initial) && fresh.fits(now)
     }
 
-    /// Distribute whole spare cores only after all ready steps have reserved
-    /// their minimum. Charge the extra compiler threads until their step exits.
-    pub fn distribute(&mut self, pending: &[usize], elastic: &[bool]) {
-        if pending.is_empty() || !pending.iter().any(|&i| elastic[i]) {
+    pub fn before(&mut self, step: usize, pending: &[usize], policy: &ThreadPlan) {
+        if let Some((at, targets)) = &policy.early
+            && *at == step
+        {
+            self.distribute(pending, targets);
+        }
+    }
+
+    /// Charge every additional compiler thread until its step exits.
+    pub fn distribute(&mut self, pending: &[usize], targets: &[usize]) {
+        if targets.is_empty() || !pending.iter().any(|&i| targets[i] > self.threads(i)) {
             return;
         }
         let budget = self.current;
@@ -244,8 +259,9 @@ impl<'a> Pool<'a> {
             tasks: 1,
         };
         for _ in 1..max {
+            let mut placed = false;
             for &i in pending {
-                if !elastic[i] {
+                if self.threads(i) >= targets[i].min(max) {
                     continue;
                 }
                 total.add(extra);
@@ -255,6 +271,10 @@ impl<'a> Pool<'a> {
                 }
                 room -= 1000;
                 self.extra[i] += 1;
+                placed = true;
+            }
+            if !placed {
+                break;
             }
         }
     }
@@ -272,17 +292,33 @@ impl<'a> Pool<'a> {
 
     pub fn preview(self, deps: &[Vec<usize>]) -> Result<Value> {
         let order: Vec<_> = (0..self.plan.steps.len()).collect();
-        self.ordered_preview(deps, &order)
+        self.ordered_preview(deps, &order, &ThreadPlan::default())
     }
 
-    pub fn ordered_preview(mut self, deps: &[Vec<usize>], order: &[usize]) -> Result<Value> {
+    pub fn ordered_preview(
+        mut self,
+        deps: &[Vec<usize>],
+        order: &[usize],
+        policy: &ThreadPlan,
+    ) -> Result<Value> {
         let mut done = vec![false; self.plan.steps.len()];
         let mut waves = Vec::new();
+        let mut allocation = serde_json::Map::new();
+        let mut pending = Vec::with_capacity(self.limit);
         while done.contains(&false) {
+            pending.clear();
             for &i in order {
+                self.before(i, &pending, policy);
                 let s = &self.plan.steps[i];
                 if !done[i] && deps[i].iter().all(|&d| done[d]) && self.fits(s) {
                     self.active.push(i);
+                    pending.push(i);
+                }
+            }
+            self.distribute(&pending, &policy.targets);
+            if !policy.targets.is_empty() {
+                for &i in &pending {
+                    allocation.insert(self.plan.steps[i].id.clone(), json!(self.threads(i)));
                 }
             }
             ensure!(!self.active.is_empty(), "plan cannot make progress");
@@ -297,7 +333,7 @@ impl<'a> Pool<'a> {
             waves.push(wave);
         }
         Ok(
-            json!({"preview":true,"parallelism":self.limit,"budget":self.initial,"waves":waves,
+            json!({"preview":true,"parallelism":self.limit,"budget":self.initial,"waves":waves,"thread_plan":allocation,
             "note":"No commands executed. Waves assume equal durations. Actual launches follow completion, limits and failure propagation."}),
         )
     }

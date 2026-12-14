@@ -10,10 +10,14 @@ export function preview(form, call) {
     try {
       const plan = await call('ci_plan',{});
       if (!body.isConnected || !block.open) return;
+      const label = id => {
+        const threads = plan.thread_plan?.[id];
+        return threads > 1 ? `${esc(id)} (${Number(threads)} threads)` : esc(id);
+      };
       const stages = plan.waves.map((group,i) =>
-        `<li><span>Wave ${i+1}</span><b>${group.map(esc).join(', ')}</b></li>`);
+        `<li><span>Wave ${i+1}</span><b>${group.map(label).join(', ')}</b></li>`);
       body.innerHTML = `<ol class="ci-waves">${stages.join('')}</ol>
-        <small>${plan.steps.length} ${plan.steps.length===1?'step':'steps'} · up to ${plan.parallelism} at once.
+        <small>${plan.steps.length} ${plan.steps.length===1?'step':'steps'} · up to ${Math.max(...plan.waves.map(group=>group.length))} in a wave.
         Ready steps can start as soon as their dependencies pass.</small>`;
     } catch {
       body.textContent = 'Preview unavailable. Check .aos/ci.json and available resources with aos ci plan.';

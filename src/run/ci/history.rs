@@ -86,7 +86,8 @@ impl History {
                     changed |= old.abs_diff(ms) > (old / 5).max(5);
                     (old * 3 + ms).div_ceil(4)
                 } else {
-                    changed |= ms >= 20;
+                    // Even a very short check can strand a long compiler on one core.
+                    changed |= result["elapsed_ms"].as_u64().unwrap_or_default() >= 20;
                     ms
                 }
             })

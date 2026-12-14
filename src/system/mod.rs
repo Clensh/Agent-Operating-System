@@ -14,6 +14,7 @@ pub(crate) use resources::{Workloads, slots};
 pub mod t3;
 pub mod terminal;
 mod updates;
+pub(crate) use metrics::disk;
 pub use metrics::{Metrics, Sampler};
 use std::path::PathBuf;
 

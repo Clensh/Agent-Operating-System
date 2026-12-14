@@ -126,7 +126,7 @@ fn ci_uses_the_fractional_tail_without_changing_explicit_reservations() {
     });
     assert!(!pool.fits(&plan.steps[1]));
     pool.refresh(limit);
-    pool.distribute(&[0], &[true; 5]);
+    pool.distribute(&[0], &[2; 5]);
     assert_eq!(pool.threads(0), 2);
     assert!(!pool.fits(&plan.steps[4]));
 }

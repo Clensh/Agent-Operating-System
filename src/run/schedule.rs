@@ -1,6 +1,6 @@
 //! Shared execution loop for interactive plans and CI. The priority order must
 //! remain topological so a blocked branch can finish in one pass.
-use super::{Budget, Plan, Pool};
+use super::{Budget, Plan, Pool, admission::ThreadPlan};
 use anyhow::{Result, ensure};
 use futures_util::{StreamExt, stream::FuturesUnordered};
 use serde_json::{Value, json};
@@ -15,7 +15,7 @@ pub(super) struct Scheduler<'a> {
     sample: fn() -> Budget,
     deps: Vec<Vec<usize>>,
     pub order: Vec<usize>,
-    pub elastic: Vec<bool>,
+    pub threads: ThreadPlan,
 }
 
 impl<'a> Scheduler<'a> {
@@ -26,12 +26,13 @@ impl<'a> Scheduler<'a> {
             sample,
             deps,
             order: (0..plan.steps.len()).collect(),
-            elastic: vec![false; plan.steps.len()],
+            threads: ThreadPlan::default(),
         })
     }
 
     pub fn preview(self) -> Result<Value> {
-        self.pool.ordered_preview(&self.deps, &self.order)
+        self.pool
+            .ordered_preview(&self.deps, &self.order, &self.threads)
     }
 
     pub async fn run<F: Future<Output = Result<Value>>>(
@@ -52,7 +53,7 @@ impl<'a> Scheduler<'a> {
             sample,
             deps,
             order,
-            elastic,
+            threads,
         } = self;
         let begin = Instant::now();
         let mut last_sample = begin;
@@ -71,6 +72,7 @@ impl<'a> Scheduler<'a> {
                 if pool.active.len() >= pool.limit {
                     break;
                 }
+                pool.before(i, &pending, &threads);
                 if started[i] || deps[i].iter().any(|&p| out[p].is_null()) {
                     continue;
                 }
@@ -90,7 +92,7 @@ impl<'a> Scheduler<'a> {
                 }
                 started[i] = true;
             }
-            pool.distribute(&pending, &elastic);
+            pool.distribute(&pending, &threads.targets);
             for i in pending.drain(..) {
                 let threads = pool.threads(i);
                 let future = start(i, deadline, threads);

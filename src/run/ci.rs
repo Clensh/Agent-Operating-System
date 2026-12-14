@@ -55,7 +55,7 @@ impl Request {
     fn scheduler(&self, budget: fn() -> Budget) -> Result<Scheduler<'_>> {
         let mut s = Scheduler::new(&self.pipeline.plan, self.pipeline.deps.clone(), budget)?;
         s.order.clone_from(&self.order);
-        s.elastic = self.pipeline.recipes.iter().map(|r| r.elastic).collect();
+        s.threads = priority::threads(&self.pipeline, &self.order);
         Ok(s)
     }
 

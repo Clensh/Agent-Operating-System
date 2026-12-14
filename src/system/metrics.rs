@@ -71,11 +71,12 @@ impl Metrics {
 fn read(path: &str) -> String {
     fs::read_to_string(path).unwrap_or_default()
 }
-fn disk(path: &Path) -> (u64, u64) {
-    let Ok(stat) = rustix::fs::statvfs(path) else {
-        return (0, 0);
-    };
-    (stat.f_blocks * stat.f_frsize, stat.f_bavail * stat.f_frsize)
+pub(crate) fn disk(path: &Path) -> rustix::io::Result<(u64, u64)> {
+    let stat = rustix::fs::statvfs(path)?;
+    Ok((
+        stat.f_blocks.saturating_mul(stat.f_frsize),
+        stat.f_bavail.saturating_mul(stat.f_frsize),
+    ))
 }
 
 #[derive(Default)]
@@ -121,14 +122,14 @@ impl Sampler {
     }
 
     fn collect(&mut self, workspace: &Path, worker: Limits) -> Metrics {
-        let (disk_total, disk_free) = disk(workspace);
+        let (disk_total, disk_free) = disk(workspace).unwrap_or_default();
         let mut m = Metrics {
             build_memory: worker.memory,
             build_tasks: worker.tasks,
             build_millicores: worker.millicores,
             disk_total,
             disk_free,
-            host_free: disk(Path::new("/")).1,
+            host_free: disk(Path::new("/")).unwrap_or_default().1,
             load: read("/proc/loadavg")
                 .split_whitespace()
                 .next()
