@@ -1,9 +1,10 @@
 """Exercise updater safety using real files, symlinks and service identity rules."""
+
 import json
-from pathlib import Path
 import sys
 import tempfile
 import unittest
+from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "os/update"))
 import idle
@@ -56,5 +57,7 @@ class Slots(unittest.TestCase):
             (tools / "other").mkdir()
             slots.prune(3, 2, releases, tools)
             self.assertEqual({p.name for p in releases.iterdir()}, {"0", "2", "3", "4", "partial"})
-            self.assertEqual({p.name for p in tools.iterdir()},
-                             {"t3-1.0.2", "t3-1.0.3", "t3-1.0.4", "codex-2.0.0", "other"})
+            self.assertEqual(
+                {p.name for p in tools.iterdir()},
+                {"t3-1.0.2", "t3-1.0.3", "t3-1.0.4", "codex-2.0.0", "other"},
+            )

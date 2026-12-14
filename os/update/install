@@ -9,7 +9,7 @@ if [[ ! -e /etc/agent-os/release-signers ]]; then
 else
     cmp ../trust/release-signers /etc/agent-os/release-signers
 fi
-install -m 0644 *.py "$dest/"
+install -m 0644 ./*.py "$dest/"
 chmod 0755 "$dest/main.py"
 install -m 0644 system/* /etc/systemd/system/
 ln -sfn "$dest/main.py" /usr/local/sbin/agent-update

@@ -1,9 +1,10 @@
 """Crash windows exercised on disposable release and workspace directories."""
+
 import os
-from pathlib import Path
 import sys
 import tempfile
 import unittest
+from pathlib import Path
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "os/update"))
@@ -26,10 +27,19 @@ class Recovery(unittest.TestCase):
             save(tx, {"new": 12, "old": 11, "phase": "switching", "kind": "worker"})
             save(pending, {"sequence": 12})
             drain.touch()
-            with (patch.multiple(activate, BASE=root, RELEASES=slots, CURRENT=root / "current",
-                                 DATA=root, TRANSACTION=tx, PENDING=pending),
-                  patch.multiple(idle, DRAIN=drain, QUIET=root / "quiet"),
-                  patch.multiple("common", STATUS=root / "status", PENDING=pending)):
+            with (
+                patch.multiple(
+                    activate,
+                    BASE=root,
+                    RELEASES=slots,
+                    CURRENT=root / "current",
+                    DATA=root,
+                    TRANSACTION=tx,
+                    PENDING=pending,
+                ),
+                patch.multiple(idle, DRAIN=drain, QUIET=root / "quiet"),
+                patch.multiple("common", STATUS=root / "status", PENDING=pending),
+            ):
                 activate.select(slots / "12")
                 activate.recover(booting=True)
                 activate.recover(booting=True)

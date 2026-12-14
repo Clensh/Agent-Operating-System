@@ -1,5 +1,5 @@
-#!/usr/bin/env python3
 """Stage a pinned T3/harness set. Only the operator's signed manifest supplies URLs."""
+
 from __future__ import annotations
 
 import argparse
@@ -7,12 +7,12 @@ import base64
 import hashlib
 import json
 import os
-from pathlib import Path
 import re
 import shutil
 import subprocess
 import tarfile
 import tempfile
+from pathlib import Path
 
 NAMES = {"codex", "claude", "t3"}
 MAX_EXPANDED = 950 * 1024 * 1024
@@ -35,9 +35,14 @@ def unpack(file: Path, destination: Path) -> None:
             count += 1
             total += member.size
             path = Path(member.name)
-            if (count > 30000 or total > MAX_EXPANDED or path.is_absolute()
-                    or ".." in path.parts or not path.parts
-                    or not (member.isfile() or member.isdir())):
+            if (
+                count > 30000
+                or total > MAX_EXPANDED
+                or path.is_absolute()
+                or ".." in path.parts
+                or not path.parts
+                or not (member.isfile() or member.isdir())
+            ):
                 raise ValueError("unexpected archive member")
             prefix = prefix or path.parts[0]
             if path.parts[0] != prefix:
@@ -64,11 +69,26 @@ def stage(name: str, spec: dict, tools: Path, cache: Path | None) -> Path:
             if cache:
                 bundle = cache / f"{name}.tgz"
             else:
-                subprocess.run([
-                    "curl", "--proto", "=https", "--proto-redir", "=https",
-                    "-fsSL", "--max-filesize", "400000000", "--retry", "2",
-                    "--max-time", "180", "--output", str(bundle), spec["url"]
-                ], check=True)
+                subprocess.run(
+                    [
+                        "curl",
+                        "--proto",
+                        "=https",
+                        "--proto-redir",
+                        "=https",
+                        "-fsSL",
+                        "--max-filesize",
+                        "400000000",
+                        "--retry",
+                        "2",
+                        "--max-time",
+                        "180",
+                        "--output",
+                        str(bundle),
+                        spec["url"],
+                    ],
+                    check=True,
+                )
             verify(bundle, spec)
             tmp = Path(folder) / "stage"
             tmp.mkdir(mode=0o755)

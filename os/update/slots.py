@@ -1,12 +1,13 @@
 """Integrity of unpacked releases and bounded retention of inactive versions."""
+
 from __future__ import annotations
 
 import hashlib
 import json
-from pathlib import Path
 import re
 import shutil
 import stat
+from pathlib import Path
 
 from common import BASE, RELEASES, load
 
@@ -40,8 +41,9 @@ def in_use() -> set[Path]:
     return busy
 
 
-def prune(current: int, previous: int | None, releases: Path = RELEASES,
-          tools: Path = BASE / "tools") -> None:
+def prune(
+    current: int, previous: int | None, releases: Path = RELEASES, tools: Path = BASE / "tools"
+) -> None:
     """Delete only old, recognized slots. Leave other host files alone."""
     if previous is None:
         return
@@ -55,9 +57,12 @@ def prune(current: int, previous: int | None, releases: Path = RELEASES,
         if load(slot / "metadata.json").get("sequence") != int(slot.name):
             continue
         pins = load(slot / "os/providers.json")
-        versions = {tools / f"{name}-{pin['version']}" for name, pin in pins.items()
-                    if name in {"t3", "codex", "claude"}
-                    and re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", pin["version"])}
+        versions = {
+            tools / f"{name}-{pin['version']}"
+            for name, pin in pins.items()
+            if name in {"t3", "codex", "claude"}
+            and re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", pin["version"])
+        }
         if slot in keep or int(slot.name) >= previous:
             keep.update(versions)
         else:

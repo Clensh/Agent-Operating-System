@@ -3,7 +3,6 @@
 # tools. Advertise the actual bootable variant independently of the kernel.
 set -euo pipefail
 umask 022
-config=/etc/agent-os
 backup=/var/lib/agent-os-host/bootstrap/original
 install -d -m 0700 "$backup"
 if [[ ! -e $backup/default-target ]]; then

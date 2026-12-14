@@ -2,6 +2,14 @@
 # Native assembly is selected by the compiler. Zig is only needed when cross-compiling SQLite.
 set -eu
 cd "$(dirname "$0")/.."
+# Strip workstation usernames from embedded source locations (including panic
+# strings in dependencies). A path may contain spaces, so use Cargo's separator.
+sep=$(printf '\037')
+flags=${CARGO_ENCODED_RUSTFLAGS:-}
+if [ -z "$flags" ] && [ -n "${RUSTFLAGS:-}" ]; then
+    flags=$(printf '%s' "$RUSTFLAGS" | tr ' ' '\037')
+fi
+export CARGO_ENCODED_RUSTFLAGS="${flags:+$flags$sep}--remap-path-prefix=$HOME=/builder$sep--remap-path-prefix=$PWD=/agent-os"
 if [ "$(uname -sm)" != 'Linux x86_64' ]; then
     if [ -x "$PWD/.build/tooling/ziglang/zig" ]; then export ZIG="$PWD/.build/tooling/ziglang/zig"; fi
     export CC_x86_64_unknown_linux_musl="$PWD/scripts/cross-cc"

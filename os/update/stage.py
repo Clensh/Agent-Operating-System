@@ -1,16 +1,17 @@
 """Stage verified complete releases alongside the running version."""
+
 from __future__ import annotations
 
 import os
-from pathlib import Path
 import shutil
 import subprocess
 import tempfile
 import time
+from pathlib import Path
 
 import artifact
 import slots
-from common import (CURRENT, DATA, PENDING, RELEASES, load, save, report, sync_dir)
+from common import CURRENT, DATA, PENDING, RELEASES, load, report, save, sync_dir
 
 LEDGER = DATA / "highest.json"
 
@@ -21,8 +22,12 @@ def space() -> None:
 
 
 def components(root: Path, prepare: bool) -> None:
-    argv = ["/usr/bin/python3", "-I", str(root / "os/runtime/providers.py"),
-            str(root / "os/providers.json")]
+    argv = [
+        "/usr/bin/python3",
+        "-I",
+        str(root / "os/runtime/providers.py"),
+        str(root / "os/providers.json"),
+    ]
     if prepare:
         argv.append("--prepare-only")
     subprocess.run(argv, check=True, timeout=1700)
@@ -35,8 +40,9 @@ def equal_files(a: Path, b: Path) -> bool:
         return b.is_file() and a.read_bytes() == b.read_bytes()
     if not b.is_dir():
         return False
-    return (set(p.name for p in a.iterdir()) == set(p.name for p in b.iterdir())
-            and all(equal_files(p, b / p.name) for p in a.iterdir()))
+    return {p.name for p in a.iterdir()} == {p.name for p in b.iterdir()} and all(
+        equal_files(p, b / p.name) for p in a.iterdir()
+    )
 
 
 def kind(root: Path, active: Path = CURRENT) -> str:
@@ -55,7 +61,11 @@ def stage(directory: Path, *, remote: bool = False) -> dict | None:
     ledger = load(LEDGER)
     if not artifact.newer(meta, ledger):
         if (DATA / f"failed-{meta['sequence']}").exists():
-            report("Rolled back", "The last activation failed. Waiting for a newer signed build.", checked=True)
+            report(
+                "Rolled back",
+                "The last activation failed. Waiting for a newer signed build.",
+                checked=True,
+            )
         elif not PENDING.exists():
             report("Up to date", "Running the latest verified stable release.", checked=True)
         return None
@@ -82,8 +92,9 @@ def stage(directory: Path, *, remote: bool = False) -> dict | None:
     components(target, prepare=True)
     space()
     os.sync()
-    pending = dict(meta, activation=kind(target), staged=int(time.time()),
-                   fingerprint=slots.fingerprint(target))
+    pending = dict(
+        meta, activation=kind(target), staged=int(time.time()), fingerprint=slots.fingerprint(target)
+    )
     save(PENDING, pending)
     save(LEDGER, meta)
     report("Staged", "Verified and ready. Waiting for safe activation.", checked=True)

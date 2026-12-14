@@ -4,7 +4,7 @@ set -euo pipefail
 host=${1:?pass the known SSH hostname or IPv4 address}
 [[ $host =~ ^[a-zA-Z0-9][a-zA-Z0-9.-]+$ ]]
 ssh-keygen -F "$host" -f "$HOME/.ssh/known_hosts" >/dev/null || {
-    echo 'Verify this server’s SSH host key before configuring the client.' >&2; exit 1;
+    echo 'Verify the SSH host key for this server before configuring the client.' >&2; exit 1;
 }
 umask 077
 folder="$HOME/.config/agent-os"

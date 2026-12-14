@@ -3,12 +3,13 @@
 This script runs with the workspace user's credentials, never as the operator.
 Keep the failed migration for diagnosis. Never roll back source checkouts.
 """
+
 import os
-from pathlib import Path
 import shutil
 import stat
 import subprocess
 import sys
+from pathlib import Path
 
 
 def directory(path: Path) -> bool:
@@ -30,8 +31,11 @@ def checkpoint(home: Path, sequence: int, action: str) -> None:
         if any(directory(p) for p in (saved, failed, temp)) or not directory(base):
             raise ValueError("cannot safely checkpoint T3")
         # Require a same-filesystem clone to avoid doubling a large profile.
-        subprocess.run(["/bin/cp", "--archive", "--reflink=always", "--no-target-directory",
-                        base, temp], timeout=100, check=True)
+        subprocess.run(
+            ["/bin/cp", "--archive", "--reflink=always", "--no-target-directory", base, temp],
+            timeout=100,
+            check=True,
+        )
         temp.chmod(0o700)
         temp.rename(saved)
     elif action == "restore":

@@ -8,7 +8,7 @@ runtime=$XDG_RUNTIME_DIR
 export DISPLAY=:21 XAUTHORITY="$runtime/display.auth"
 export XDG_CURRENT_DESKTOP=XFCE XDG_SESSION_TYPE=x11
 export LIBGL_ALWAYS_SOFTWARE=1 NO_AT_BRIDGE=1
-session= display_pid=
+session='' display_pid=''
 cleanup() {
     rm -f "$runtime/desktop.ready" "$runtime/desktop.requested"
     if [[ -n $session ]]; then kill -TERM "$session" 2>/dev/null || true; fi
@@ -27,7 +27,7 @@ Xtigervnc "$DISPLAY" -geometry 1440x900 -depth 24 -desktop 'Agent OS' \
     -localhost -SecurityTypes None -AlwaysShared -nolisten tcp -auth "$XAUTHORITY" \
     -MaxCutText 262144 -FrameRate 30 &
 display_pid=$!
-for i in {1..120}; do
+for _ in {1..120}; do
     if xdpyinfo >/dev/null 2>&1; then break; fi
     kill -0 "$display_pid"
     sleep 0.05
@@ -35,7 +35,7 @@ done
 xdpyinfo >/dev/null 2>&1
 dbus-run-session -- /opt/agent-os/current/os/runtime/xfce-start &
 session=$!
-for i in {1..150}; do
+for _ in {1..150}; do
     if xprop -root _NET_SUPPORTING_WM_CHECK 2>/dev/null | grep -q 'window id'; then break; fi
     kill -0 "$session"
     sleep 0.1

@@ -1,12 +1,13 @@
 """Small, root-owned filesystem and service primitives for Agent OS updates."""
+
 from __future__ import annotations
 
 import json
 import os
-from pathlib import Path
 import subprocess
 import tempfile
 import time
+from pathlib import Path
 
 BASE = Path("/opt/agent-os")
 RELEASES = BASE / "releases"
@@ -47,7 +48,7 @@ def atomic(file: Path, data: bytes, mode: int = 0o600) -> None:
 
 
 def save(file: Path, value: dict, mode: int = 0o600) -> None:
-    atomic(file, json.dumps(value, sort_keys=True).encode()+b"\n", mode)
+    atomic(file, json.dumps(value, sort_keys=True).encode() + b"\n", mode)
 
 
 def load(file: Path) -> dict:
@@ -65,13 +66,17 @@ def clear(file: Path) -> None:
 def report(status: str, detail: str, *, checked: bool = False) -> None:
     current = load(STATUS)
     pending = load(PENDING)
-    save(STATUS, {
-        "channel": CHANNEL,
-        "status": status,
-        "detail": detail,
-        "checked": int(time.time()) if checked else current.get("checked"),
-        "pending": pending.get("version"),
-    }, 0o644)
+    save(
+        STATUS,
+        {
+            "channel": CHANNEL,
+            "status": status,
+            "detail": detail,
+            "checked": int(time.time()) if checked else current.get("checked"),
+            "pending": pending.get("version"),
+        },
+        0o644,
+    )
 
 
 def service(*args: str, timeout: int = 80) -> None:
@@ -80,15 +85,37 @@ def service(*args: str, timeout: int = 80) -> None:
 
 def active(unit: str) -> bool:
     # Failed or unknown units are not evidence of an idle machine.
-    result = subprocess.run(["systemctl", "show", unit, "-p", "ActiveState", "--value"],
-                            timeout=5, capture_output=True, check=True, text=True)
+    result = subprocess.run(
+        ["systemctl", "show", unit, "-p", "ActiveState", "--value"],
+        timeout=5,
+        capture_output=True,
+        check=True,
+        text=True,
+    )
     return result.stdout.strip() != "inactive"
 
 
 def run_agent(*args: str, timeout: int = 10) -> bytes:
-    return subprocess.run([
-        "setpriv", "--reuid=agent", "--regid=agent", "--clear-groups", "--no-new-privs",
-        "env", "-i", "HOME=/home/agent", "PATH=/usr/local/bin:/usr/bin:/bin",
-        "LANG=C.UTF-8", "DISABLE_AUTOUPDATER=1", "DO_NOT_TRACK=1", *args,
-    ], cwd="/home/agent", check=True, timeout=timeout, stdout=subprocess.PIPE,
-        stdin=subprocess.DEVNULL, stderr=subprocess.DEVNULL).stdout
+    return subprocess.run(
+        [
+            "setpriv",
+            "--reuid=agent",
+            "--regid=agent",
+            "--clear-groups",
+            "--no-new-privs",
+            "env",
+            "-i",
+            "HOME=/home/agent",
+            "PATH=/usr/local/bin:/usr/bin:/bin",
+            "LANG=C.UTF-8",
+            "DISABLE_AUTOUPDATER=1",
+            "DO_NOT_TRACK=1",
+            *args,
+        ],
+        cwd="/home/agent",
+        check=True,
+        timeout=timeout,
+        stdout=subprocess.PIPE,
+        stdin=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    ).stdout

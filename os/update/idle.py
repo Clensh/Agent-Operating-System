@@ -1,13 +1,28 @@
 """Maintenance fails closed if activity cannot be established."""
+
 from __future__ import annotations
 
 import json
-from pathlib import Path
 import pwd
 import subprocess
 import time
+from pathlib import Path
 
-from common import BASE, BOOT, CONFIG, DATA, DRAIN, REBOOT, RELEASES, active, clear, load, report, run_agent, save
+from common import (
+    BASE,
+    BOOT,
+    CONFIG,
+    DATA,
+    DRAIN,
+    REBOOT,
+    RELEASES,
+    active,
+    clear,
+    load,
+    report,
+    run_agent,
+    save,
+)
 
 QUIET = DATA / "quiet.json"
 USER_RUN = Path("/run/agent-os-user")
@@ -64,8 +79,12 @@ def reason(reboot: bool) -> str | None:
         if reboot:
             if any(Path(p).exists() for p in ["/run/nologin", "/run/systemd/shutdown/scheduled"]):
                 return "System shutdown is already in progress."
-            sessions = subprocess.run(["loginctl", "list-sessions", "--no-legend", "--no-pager"],
-                                      capture_output=True, timeout=5, check=True)
+            sessions = subprocess.run(
+                ["loginctl", "list-sessions", "--no-legend", "--no-pager"],
+                capture_output=True,
+                timeout=5,
+                check=True,
+            )
             if sessions.stdout.strip():
                 return "An interactive login is active."
             if active("apt-daily-upgrade.service") or active("apt-daily.service"):
@@ -80,15 +99,18 @@ def decide(state: dict, boot: str, clock: float, block: str | None) -> tuple[dic
     # period. Wall clock corrections must never turn seconds into minutes.
     if block:
         return {}, "blocked"
-    if (state.get("boot") != boot or clock < state.get("last", clock)
-            or clock - state.get("last", clock) > 65):
-        state = {"boot":boot, "since":clock}
+    if (
+        state.get("boot") != boot
+        or clock < state.get("last", clock)
+        or clock - state.get("last", clock) > 65
+    ):
+        state = {"boot": boot, "since": clock}
     state = dict(state, last=clock)
-    if clock-state["since"] < SECONDS_QUIET:
+    if clock - state["since"] < SECONDS_QUIET:
         return state, "quiet"
     if "drain" not in state:
         state["drain"] = clock
-    return state, "ready" if clock-state["drain"] >= SECONDS_DRAIN else "drain"
+    return state, "ready" if clock - state["drain"] >= SECONDS_DRAIN else "drain"
 
 
 def reset() -> None:
@@ -113,7 +135,10 @@ def permitted(reboot: bool) -> bool:
         save(DRAIN, {}, 0o644)
     if phase == "drain":
         action = "Reboot" if reboot else "Update"
-        report("Draining", f"{action} in about {max(1, int(60-now+state['drain']))} seconds if the machine remains idle.")
+        report(
+            "Draining",
+            f"{action} in about {max(1, int(60 - now + state['drain']))} seconds if the machine remains idle.",
+        )
         return False
     return True
 

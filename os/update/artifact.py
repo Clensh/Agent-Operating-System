@@ -1,13 +1,14 @@
 """Verify the detached signature before trusting release metadata or URLs."""
+
 from __future__ import annotations
 
 import hashlib
 import json
-from pathlib import Path, PurePosixPath
 import re
 import subprocess
 import tarfile
 import time
+from pathlib import Path, PurePosixPath
 
 from common import CHANNEL, TRUST
 
@@ -22,12 +23,35 @@ MAX_LIFETIME = 120 * 24 * 3600
 
 
 def fetch(url: str, path: Path, limit: int) -> None:
-    subprocess.run([
-        "curl", "--disable", "--proto", "=https", "--proto-redir", "=https",
-        "--fail", "--silent", "--show-error", "--location", "--max-redirs", "5",
-        "--connect-timeout", "12", "--max-time", "180", "--retry", "2",
-        "--max-filesize", str(limit), "--output", str(path), url,
-    ], check=True, timeout=570)
+    subprocess.run(
+        [
+            "curl",
+            "--disable",
+            "--proto",
+            "=https",
+            "--proto-redir",
+            "=https",
+            "--fail",
+            "--silent",
+            "--show-error",
+            "--location",
+            "--max-redirs",
+            "5",
+            "--connect-timeout",
+            "12",
+            "--max-time",
+            "180",
+            "--retry",
+            "2",
+            "--max-filesize",
+            str(limit),
+            "--output",
+            str(path),
+            url,
+        ],
+        check=True,
+        timeout=570,
+    )
     if not path.is_file() or path.stat().st_size > limit:
         raise ValueError("unexpected download size")
 
@@ -40,8 +64,11 @@ def validate(meta: dict, now: int) -> None:
         raise ValueError("malformed numeric metadata")
     if not 0 < meta["sequence"] < 2**53 or not 0 < meta["size"] <= MAX_SIZE:
         raise ValueError("bad sequence or release size")
-    if (meta["issued"] > now + 5*MINUTE or meta["expires"] <= now
-            or not 0 < meta["expires"] - meta["issued"] <= MAX_LIFETIME):
+    if (
+        meta["issued"] > now + 5 * MINUTE
+        or meta["expires"] <= now
+        or not 0 < meta["expires"] - meta["issued"] <= MAX_LIFETIME
+    ):
         raise ValueError("release metadata is stale or the clock is wrong")
     if type(meta["reboot"]) is not bool:
         raise ValueError("unexpected activation policy")
@@ -58,9 +85,25 @@ def verify(directory: Path, trust: Path = TRUST) -> dict:
     if file.stat().st_size > 16384 or sig.stat().st_size > 4096:
         raise ValueError("oversized release metadata")
     body = file.read_bytes()
-    subprocess.run(["ssh-keygen", "-Y", "verify", "-f", str(trust), "-I", "agent-os",
-                    "-n", "agent-os-v1", "-s", str(sig)], input=body,
-                   capture_output=True, check=True, timeout=5)
+    subprocess.run(
+        [
+            "ssh-keygen",
+            "-Y",
+            "verify",
+            "-f",
+            str(trust),
+            "-I",
+            "agent-os",
+            "-n",
+            "agent-os-v1",
+            "-s",
+            str(sig),
+        ],
+        input=body,
+        capture_output=True,
+        check=True,
+        timeout=5,
+    )
     meta = json.loads(body)
     validate(meta, int(time.time()))
     return meta
@@ -93,15 +136,31 @@ def unpack(file: Path, destination: Path) -> None:
         for entry in archive:
             path = PurePosixPath(entry.name)
             total += entry.size
-            if (not entry.isfile() or path.is_absolute() or ".." in path.parts
-                    or len(path.parts) < 2 or path.parts[0] not in {"bin", "web", "os"}
-                    or path in seen or len(seen) >= 1024 or total > MAX_SIZE * 3):
+            if (
+                not entry.isfile()
+                or path.is_absolute()
+                or ".." in path.parts
+                or len(path.parts) < 2
+                or path.parts[0] not in {"bin", "web", "os"}
+                or path in seen
+                or len(seen) >= 1024
+                or total > MAX_SIZE * 3
+            ):
                 raise ValueError("invalid release entry")
             seen.add(path)
             entry.mode = 0o755 if entry.mode & 0o111 else 0o644
             archive.extract(entry, destination, filter="data")
-    for path in ["bin/aos", "bin/aosd", "bin/aos-worker", "web/index.html",
-                 "os/runtime/install", "os/runtime/providers.py", "os/providers.json",
-                 "os/update/promote", "os/update/main.py", "os/trust/release-signers"]:
+    for path in [
+        "bin/aos",
+        "bin/aosd",
+        "bin/aos-worker",
+        "web/index.html",
+        "os/runtime/install",
+        "os/runtime/providers.py",
+        "os/providers.json",
+        "os/update/promote",
+        "os/update/main.py",
+        "os/trust/release-signers",
+    ]:
         if PurePosixPath(path) not in seen:
             raise ValueError(f"incomplete release, missing {path}")

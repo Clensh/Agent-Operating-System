@@ -1,17 +1,34 @@
 """Atomic release selection with a durable recovery record."""
+
 from __future__ import annotations
 
 import os
-from pathlib import Path
 import subprocess
 import time
+from pathlib import Path
 
 import health
 import idle
 import slots
 import stage
-from common import (BASE, BOOT, CONFIG, CURRENT, DATA, PENDING, REBOOT, RELEASES,
-                    TRANSACTION, clear, load, report, run_agent, save, service, sync_dir)
+from common import (
+    BASE,
+    BOOT,
+    CONFIG,
+    CURRENT,
+    DATA,
+    PENDING,
+    REBOOT,
+    RELEASES,
+    TRANSACTION,
+    clear,
+    load,
+    report,
+    run_agent,
+    save,
+    service,
+    sync_dir,
+)
 
 T3 = "agent-t3.service"
 PROXY = "agent-t3-gateway.socket"
@@ -50,7 +67,7 @@ def start(root: Path, kind: str) -> None:
     # counter before testing a different binary, including on rollback.
     if kind == "runtime":
         configure(root)
-    units = [CONSOLE,"agent-console.socket"]
+    units = [CONSOLE, "agent-console.socket"]
     if kind != "live":
         units.append(WORKER)
     if kind == "runtime":
@@ -99,7 +116,7 @@ def recover(*, booting: bool = False) -> None:
     else:
         start(previous, kind)
         open_gate()
-    save(DATA / f"failed-{tx['new']}", {"at":int(time.time())})
+    save(DATA / f"failed-{tx['new']}", {"at": int(time.time())})
     clear(PENDING)
     clear(TRANSACTION)
     idle.reset()
@@ -109,8 +126,8 @@ def recover(*, booting: bool = False) -> None:
 def finish(tx: dict) -> None:
     subprocess.run([CURRENT / "os/update/promote"], check=True, timeout=60)
     if tx["reboot"]:
-        save(REBOOT, {"boot":tx["boot"]})
-    save(DATA / "active.json", {"current":tx["new"], "previous":tx.get("old")})
+        save(REBOOT, {"boot": tx["boot"]})
+    save(DATA / "active.json", {"current": tx["new"], "previous": tx.get("old")})
     clear(PENDING)
     clear(TRANSACTION)
     idle.reset()
@@ -129,8 +146,7 @@ def apply(*, initial: bool = False) -> None:
         return
     ledger = load(stage.LEDGER)
     target = RELEASES / str(pending["sequence"])
-    if (load(target / "metadata.json") != ledger
-            or any(pending.get(k) != v for k,v in ledger.items())):
+    if load(target / "metadata.json") != ledger or any(pending.get(k) != v for k, v in ledger.items()):
         raise ValueError("uncommitted staging record")
     if pending["expires"] <= time.time():
         idle.reset()
@@ -149,12 +165,18 @@ def apply(*, initial: bool = False) -> None:
             raise ValueError("bootstrap requires an unprovisioned installation")
         select(target)
         start(target, kind)
-        finish({"new":pending["sequence"], "reboot":pending["reboot"], "boot":BOOT.read_text()})
+        finish({"new": pending["sequence"], "reboot": pending["reboot"], "boot": BOOT.read_text()})
         return
     previous = load(CURRENT / "metadata.json")
-    tx = {"new":pending["sequence"], "old":previous["sequence"], "phase":"switching",
-          "reboot":pending["reboot"], "boot":BOOT.read_text(), "kind":kind,
-          "profile":not stage.equal_files(CURRENT/"os/providers.json",target/"os/providers.json")}
+    tx = {
+        "new": pending["sequence"],
+        "old": previous["sequence"],
+        "phase": "switching",
+        "reboot": pending["reboot"],
+        "boot": BOOT.read_text(),
+        "kind": kind,
+        "profile": not stage.equal_files(CURRENT / "os/providers.json", target / "os/providers.json"),
+    }
     save(TRANSACTION, tx)
     try:
         if kind != "live":
@@ -177,7 +199,7 @@ def apply(*, initial: bool = False) -> None:
             open_gate()
         start(target, kind)
         tx["phase"] = "verified"
-        save(TRANSACTION,tx)
+        save(TRANSACTION, tx)
         finish(tx)
     except Exception:
         recover()
