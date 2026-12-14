@@ -1,5 +1,6 @@
 //! Build a deterministic input once per run, then give every independent
 //! group its own writable inode. A seed is never published or reused.
+mod seed_file;
 use super::{Execution, Scratch, execute, program};
 use crate::{
     project::files,
@@ -9,13 +10,13 @@ use crate::{
     },
 };
 use anyhow::{Context, Result, ensure};
+use seed_file::SeedFile;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{
     cell::Cell,
     fs::{self, File},
-    io::Write,
-    os::unix::fs::{FileExt, MetadataExt, PermissionsExt},
+    os::unix::fs::{MetadataExt, PermissionsExt},
     path::PathBuf,
     sync::Arc,
     time::{Duration, Instant},
@@ -52,8 +53,8 @@ impl Spec {
 pub(super) struct Seed {
     work: Cache,
     scratch_copies: Option<usize>,
-    source: Arc<File>,
-    bytes: u64,
+    source: Arc<SeedFile>,
+    skipped_bytes: Cell<u64>,
     setup: Duration,
     forks: Cell<u64>,
     cloned: Cell<u64>,
@@ -134,8 +135,8 @@ impl Seed {
         Ok(Self {
             work,
             scratch_copies,
-            source: Arc::new(source),
-            bytes,
+            source: Arc::new(SeedFile::new(source, bytes)),
+            skipped_bytes: Cell::new(0),
             setup: start.elapsed(),
             forks: Cell::new(0),
             cloned: Cell::new(0),
@@ -151,32 +152,27 @@ impl Seed {
         let start = Instant::now();
         let file = PrivateFile(self.work.sandbox()?);
         let source = self.source.clone();
-        let bytes = self.bytes;
+        let bytes = source.bytes;
         let memory = self.scratch_copies.is_some();
         // A filesystem without reflinks may have to read the entire seed.
         // Leave the worker free to cancel commands and drain child output.
         let copy = tokio::task::spawn_blocking(move || -> Result<_> {
             require_space(&file.0, bytes, memory)?;
-            let mut dest = File::create_new(file.path())?;
+            let dest = File::create_new(file.path())?;
             dest.set_permissions(fs::Permissions::from_mode(0o600))?;
-            let cloned = !memory && cache::reflink(&source, &dest);
-            if !cloned {
-                let mut buf = vec![0; bytes.min(128 * 1024) as usize];
-                let mut offset = 0;
-                while offset < bytes {
-                    ensure!(Instant::now() < deadline, "fixture copy timed out");
-                    let n = (bytes - offset).min(buf.len() as u64) as usize;
-                    source.read_exact_at(&mut buf[..n], offset)?;
-                    dest.write_all(&buf[..n])?;
-                    offset += n as u64;
-                }
-            }
+            let cloned = !memory && cache::reflink(&source.file, &dest);
+            let skipped = if cloned {
+                0
+            } else {
+                source.copy_to(&dest, deadline)?
+            };
             ensure!(dest.metadata()?.len() == bytes, "incomplete fixture copy");
-            Ok((file, cloned))
+            Ok((file, cloned, skipped))
         });
-        let (file, cloned) = tokio::time::timeout_at(deadline.into(), copy)
+        let (file, cloned, skipped) = tokio::time::timeout_at(deadline.into(), copy)
             .await
             .context("fixture copy timed out")???;
+        self.skipped_bytes.set(self.skipped_bytes.get() + skipped);
         self.forks.set(self.forks.get() + 1);
         self.cloned.set(self.cloned.get() + u64::from(cloned));
         self.fork_time.set(self.fork_time.get() + start.elapsed());
@@ -184,7 +180,8 @@ impl Seed {
     }
 
     pub fn report(&self) -> Value {
-        json!({"setup_ms":self.setup.as_millis(),"bytes":self.bytes,
+        json!({"setup_ms":self.setup.as_millis(),"bytes":self.source.bytes,
+               "hole_bytes":self.skipped_bytes.get(),
                "copies":self.forks.get(),"reflinks":self.cloned.get(),
                "scratch":self.scratch_copies.is_some(),
                "sum_copy_us":self.fork_time.get().as_micros()})
