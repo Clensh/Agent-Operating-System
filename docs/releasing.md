@@ -14,7 +14,7 @@ python3 scripts/check-providers --tools --candidate .build/proposed-tools.json
 diff -u os/runtime/tools.json .build/proposed-tools.json
 ```
 
-The command refuses to overwrite an existing proposal. It rejects downgrades and changed metadata for a pinned version. Verify the publisher, platform, archive layout and executable paths independently. Review `os/providers.json` for T3 Code, Codex and Claude Code. Review `os/runtime/tools.json` separately for GitHub CLI, Git LFS, uv and the browser desktop client. Test the actual binaries and T3 profile migration against a disposable copy before signing. An upstream announcement alone never authorizes code execution on the host.
+The command refuses to overwrite an existing proposal. It rejects downgrades and changed metadata for a pinned version. Verify the publisher, platform, archive layout and executable paths independently. Review `os/providers.json` for T3 Code, Codex and Claude Code. Review `os/runtime/tools.json` separately for GitHub CLI, Git LFS, uv, the browser desktop client and Node.js. The Node checker follows the selected LTS major and records the bundled npm version. Verify [Node release checksums and signatures](https://github.com/nodejs/node#verifying-binaries) before accepting changes. Test the actual binaries and T3 profile migration against a disposable copy before signing. An upstream announcement alone never authorizes code execution on the host.
 
 ## Build and promote
 

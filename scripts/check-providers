@@ -15,20 +15,10 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 NPM = "https://registry.npmjs.org/"
-PROVIDERS = {
-    "t3": ("pingdotgg/t3code", "t3-{version}-linux-x64.tar.gz"),
-    "codex": ("@openai/codex",),
-    "claude": ("@anthropic-ai/claude-code-linux-x64",),
-}
-TOOLS = {
-    "gh": ("cli/cli", "gh_{version}_linux_amd64.tar.gz"),
-    "git-lfs": ("git-lfs/git-lfs", "git-lfs-linux-amd64-v{version}.tar.gz"),
-    "uv": ("astral-sh/uv", "uv-x86_64-unknown-linux-gnu.tar.gz", ""),
-    "novnc": ("@novnc/novnc",),
-}
+NODE_DIST = "https://nodejs.org/dist/"
 
 
-def read(url: str) -> dict:
+def fetch(url: str) -> bytes:
     req = urllib.request.Request(url, headers={"User-Agent": "Agent-OS-release-check"})
     with urllib.request.urlopen(req, timeout=12) as stream:
         if not stream.url.startswith("https://"):
@@ -36,7 +26,11 @@ def read(url: str) -> dict:
         body = stream.read(2_000_001)
     if len(body) > 2_000_000:
         raise ValueError("release metadata too large")
-    return json.loads(body)
+    return body
+
+
+def read(url: str) -> dict:
+    return json.loads(fetch(url))
 
 
 def stable(version: str) -> str:
@@ -86,6 +80,40 @@ def npm(package: str) -> dict:
     return {"version": version, "url": expected, "sha512": digest}
 
 
+def node(major: int) -> dict:
+    versions = json.loads(fetch(NODE_DIST + "index.json"))
+    release = next(
+        item
+        for item in versions
+        if item["version"].startswith(f"v{major}.") and item["lts"] and "linux-x64" in item["files"]
+    )
+    version = stable(release["version"].removeprefix("v"))
+    name = f"node-v{version}-linux-x64.tar.xz"
+    source = NODE_DIST + f"v{version}/"
+    sums = fetch(source + "SHASUMS256.txt").decode()
+    [digest] = re.findall(r"^([a-f0-9]{64})  " + re.escape(name) + "$", sums, re.MULTILINE)
+    return {
+        "version": version,
+        "npm": stable(release["npm"]),
+        "url": source + name,
+        "sha256": digest,
+    }
+
+
+PROVIDERS = {
+    "t3": (github, "pingdotgg/t3code", "t3-{version}-linux-x64.tar.gz"),
+    "codex": (npm, "@openai/codex"),
+    "claude": (npm, "@anthropic-ai/claude-code-linux-x64"),
+}
+TOOLS = {
+    "gh": (github, "cli/cli", "gh_{version}_linux_amd64.tar.gz"),
+    "git-lfs": (github, "git-lfs/git-lfs", "git-lfs-linux-amd64-v{version}.tar.gz"),
+    "uv": (github, "astral-sh/uv", "uv-x86_64-unknown-linux-gnu.tar.gz", ""),
+    "novnc": (npm, "@novnc/novnc"),
+    "node": (node, 26),
+}
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--candidate", type=Path, help="write proposed pins to a new file")
@@ -97,10 +125,7 @@ def main():
     if sources.keys() != pinned.keys():
         raise ValueError(f"unexpected pins in {manifest}")
     with concurrent.futures.ThreadPoolExecutor(3) as pool:
-        tasks = {
-            name: pool.submit(npm if source[0].startswith("@") else github, *source)
-            for name, source in sources.items()
-        }
+        tasks = {name: pool.submit(*source) for name, source in sources.items()}
         proposed = {
             name: dict(task.result(), entry=pinned[name]["entry"]) for name, task in tasks.items()
         }

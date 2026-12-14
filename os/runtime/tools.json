@@ -22,5 +22,12 @@
     "url": "https://registry.npmjs.org/@novnc/novnc/-/novnc-1.7.0.tgz",
     "sha512": "ucEJOx4T2avIRCleodk7YobZj5O2Ga2AeLfQ69A/yjG9HHba2+PDgwSkN3FttrmG+70ZGx21sElNFouK13RzyA==",
     "entry": "core/rfb.js"
+  },
+  "node": {
+    "version": "26.15.0",
+    "npm": "11.21.3",
+    "url": "https://nodejs.org/dist/v26.15.0/node-v26.15.0-linux-x64.tar.xz",
+    "sha256": "8cca2e7a67e8e7d21ba7929638b18c5ad1c77a3229c1105b687dd1522b7c3fc6",
+    "entry": "bin/node"
   }
 }

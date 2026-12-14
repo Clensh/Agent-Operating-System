@@ -8,6 +8,12 @@ config=/etc/agent-os
 [[ $(id -u agent) = "$(cat "$config/owner")" ]]
 install -m 0644 system/* /etc/systemd/system/
 install -m 0755 egress /usr/local/lib/agent-os/
+# Add the signed Mozilla origin only when its package pin still limits
+# installation to Firefox ESR. Keep Ubuntu security origins in place.
+if [[ -f /etc/apt/sources.list.d/agent-os-mozilla.list ]] &&
+    cmp -s mozilla.pref /etc/apt/preferences.d/agent-os-mozilla; then
+    install -m 0644 firefox-updates.conf /etc/apt/apt.conf.d/52agent-os-firefox
+fi
 printf 'nameserver 10.0.2.3\noptions timeout:2 attempts:3\n' >"$config/resolv.conf"
 for unit in console worker desktop initialize t3 t3-gateway; do
     dropin="/etc/systemd/system/agent-$unit.service.d"

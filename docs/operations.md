@@ -69,7 +69,7 @@ The Mac launcher handles login and reconnect for you. Never publish these ports 
 
 ## Workspace tools
 
-In T3 Code and the desktop terminal, use `gh`, `git lfs`, `uv` and `uvx` from the workstation SDK. Tool updates travel with a signed Agent OS release. The system Python stays under Ubuntu package management. Use [uv](https://docs.astral.sh/uv/pip/environments/) for isolated environments and package installation. A fresh installation omits Ubuntu's optional `python3-venv` and bundled pip wheels. Projects that call `python3 -m venv` with pip seeding directly may need that optional package.
+In T3 Code and the desktop terminal, use `gh`, `git lfs`, `uv`, `uvx`, `node`, `npm` and `npx` from the workstation SDK. Tool updates travel with a signed Agent OS release. The system Python stays under Ubuntu package management. Use [uv](https://docs.astral.sh/uv/pip/environments/) for isolated environments and package installation. A fresh installation omits Ubuntu's optional `python3-venv` and bundled pip wheels. Projects that call `python3 -m venv` with pip seeding directly may need that optional package.
 
 ```sh
 uv venv --python /usr/bin/python3 .venv
@@ -105,6 +105,8 @@ These are [read-only Btrfs snapshots](https://btrfs.readthedocs.io/en/latest/btr
 There is no automatic expiration. After checking that a checkpoint is no longer needed, an administrator can permanently remove that specific checkpoint with `sudo btrfs subvolume delete /var/lib/agent-os-host/volume/snapshots/aos-before-refactor`. Verify the exact name first.
 
 ## Maintenance and recovery
+
+The stable release channel pins T3, the provider CLIs, Node.js 26 LTS, its bundled npm, the Git helpers, uv and the browser desktop client. Ubuntu manages the distribution packages and kernel independently. On the native installation, the daily unattended updater also accepts Firefox ESR from the signed Mozilla repository. The APT preference file blocks other packages from that source. Keep Ubuntu's daily timers enabled. The Agent OS maintenance timer controls reboots after idle. An active browser may require relaunching after a package update.
 
 ```sh
 sudo systemctl list-timers 'agent-*'

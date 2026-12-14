@@ -7,7 +7,7 @@ RUN apt-get -o Acquire::Retries=3 update && \
       ca-certificates curl gpgv openssl systemd systemd-sysv libpam-systemd dbus-user-session \
       locales tzdata iproute2 procps psmisc iputils-ping less nano file rsync unzip zip xz-utils zstd \
       python3 sqlite3 btrfs-progs git openssh-client ripgrep fd-find jq tmux \
-      make gcc g++ pkg-config libc6-dev libssl-dev nodejs npm universal-ctags \
+      make gcc g++ pkg-config libc6-dev libssl-dev universal-ctags \
       tigervnc-standalone-server tigervnc-tools dbus-x11 x11-utils x11-xserver-utils \
       xfce4-panel xfce4-session xfce4-settings xfdesktop4 xfwm4 xfce4-terminal thunar mousepad \
       fonts-dejavu-core fonts-liberation papirus-icon-theme adwaita-icon-theme librsvg2-common xdg-utils xauth \

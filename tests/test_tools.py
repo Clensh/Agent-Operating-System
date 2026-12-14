@@ -29,9 +29,20 @@ class WorkspaceTools(unittest.TestCase):
         for file in (self.manifest, self.support):
             pins = json.loads((OS / file.relative_to(self.cache)).read_bytes())
             for name, spec in pins.items():
-                archive = self.cache / f"{name}.tgz"
-                with tarfile.open(archive, "w:gz") as tgz:
-                    for entry in [spec["entry"]] + (["uvx"] if name == "uv" else []):
+                suffix, mode = ("tar.xz", "w:xz") if name == "node" else ("tgz", "w:gz")
+                archive = self.cache / f"{name}.{suffix}"
+                entries = [spec["entry"]]
+                if name == "uv":
+                    entries.append("uvx")
+                if name == "node":
+                    entries.extend(
+                        [
+                            "lib/node_modules/npm/bin/npm-cli.js",
+                            "lib/node_modules/npm/bin/npx-cli.js",
+                        ]
+                    )
+                with tarfile.open(archive, mode) as tgz:
+                    for entry in entries:
                         data = entry.encode()
                         item = tarfile.TarInfo(f"vendor/{entry}")
                         item.size = len(data)
@@ -42,6 +53,18 @@ class WorkspaceTools(unittest.TestCase):
                     "sha256": hashlib.sha256(archive.read_bytes()).hexdigest(),
                 }
             file.write_text(json.dumps(pins))
+
+    def test_node_archive_never_extracts_links_into_the_installation(self):
+        archive = self.cache / "node.tar.xz"
+        with tarfile.open(archive, "w:xz") as tgz:
+            for target in ("../lib/node_modules/npm/bin/npm-cli.js", "../../outside"):
+                link = tarfile.TarInfo("node/bin/npm")
+                link.type = tarfile.SYMTYPE
+                link.linkname = target
+                tgz.addfile(link)
+        with self.assertRaisesRegex(ValueError, "unexpected archive member"):
+            providers.unpack(archive, self.root, "node")
+        self.assertFalse((self.root / "bin/npm").is_symlink())
 
     def test_bad_archive_and_unmanaged_link_never_switch_working_tools(self):
         link = self.root / "usr/local/bin/t3"
@@ -62,8 +85,20 @@ class WorkspaceTools(unittest.TestCase):
 
     def test_switch_and_rollback_without_network_or_provider_profile_changes(self):
         old = self.support.read_bytes()
+        (self.sdk / "bin").mkdir(parents=True)
+        for name in ("node", "npm", "npx"):
+            (self.sdk / "bin" / name).symlink_to("/opt/agent-os/sdk/node-26.15.0/bin/" + name)
         providers.provision(self.manifest, self.root, self.cache)
-        for link in ("bin/gh", "bin/uv", "bin/uvx", "bin/git-lfs", "novnc"):
+        for link in (
+            "bin/gh",
+            "bin/uv",
+            "bin/uvx",
+            "bin/git-lfs",
+            "bin/node",
+            "bin/npm",
+            "bin/npx",
+            "novnc",
+        ):
             pointed = self.root / (self.sdk / link).readlink().relative_to("/")
             if link == "novnc":
                 self.assertEqual((pointed / "core/rfb.js").read_text(), "core/rfb.js")

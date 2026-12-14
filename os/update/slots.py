@@ -60,7 +60,7 @@ def prune(
         versions = {
             tools / f"{name}-{pin['version']}"
             for name, pin in pins.items()
-            if name in {"t3", "codex", "claude", "gh", "git-lfs", "uv", "novnc"}
+            if name in {"t3", "codex", "claude", "gh", "git-lfs", "uv", "novnc", "node"}
             and re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", pin["version"])
         }
         if slot in keep or int(slot.name) >= previous:

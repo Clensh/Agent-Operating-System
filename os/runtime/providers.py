@@ -15,7 +15,11 @@ import tempfile
 from pathlib import Path
 
 PROVIDERS = {"codex", "claude", "t3"}
-SUPPORT = {"gh", "git-lfs", "novnc", "uv"}
+SUPPORT = {"gh", "git-lfs", "novnc", "uv", "node"}
+COMPANIONS = {
+    "node": {name: f"lib/node_modules/npm/bin/{name}-cli.js" for name in ("npm", "npx")},
+    "uv": {"uvx": "uvx"},
+}
 MAX_EXPANDED = 950 * 1024 * 1024
 
 
@@ -28,8 +32,8 @@ def verify(file: Path, spec: dict) -> None:
         raise ValueError(f"{file.name} does not match the pinned digest")
 
 
-def unpack(file: Path, destination: Path) -> None:
-    with tarfile.open(file, "r:gz") as archive:
+def unpack(file: Path, destination: Path, name: str) -> None:
+    with tarfile.open(file, "r:xz" if name == "node" else "r:gz") as archive:
         total = count = 0
         prefix = None
         for member in archive:
@@ -42,15 +46,23 @@ def unpack(file: Path, destination: Path) -> None:
                 or path.is_absolute()
                 or ".." in path.parts
                 or not path.parts
-                or not (member.isfile() or member.isdir())
             ):
                 raise ValueError("unexpected archive member")
             prefix = prefix or path.parts[0]
             if path.parts[0] != prefix:
                 raise ValueError("inconsistent vendor package layout")
+            relative = Path(*path.parts[1:])
+            if name == "node" and member.issym():
+                # Never extract vendor links. Only the two documented aliases
+                # may be omitted. We link their regular targets ourselves.
+                script = COMPANIONS["node"].get(relative.name)
+                if script and relative.parent == Path("bin") and member.linkname == "../" + script:
+                    continue
+            if not (member.isfile() or member.isdir()):
+                raise ValueError("unexpected archive member")
             if len(path.parts) == 1:
                 continue
-            member.name = str(Path(*path.parts[1:]))
+            member.name = str(relative)
             member.mode = 0o755 if member.isdir() or member.mode & 0o111 else 0o644
             archive.extract(member, destination, filter="data")
 
@@ -66,10 +78,9 @@ def stage(name: str, spec: dict, tools: Path, cache: Path | None) -> Path:
     digest = spec.get("sha256") or spec["sha512"]
     if not target.exists():
         with tempfile.TemporaryDirectory(dir=tools) as folder:
-            bundle = Path(folder) / "download.tgz"
-            if cache:
-                bundle = cache / f"{name}.tgz"
-            else:
+            suffix = "tar.xz" if name == "node" else "tgz"
+            bundle = (cache or Path(folder)) / f"{name}.{suffix}"
+            if not cache:
                 subprocess.run(
                     [
                         "curl",
@@ -94,16 +105,17 @@ def stage(name: str, spec: dict, tools: Path, cache: Path | None) -> Path:
             verify(bundle, spec)
             tmp = Path(folder) / "stage"
             tmp.mkdir(mode=0o755)
-            unpack(bundle, tmp)
+            unpack(bundle, tmp, name)
             (tmp / entry).chmod(0o644 if name == "novnc" else 0o755)
-            if name == "uv":
-                (tmp / "uvx").chmod(0o755)
+            for companion in COMPANIONS.get(name, {}).values():
+                (tmp / companion).chmod(0o755)
             (tmp / ".digest").write_text(digest)
             tmp.rename(target)
     if (target / ".digest").read_text() != digest or not (target / entry).is_file():
         raise ValueError(f"{name} already installed with different contents")
-    if name == "uv" and not (target / "uvx").is_file():
-        raise ValueError("uv installation is missing uvx")
+    for companion in COMPANIONS.get(name, {}).values():
+        if not (target / companion).is_file():
+            raise ValueError(f"{name} installation is missing a companion tool")
     return target / entry
 
 
@@ -122,7 +134,9 @@ def provision(manifest: Path, root: Path, cache: Path | None) -> None:
     links = prepare(manifest, root, cache)
     sdk = root / "opt/agent-os/sdk"
     (sdk / "bin").mkdir(mode=0o755, parents=True, exist_ok=True)
-    links["uvx"] = links["uv"].with_name("uvx")
+    for name, commands in COMPANIONS.items():
+        parent = links[name].parent if name == "uv" else links[name].parent.parent
+        links.update({cmd: parent / path for cmd, path in commands.items()})
     assets = links.pop("novnc").parent.parent
     targets = {sdk / "novnc": assets}
     for name, binary in links.items():
@@ -131,9 +145,16 @@ def provision(manifest: Path, root: Path, cache: Path | None) -> None:
     # Check for conflicts before changing any link. Replaying a previous
     # manifest must also work if power failed halfway through the switch.
     for link in targets:
-        if (link.exists() or link.is_symlink()) and (
-            not link.is_symlink() or not link.readlink().is_relative_to("/opt/agent-os/tools")
-        ):
+        if link.is_symlink():
+            path = link.readlink()
+            if path.is_relative_to("/opt/agent-os/tools") and ".." not in path.parts:
+                continue
+            if (
+                link.name in {"node", "npm", "npx"}
+                and path == Path("/opt/agent-os/sdk/node-26.15.0/bin") / link.name
+            ):
+                continue
+        if link.is_symlink() or link.exists():
             raise ValueError(f"{link.name} already installed outside Agent OS")
     for link, target in targets.items():
         tmp = link.with_name(f".{link.name}.new")

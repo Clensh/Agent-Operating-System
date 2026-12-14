@@ -96,6 +96,10 @@ def validate_providers() -> None:
     if tools:
         for name in ("gh", "git-lfs", "uv", "uvx"):
             commands["/opt/agent-os/sdk/bin/" + name] = tools["uv" if name == "uvx" else name]
+    if "node" in tools:
+        commands["/opt/agent-os/sdk/bin/node"] = tools["node"]
+        for name in ("npm", "npx"):
+            commands["/opt/agent-os/sdk/bin/" + name] = {"version": tools["node"]["npm"]}
     for binary, spec in commands.items():
         version = run_agent(binary, "--version", timeout=20).decode().partition("\n")[0]
         if not re.search(r"(?<![0-9.])" + re.escape(spec["version"]) + r"(?![0-9.])", version):
