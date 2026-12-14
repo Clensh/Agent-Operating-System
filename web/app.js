@@ -15,7 +15,7 @@ const pages = {
 let section = '';
 let data, pick, target;
 let connected = false;
-let lastJobs = 0;
+let lastJobs = null;
 
 function showJob(id) {
   if (section==='jobs') return openJob(id).catch(failure);
@@ -69,9 +69,9 @@ function syncSample(sample) {
   if (section==='system') systemStatus(data);
   record(data);
   if (reconnected) api('history').then(seed).catch(failure);
-  if (reconnected || data.at-lastJobs>=5) {
-    lastJobs=data.at;
-    refreshJobs().catch(failure);
+  if (reconnected || data.jobRevision !== lastJobs) {
+    lastJobs=data.jobRevision;
+    refreshJobs().catch(error=>{ lastJobs = null; failure(error); });
   }
 }
 

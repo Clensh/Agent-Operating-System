@@ -7,9 +7,10 @@ cd "$(dirname "$0")"
 ssh-keygen -lf "$key" >/dev/null
 [[ $(wc -l <"$key") == 1 && $(cut -d' ' -f1 "$key") == ssh-ed25519 ]]
 home=/var/lib/agent-os-connect
-if ! getent group aos-connect >/dev/null; then groupadd --system aos-connect; fi
+source ./accounts
+reserve_identity aos-connect 48170
 if ! id aos-connect >/dev/null 2>&1; then
-    useradd --system --gid aos-connect --no-create-home --home-dir "$home" --shell /bin/sh aos-connect
+    useradd --uid 48170 --gid aos-connect --no-create-home --home-dir "$home" --shell /bin/sh aos-connect
 fi
 [[ $(getent passwd aos-connect | cut -d: -f6) == "$home" ]]
 install -d -m 0755 "$home" "$home/.ssh"
@@ -21,7 +22,8 @@ if ! sshd -t; then
     exit 1
 fi
 effective=$(sshd -T -C user=aos-connect,addr=127.0.0.1,host=localhost)
-grep -qx 'allowtcpforwarding no' <<<"$effective"
+grep -qx 'allowtcpforwarding local' <<<"$effective"
+grep -Fxq 'permitopen [/run/agent-os-link/console.sock]:* [/run/agent-os-link/t3.sock]:*' <<<"$effective"
 grep -qx 'allowstreamlocalforwarding local' <<<"$effective"
 grep -qx 'forcecommand /usr/local/lib/agent-os/grant' <<<"$effective"
 systemctl reload ssh.service

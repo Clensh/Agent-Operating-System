@@ -40,6 +40,15 @@ impl Store {
         Ok(Self(conn))
     }
 
+    /// External worker writes bump data_version. The connection's own
+    /// submissions and cancels are covered by total_changes.
+    pub fn revision(&self) -> Result<u64> {
+        let other: u32 = self
+            .0
+            .query_row("PRAGMA data_version", [], |row| row.get(0))?;
+        Ok(self.0.total_changes().wrapping_add(other as u64))
+    }
+
     /// The request ID and its immutable intent are checked under the same write
     /// lock as admission. Losing an HTTP response cannot double-submit a test.
     pub fn submit(&mut self, req: &Submit) -> Result<Job> {

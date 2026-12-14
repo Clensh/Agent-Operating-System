@@ -62,6 +62,7 @@ fn sample(paths: &Paths, m: crate::system::Metrics) -> Value {
 pub(super) fn start(app: &App, tx: watch::Sender<String>) {
     let paths = app.paths.clone();
     let history = app.history.clone();
+    let database = app.db.clone();
     tokio::spawn(async move {
         let mut sampler = Sampler::default();
         let mut tick = time::interval(Duration::from_secs(1));
@@ -78,6 +79,7 @@ pub(super) fn start(app: &App, tx: watch::Sender<String>) {
                 && now().saturating_sub(last_check) < 15;
             let paths = paths.clone();
             let rows = history.clone();
+            let db = database.clone();
             let Ok((s, mut data)) = tokio::task::spawn_blocking(move || {
                 let m = sampler.measure(&paths.projects);
                 if let Ok(mut points) = rows.lock() {
@@ -91,7 +93,14 @@ pub(super) fn start(app: &App, tx: watch::Sender<String>) {
                             / m.mem_total.max(1) as f64,
                     });
                 }
-                let sample = if idle { Value::Null } else { sample(&paths, m) };
+                let sample = if idle {
+                    Value::Null
+                } else {
+                    let mut sample = sample(&paths, m);
+                    sample["jobRevision"] =
+                        json!(db.lock().ok().and_then(|store| store.revision().ok()));
+                    sample
+                };
                 (sampler, sample)
             })
             .await

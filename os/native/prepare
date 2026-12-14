@@ -12,7 +12,9 @@ if ! [[ -e "$config/owner" ]]; then
         echo 'A user or directory named agent is already present. Refusing to replace it.' >&2
         exit 1
     fi
-    useradd --no-create-home --user-group --home-dir /home/agent --shell /bin/bash agent
+    source ./accounts
+    reserve_identity agent 48171
+    useradd --uid 48171 --gid agent --no-create-home --home-dir /home/agent --shell /bin/bash agent
     id -u agent > "$config/owner"
 fi
 [[ $(id -u agent) = "$(cat "$config/owner")" && $(id -gn agent) == agent ]]

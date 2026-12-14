@@ -36,7 +36,13 @@ pub(super) async fn submit(State(app): State<App>, Json(req): Json<Submit>) -> A
         )
     })?;
     if let Ok(wake) = UnixDatagram::unbound() {
-        let _ = wake.try_send_to(&[1], app.paths.run.join("wakeup.sock"));
+        // A newly registered Tokio socket may not be marked writable yet.
+        // A dropped hint would otherwise delay this job until the fallback scan.
+        let _ = time::timeout(
+            Duration::from_millis(50),
+            wake.send_to(&[1], app.paths.run.join("wakeup.sock")),
+        )
+        .await;
     }
     Ok(Json(json!(job)))
 }

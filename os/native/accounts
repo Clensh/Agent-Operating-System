@@ -1,0 +1,16 @@
+# Host account lookup alone misses numeric IDs inside other workloads.
+# Use dedicated IDs and fail installation if either identity is occupied.
+reserve_identity() {
+    local name=$1 number=$2
+    if id "$name" >/dev/null 2>&1; then
+        [[ $(id -u "$name") == "$number" && $(id -g "$name") == "$number" ]]
+        return
+    fi
+    if getent passwd "$number" >/dev/null || getent group "$number" >/dev/null ||
+       getent group "$name" >/dev/null ||
+       ps -eo uid=,gid= | awk -v n="$number" '$1==n || $2==n {busy=1} END{exit !busy}'; then
+        echo "Identity $number is occupied. No account was adopted." >&2
+        return 1
+    fi
+    groupadd --gid "$number" "$name"
+}

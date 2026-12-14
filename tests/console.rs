@@ -43,10 +43,8 @@ async fn call(
     (code, serde_json::from_slice(&data).unwrap_or_default())
 }
 
-#[tokio::test]
-async fn browser_boundary_blocks_cross_site_calls_and_reused_or_mis_scoped_credentials() {
-    let root = tempfile::tempdir().unwrap();
-    let p = root.path().to_path_buf();
+fn fixture(p: &std::path::Path) -> (Router, String) {
+    let p = p.to_path_buf();
     let paths = Paths {
         home: p.clone(),
         run: p.clone(),
@@ -57,6 +55,50 @@ async fn browser_boundary_blocks_cross_site_calls_and_reused_or_mis_scoped_crede
     let key = vec![42; 48];
     let grant = grant(&key);
     let app = console::router(paths, key, p.clone()).unwrap();
+    (app, grant)
+}
+
+#[tokio::test]
+async fn submission_sends_a_wakeup_after_the_committed_job_is_visible() {
+    use tokio::{
+        net::UnixDatagram,
+        time::{Duration, timeout},
+    };
+    let root = tempfile::tempdir().unwrap();
+    let p = root.path();
+    std::fs::create_dir(p.join("demo")).unwrap();
+    let (app, grant) = fixture(p);
+    let queue = agent_os::jobs::Store::open(&p.join("jobs.db")).unwrap();
+    let before = queue.revision().unwrap();
+    let wake = UnixDatagram::bind(p.join("wakeup.sock")).unwrap();
+    let origin = "http://127.0.0.1:4710";
+    let (_, session) = call(&app, "POST", "/api/claim", &grant, origin, json!({})).await;
+    let id = uuid::Uuid::new_v4().to_string();
+    let request = json!({"id":id,"task":"map","project":"demo"});
+    let (code, _) = call(
+        &app,
+        "POST",
+        "/api/jobs",
+        session["key"].as_str().unwrap(),
+        origin,
+        request,
+    )
+    .await;
+    assert_eq!(code, 200);
+    let mut buffer = [0; 1];
+    timeout(Duration::from_secs(1), wake.recv(&mut buffer))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_ne!(before, queue.revision().unwrap());
+    assert_eq!(queue.get(&id).unwrap().unwrap().state, "queued");
+}
+
+#[tokio::test]
+async fn browser_boundary_blocks_cross_site_calls_and_reused_or_mis_scoped_credentials() {
+    let root = tempfile::tempdir().unwrap();
+    let p = root.path().to_path_buf();
+    let (app, grant) = fixture(&p);
     let origin = "http://127.0.0.1:4710";
     assert_eq!(
         call(
