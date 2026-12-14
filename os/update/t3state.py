@@ -9,7 +9,30 @@ import shutil
 import stat
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
+
+RESERVE = 768 * 1024**2
+
+
+def clone_policy(source: Path) -> str:
+    """Keep enough space for a worst-case fallback copy of the profile."""
+    budget = shutil.disk_usage(source).free - RESERVE
+    if budget <= 0:
+        raise OSError("insufficient free space for T3 checkpoint")
+    # T3 can store databases with Btrfs NOCOW. Their contents need a real
+    # copy when a clone into a regular directory would return EINVAL.
+    for folder, dirs, files in os.walk(source, onerror=raise_error):
+        budget -= 4096 * (1 + len(dirs) + len(files))
+        for name in files:
+            budget -= (Path(folder) / name).lstat().st_size
+            if budget <= 0:
+                return "always"
+    return "auto" if budget > 0 else "always"
+
+
+def raise_error(error: OSError) -> None:
+    raise error
 
 
 def directory(path: Path) -> bool:
@@ -30,14 +53,23 @@ def checkpoint(home: Path, sequence: int, action: str) -> None:
     if action == "save":
         if any(directory(p) for p in (saved, failed, temp)) or not directory(base):
             raise ValueError("cannot safely checkpoint T3")
-        # Require a same-filesystem clone to avoid doubling a large profile.
-        subprocess.run(
-            ["/bin/cp", "--archive", "--reflink=always", "--no-target-directory", base, temp],
-            timeout=100,
-            check=True,
-        )
-        temp.chmod(0o700)
-        temp.rename(saved)
+        policy = clone_policy(base)
+        with tempfile.TemporaryDirectory(prefix=temp.name + "-", dir=home) as work:
+            target = Path(work) / "profile"
+            subprocess.run(
+                [
+                    "/bin/cp",
+                    "--archive",
+                    f"--reflink={policy}",
+                    "--no-target-directory",
+                    base,
+                    target,
+                ],
+                timeout=100,
+                check=True,
+            )
+            target.chmod(0o700)
+            target.rename(saved)
     elif action == "restore":
         if directory(saved):
             if directory(base):

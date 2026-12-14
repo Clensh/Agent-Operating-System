@@ -6,6 +6,7 @@ import argparse
 import concurrent.futures
 import json
 import os
+import re
 import shutil
 import sys
 import tempfile
@@ -41,14 +42,36 @@ def stage(name: str, spec: dict, tools: Path, cache: Path | None, offline: bool)
     return target / entry
 
 
-def prepare(
-    manifest: Path, root: Path, cache: Path | None = None, *, offline=False
-) -> dict[str, Path]:
+def tools_for(manifest: Path) -> dict[str, dict]:
+    # Older update managers compare providers.json byte for byte to decide
+    # whether the user profile needs a migration checkpoint. Keep the hashes
+    # of extracted files separate from the identity of the providers.
     specs = json.loads(manifest.read_bytes())
     support = json.loads((manifest.parent / "runtime/tools.json").read_bytes())
     if set(specs) != PROVIDERS or set(support) != SUPPORT:
         raise ValueError("unexpected tool set")
     specs.update(support)
+    trees = json.loads((manifest.parent / "runtime/trees.json").read_bytes())
+    if trees.keys() != specs.keys():
+        raise ValueError("incomplete tool integrity manifest")
+    for name, spec in specs.items():
+        tree = trees[name]
+        if (
+            set(tree) != {"version", "tree_sha256", "staging_bytes"}
+            or tree["version"] != spec["version"]
+            or not re.fullmatch(r"[a-f0-9]{64}", tree["tree_sha256"])
+            or type(tree["staging_bytes"]) is not int
+            or tree["staging_bytes"] <= 0
+        ):
+            raise ValueError(f"{name} has inconsistent tool integrity metadata")
+        spec.update(tree)
+    return specs
+
+
+def prepare(
+    manifest: Path, root: Path, cache: Path | None = None, *, offline=False
+) -> dict[str, Path]:
+    specs = tools_for(manifest)
     tools = root / "opt/agent-os/tools"
     tools.mkdir(mode=0o755, parents=True, exist_ok=True)
     if root == Path("/") and not offline:

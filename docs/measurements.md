@@ -17,7 +17,7 @@ Broad searches can reuse a matching prefix across adjacent names. A separate 16-
 
 With 10,000 files on disk, the 0.4 first map took 15.342 ms and warm maps took 0.089 ms at p50. Four independent symbol scans took 210.104 ms. One grouped trace took 46.362 ms on the same build. These calls include JSON and local transport, excluding a hosted agent turn.
 
-The fast suite runs 47 Rust and 31 Python tests on the Mac and VPS. Separate commissioning checks exercised all 18 MCP tools through a temporary Codex app server, all 15 language runners on offline fixture projects, and language server inspection in eight languages. SourceKit returned hover and a definition but no references on a cold Swift fixture. Inspect partial results before editing. The full compiler tests are deliberately separate from the fast loop. A cold Zig build in a disposable home took about 142 seconds.
+The fast suite runs 47 Rust and 32 Python tests on the Mac and VPS. Separate commissioning checks exercised all 18 MCP tools through a temporary Codex app server, all 15 language runners on offline fixture projects, and language server inspection in eight languages. SourceKit returned hover and a definition but no references on a cold Swift fixture. Inspect partial results before editing. The full compiler tests are deliberately separate from the fast loop. A cold Zig build in a disposable home took about 142 seconds.
 
 ```sh
 python3 scripts/check-codex /usr/local/bin/aos

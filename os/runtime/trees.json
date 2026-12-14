@@ -1,0 +1,72 @@
+{
+  "t3": {
+    "version": "0.1.16",
+    "tree_sha256": "5b67817ad5586ffecbafb2a452ac48d0f2effc8f3d4bdfa38b58240eca02cfe1",
+    "staging_bytes": 757548409
+  },
+  "codex": {
+    "version": "0.177.4",
+    "tree_sha256": "bcd41600b8da8d82f9116a4f7ac2ad1ee4b9350b79e43000cc80d8f330a9c71d",
+    "staging_bytes": 576277510
+  },
+  "claude": {
+    "version": "2.1.346",
+    "tree_sha256": "134dca906efaf0a0a5b384bf9580028480b008711913946f2231643d5cc8cf51",
+    "staging_bytes": 460665495
+  },
+  "gh": {
+    "version": "2.107.0",
+    "tree_sha256": "b996e49b1cb30a5d5308bb1a3123ee0f6b7501cf5ad7aa1c6a793d3f9740cc45",
+    "staging_bytes": 58332268
+  },
+  "git-lfs": {
+    "version": "3.8.1",
+    "tree_sha256": "988b31069af8e968dfc07d0bd8b93ab0bed52d2951b377f6437de3bd959b4c81",
+    "staging_bytes": 21806999
+  },
+  "uv": {
+    "version": "0.13.15",
+    "tree_sha256": "10fc9dbccb7f17b942421b5f070a06b39d1b879d89ca5d0ad33a0fc3dcba99e6",
+    "staging_bytes": 57878819
+  },
+  "novnc": {
+    "version": "1.7.0",
+    "tree_sha256": "cf49d50c597d16ada682451f8f14f72d2c5f4d618f7e635f16cbf4e6a363ed58",
+    "staging_bytes": 1109666
+  },
+  "node": {
+    "version": "26.15.0",
+    "tree_sha256": "5f6247bc60c51395a0822d7e8b576c1dac3f2651f23dd25fea07a43d7cb93ab4",
+    "staging_bytes": 285913875
+  },
+  "pnpm": {
+    "version": "12.29.0",
+    "tree_sha256": "7cb04c20dffc5a86702bfc91998f754cc1dbae1246d7f815c3d4288a6eb0a21d",
+    "staging_bytes": 90792794
+  },
+  "yarn": {
+    "version": "4.19.0",
+    "tree_sha256": "13162a645bfc297a476ead4229cf3c96cbe7a12abe332777319190cf5d65543a",
+    "staging_bytes": 5043564
+  },
+  "tsc": {
+    "version": "7.0.2",
+    "tree_sha256": "9761201ae1f4cb565317e04da23028e0169059b24a1f4d469e451fac7f774f9a",
+    "staging_bytes": 38090548
+  },
+  "swift": {
+    "version": "6.4.3",
+    "tree_sha256": "3af3186616ddc446b1de32d5d0778e5c5b9ff1bcc59eb2a1fe724723d95b9038",
+    "staging_bytes": 4847149797
+  },
+  "zig": {
+    "version": "0.17.1",
+    "tree_sha256": "35e31c9a178df9efaf940dac972aef055ae7eab6e6dcc949aa21afae4dc21f5b",
+    "staging_bytes": 516982513
+  },
+  "esbuild": {
+    "version": "0.28.2",
+    "tree_sha256": "982f511b190781480297ee10d5186ffc82c63f587e570ad297f93115a20fa4c7",
+    "staging_bytes": 16190842
+  }
+}

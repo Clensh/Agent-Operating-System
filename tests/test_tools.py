@@ -24,6 +24,8 @@ class WorkspaceTools(unittest.TestCase):
         self.sdk = self.root / "opt/agent-os/sdk"
         self.manifest = self.cache / "providers.json"
         self.support = self.cache / "runtime/tools.json"
+        self.trees = self.support.with_name("trees.json")
+        trees = {}
         for folder in ("usr/local/bin", "etc/agent-os"):
             (self.root / folder).mkdir(parents=True)
         self.support.parent.mkdir()
@@ -45,10 +47,13 @@ class WorkspaceTools(unittest.TestCase):
                     "sha256": hashlib.sha256(archive.read_bytes()).hexdigest(),
                 }
                 with tempfile.TemporaryDirectory() as work:
-                    pins[name]["tree_sha256"] = sdk_bundle.extract(
-                        name, pins[name], Path(work), self.cache
-                    )
+                    trees[name] = {
+                        "version": "1.0.0",
+                        "tree_sha256": sdk_bundle.extract(name, pins[name], Path(work), self.cache),
+                        "staging_bytes": 4096,
+                    }
             file.write_text(json.dumps(pins))
+        self.trees.write_text(json.dumps(trees))
 
     def test_node_archive_never_extracts_links_into_the_installation(self):
         archive = self.cache / "node.tar.xz"
@@ -151,11 +156,18 @@ class WorkspaceTools(unittest.TestCase):
         pins = json.loads(old)
         pins["uv"]["version"] = "1.0.1"
         self.support.write_text(json.dumps(pins))
+        with self.assertRaisesRegex(ValueError, "inconsistent tool integrity metadata"):
+            providers.provision(self.manifest, self.root, self.cache)
+        old_trees = self.trees.read_bytes()
+        trees = json.loads(old_trees)
+        trees["uv"]["version"] = "1.0.1"
+        self.trees.write_text(json.dumps(trees))
         providers.provision(self.manifest, self.root, self.cache)
         self.assertEqual(
             (self.sdk / "bin/uvx").readlink(), Path("/opt/agent-os/tools/uv-1.0.1/uvx")
         )
         self.support.write_bytes(old)
+        self.trees.write_bytes(old_trees)
         providers.provision(self.manifest, self.root, None)
         self.assertEqual((self.sdk / "bin/uv").readlink(), Path("/opt/agent-os/tools/uv-1.0.0/uv"))
         self.assertEqual(

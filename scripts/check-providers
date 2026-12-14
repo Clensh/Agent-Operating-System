@@ -158,9 +158,6 @@ def main():
             if name == "swift":
                 # The Swift release index publishes a detached PGP signature.
                 current["sha256"] = pin["sha256"]
-            for key in ("tree_sha256", "staging_bytes"):
-                if key in pin:
-                    current[key] = pin[key]
         elif new > old and name in ("swift", "zig") and args.candidate:
             compilers.authenticate(name, current)
         if new < old or (new == old and pin != current):
