@@ -2,6 +2,16 @@
 
 Agent OS runs on Ubuntu 24.04 LTS. The useful comparison is how quickly a specific job finishes on the same machine. Agent OS can schedule independent work, shorten a dependency chain's idle time, share file reads and move a build into review time. It cannot change a provider's response time or the CPU's peak throughput.
 
+## Agent OS 0.7.2 execution and feedback
+
+On two vCPUs, all 173 tests took **3.75 s directly, 2.89 s in a fixed pool and 1.79 s with adaptive grouping and RAM scratch**. The last strategy used 25.2% less CPU time than direct execution. Compilation was outside the timed interval. With RAM scratch, 0.7.2 beat 0.7.1 in eight of twelve rounds. With disk-backed temporary data, 0.7.1 won eight of twelve. Adaptive scheduling alone split the wins evenly with the fixed pool on disk.
+
+Separate one-core measurements found that 30 of 173 individual tests took at most half the time when changing the build and temporary storage. Only one Rust test halved its time with storage held equal. The [full results](benchmarks/0.7.2.md) include [per-test timings](benchmarks/0.7.1-cases.csv), CPU trade-offs, checks for regressions and a busy Mac where fixed concurrency won.
+
+On a busy CPU, 140 of 160 hashing loops finished in half the time or less with 0.7.2. The median time for the whole batch dropped by only 2.5%. On a quiet CPU, the hashing time barely changed. In a separate [file test](benchmarks/0.7.2.md#file-work-in-17-programs), switching disposable files from disk to RAM cut both elapsed and CPU time by at least half for 12 of 17 programs in two independent runs. Tests that check persistence still need real storage.
+
+The worker now starts queued work sooner after process slots become available. In eight trials the median delay fell from 7.07 s to 0.28 s. The live console returned an ordinary 4 KiB log in 0.31 ms against 1.72 ms previously over a local socket. These are separate from the test execution figures.
+
 ## Agent OS 0.7.1 test execution
 
 On this two-vCPU VPS, **173 project tests took 1.75 s** through Agent OS with private RAM storage. Direct execution took **3.65 s**, and two fixed workers took **2.72 s**. Median CPU time fell by 18.5% against direct execution. Giving all runners RAM storage narrowed the difference to **2.03 s** with a fixed pool and **1.90 s** with private scratch. Compilation is outside these intervals. Every strategy ran the same named checks.

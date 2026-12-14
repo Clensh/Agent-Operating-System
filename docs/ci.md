@@ -18,6 +18,8 @@ When **all temporary data is disposable**, `aos ci init --scratch-mib 64` adds a
 
 In a Git checkout directly under `~/Projects`, run `aos check ci` to queue a complete, fingerprinted run. Follow it with `aos wait UUID 120` or open **Jobs**. The console shows live step and group progress, timings, artifact reuse, sampled resource use and a private tail of recent command output. When a group fails, the console and Mac client show its name as soon as the worker reports the first failure. Successful multi-group suites show the slowest group. Logs can contain sensitive data. Keep secrets out of command output. Final output prioritizes failures. **Projects → CI pipeline** previews the schedule before submission. The `ci_plan` MCP tool gives Codex and Claude the same read-only preview.
 
+A queued check can wait for memory, process slots, disk space or lower storage pressure. Check `aos jobs` and the `restriction` field in `aos resources` before resubmitting. When a resource limit is the only thing holding the queue and no jobs are running, the worker rechecks after 125 ms and backs off to once per second. It keeps the original job and input fingerprint. The [capacity test](benchmarks/0.7.2.md#worker-and-console-changes-in-072) measures recovery after a temporary limit clears.
+
 ### From the Mac
 
 Use the private [SSH profile](operations.md). The following commands are independent.
@@ -121,7 +123,7 @@ The private cache lives in `$XDG_CACHE_HOME/agent-os/ci-v1` or `~/.cache/agent-o
 
 ## GitHub Actions
 
-The [composite action](../action.yml) runs on the runner selected by the workflow. A minimal step after checkout is `uses: Clensh/Agent-Operating-System@v0.7.1`. Pin the reviewed release commit for a fixed production workflow. Install the project's toolchains and dependencies first. The action accepts an explicit `binary` path or uses `aos` on PATH. With neither, an x86-64 Linux runner with Python 3.12+, curl and OpenSSH can download the corresponding signed bundle into temporary storage. The action checks the signature, version, expiry, archive digest and a full SHA action ref when supplied. If signed metadata has expired, update the pin or supply a verified binary.
+The [composite action](../action.yml) runs on the runner selected by the workflow. A minimal step after checkout is `uses: Clensh/Agent-Operating-System@v0.7.2`. Pin the reviewed release commit for a fixed production workflow. Install the project's toolchains and dependencies first. The action accepts an explicit `binary` path or uses `aos` on PATH. With neither, an x86-64 Linux runner with Python 3.12+, curl and OpenSSH can download the corresponding signed bundle into temporary storage. The action checks the signature, version, expiry, archive digest and a full SHA action ref when supplied. If signed metadata has expired, update the pin or supply a verified binary.
 
 The optional `base` input needs the relevant Git history. Leave it empty for a complete run. The [repository workflow](../.github/workflows/check.yml) builds this checkout's engine on a GitHub-hosted runner and exercises [its own pipeline](../.aos/ci.json) with read-only repository permissions. Keep untrusted contributions on disposable runners. See [GitHub's self-hosted runner guidance](https://docs.github.com/en/actions/reference/security/secure-use#hardening-for-self-hosted-runners). No public webhook or persistent GitHub Actions runner is required on the workstation.
 

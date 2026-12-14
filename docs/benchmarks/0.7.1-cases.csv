@@ -1,0 +1,174 @@
+group,test,rounds,default_disk_median_ms,default_disk_max_ms,default_disk_cpu_median_ms,current_disk_median_ms,current_disk_max_ms,current_disk_cpu_median_ms,default_ram_median_ms,default_ram_max_ms,default_ram_cpu_median_ms,current_ram_median_ms,current_ram_max_ms,current_ram_cpu_median_ms,median_speedup,wins_wall,wins_cpu
+lib.agent_os,command::capture::tests::burst_capture_keeps_exact_ends_and_drains_every_byte,12,24.926,35.21,24.503,24.0625,37.547,23.5255,24.383,35.794,23.996,25.0945,36.496,24.728,0.9933,7,7
+lib.agent_os,command::capture::tests::discovery_requires_complete_utf8_within_the_limit,12,4.5485,5.944,4.1285,4.3585,5.673,4.013,4.418,6.1,4.0255,4.658,5.685,4.322,0.9765,4,4
+lib.agent_os,command::usage::tests::only_charge_the_command_and_its_reaped_descendants,12,1.758,2.221,1.4845,1.868,2.122,1.556,1.58,2.768,1.3675,1.6185,2.692,1.3745,1.0862,4,6
+lib.agent_os,console::auth::tests::restricts_a_grant_to_its_purpose_issuer_and_lifetime,12,1.8495,2.447,1.6175,1.776,2.204,1.52,1.9475,2.89,1.6715,1.8395,2.55,1.5715,1.0054,6,7
+lib.agent_os,jobs::checks::tests::catalog_ids_round_trip_through_durable_history,12,1.6775,2.031,1.4095,1.588,2.08,1.328,1.7515,1.948,1.486,1.5945,3.744,1.33,1.0521,9,8
+lib.agent_os,jobs::detection::tests::root_test_discovery_matches_runner_conventions_and_ignores_fake_files,12,2.0425,2.666,1.7975,2.115,2.458,1.833,1.838,2.348,1.6205,1.792,2.374,1.547,1.1398,12,12
+lib.agent_os,jobs::no_tests::tests::no_tests_in_one_package_does_not_invalidate_other_suites,12,1.597,2.42,1.357,1.57,2.539,1.331,1.757,2.496,1.4845,1.6155,2.771,1.3715,0.9885,6,5
+lib.agent_os,jobs::no_tests::tests::zig_requires_a_fresh_execution_even_with_a_cached_compiler,12,1.6935,2.432,1.439,1.672,2.398,1.405,1.6775,2.502,1.443,1.7415,2.398,1.47,0.9724,5,4
+lib.agent_os,jobs::runner::tests::shared_worker_spreads_slots_across_projects_and_makes_room_for_the_next_pipeline,12,56.45,61.492,19.6255,55.624,68.326,18.848,12.7515,18.253,12.3235,12.8045,17.955,12.3945,4.4086,12,12
+lib.agent_os,project::edit::rejected_edit_releases_its_lock_even_if_a_child_inherited_the_descriptor,12,2.5005,4.307,2.1005,2.5085,3.84,2.064,2.4345,3.92,2.0305,2.2995,3.942,1.9285,1.0874,6,7
+lib.agent_os,project::edit::stage::tests::later_conflict_restores_first_inode_and_leaves_the_writers_bytes,12,22.354,26.706,11.638,20.8575,32.992,10.7215,8.881,11.306,8.364,8.127,13.406,7.6725,2.7506,12,12
+lib.agent_os,project::edit::stage::tests::refuse_rollback_over_an_uncooperative_writer_and_retain_original,12,15.3975,19.768,10.4485,15.002,20.615,10.2585,8.307,13.555,7.815,8.673,11.256,8.1505,1.7753,12,11
+lib.agent_os,project::git::listing::tests::split_records_filter_sparse_and_private_names_across_all_boundaries,12,2.765,3.781,2.4095,2.7325,3.904,2.344,2.814,4.383,2.4215,2.616,4.004,2.284,1.057,9,9
+lib.agent_os,project::git::tests::rename_consumes_old_name_and_unmerged_is_counted_once,12,2.1985,3.473,1.8665,2.146,3.267,1.8025,2.2775,3.187,1.956,2.2515,2.945,1.9285,0.9765,7,7
+lib.agent_os,project::names::tests::dense_siblings_match_reference_ranking_across_nested_and_repeated_prefixes,12,10.3735,12.953,9.977,8.187,10.315,7.7715,10.0225,14.073,9.624,8.0715,11.375,7.5855,1.2852,12,12
+lib.agent_os,project::names::tests::exact_names_win_even_when_the_first_hits_are_folders,12,2.5855,3.537,2.2135,2.5755,3.531,2.2075,2.5055,3.979,2.1565,2.5285,3.416,2.1725,1.0225,7,7
+lib.agent_os,project::process::tests::excessive_and_stalled_output_cannot_occupy_a_reader,12,68.667,71.49,7.8155,68.5645,71.303,7.489,68.549,70.145,8.087,67.578,69.867,6.9745,1.0161,9,7
+lib.agent_os,project::scan::reader::tests::short_blocks_binary_and_early_stop_stay_in_order,12,34.6805,44.144,34.172,30.4225,54.625,29.912,32.444,45.343,31.91,28.61,39.9,27.099,1.2122,10,11
+lib.agent_os,project::vcs::tests::adjacent_paths_keep_the_full_visibility_policy,12,2.7575,3.717,2.3565,2.9955,4.33,2.5805,2.932,4.544,2.514,2.8295,4.372,2.469,0.9746,3,3
+lib.agent_os,run::admission::tests::backfill_small_steps_and_recheck_spare_memory,12,3.3515,4.475,2.953,2.9505,4.525,2.591,3.1845,4.92,2.8285,3.1385,4.197,2.7625,1.0679,9,8
+lib.agent_os,run::admission::tests::ci_uses_the_fractional_tail_without_changing_explicit_reservations,12,3.056,4.095,2.6145,2.8845,3.914,2.5755,2.8255,3.963,2.4735,3.044,4.906,2.6955,1.0039,6,5
+lib.agent_os,run::admission::tests::combine_thread_reservations_and_share_new_headroom_once,12,3.066,3.85,2.6925,2.79,3.972,2.4595,2.935,3.749,2.609,3.0765,4.012,2.719,0.9966,5,5
+lib.agent_os,run::admission::tests::explicit_io_reservations_fill_fractional_cpu_without_displacing_a_build,12,2.8965,4.564,2.556,3.033,4.584,2.668,3.1125,3.806,2.7375,2.7615,3.924,2.4705,1.0489,5,5
+lib.agent_os,run::admission::tests::new_work_recovers_after_a_stall_without_exceeding_the_initial_budget,12,3.2415,4.381,2.7985,3.1655,4.602,2.7085,2.9815,4.698,2.615,3.011,4.255,2.604,1.0766,6,8
+lib.agent_os,run::ci::log::tests::large_streams_coalesce_retry_and_keep_only_the_final_window,12,2.1815,3.124,1.864,2.4105,3.221,2.035,2.4225,3.132,2.0325,2.301,2.918,1.928,0.9481,5,5
+lib.agent_os,run::ci::priority::tests::small_known_tail_can_wait_but_memory_and_explicit_claims_take_priority,12,8.8955,11.418,8.4535,7.79,11.526,7.41,7.1675,10.706,6.7025,7.322,9.942,6.9105,1.2149,12,11
+lib.agent_os,run::ci::scratch::tests::admissions_count_live_requests_and_yield_under_pressure,12,3.153,3.755,2.738,2.9785,4.293,2.606,3.195,4.806,2.7335,3.329,4.435,2.793,0.9471,6,6
+lib.agent_os,run::ci::suite::fixture::seed_file::tests::preserve_unwritten_regions_partial_pages_and_independent_writes,12,6.8205,9.239,6.3775,6.8495,9.089,6.3805,5.1235,6.537,4.662,5.233,7.241,4.771,1.3034,12,12
+lib.agent_os,run::ci::suite::fixture::zeros::tests::sample_never_hides_an_unsampled_byte_or_a_partial_tail,12,8.6095,11.074,8.1345,8.3235,12.592,7.8425,7.6905,10.181,7.2155,7.3115,9.296,6.8275,1.1775,11,11
+lib.agent_os,run::ci::suite::lanes::tests::only_a_full_pool_with_measured_slack_lends_slots,12,2.102,3.487,1.759,2.214,2.764,1.8315,2.085,3.49,1.751,2.137,3.479,1.771,0.9836,7,7
+lib.agent_os,run::ci::suite::ready::tests::a_single_class_or_fixed_pool_preserves_the_original_order,12,2.0935,3.134,1.7345,2.1175,3.341,1.7665,2.038,3.182,1.7355,2.1375,3.3,1.7865,0.9794,5,6
+lib.agent_os,run::ci::suite::ready::tests::lend_only_to_distinct_complementary_groups_and_revoke_stale_hints,12,2.063,2.935,1.7465,2.0585,2.985,1.7555,2.2095,3.602,1.8385,2.05,3.049,1.739,1.0063,4,6
+lib.agent_os,run::ci::suite::results::tests::read_native_final_summaries_and_reject_missing_counts,12,2.214,3.264,1.898,2.1955,3.217,1.8385,2.1225,3.25,1.7955,2.087,3.476,1.745,1.0609,5,5
+lib.agent_os,run::ci::suite::slots::tests::a_busy_graph_can_wake_a_suite_before_any_of_its_groups_finish,12,2.5645,3.32,2.2275,2.5165,3.698,2.189,2.5465,3.441,2.1995,2.696,3.372,2.2915,0.9512,3,2
+lib.agent_os,run::ci::suite::slots::tests::peer_exit_wakes_a_cpu_limited_suite_without_a_permit_wait,12,2.687,4.505,2.2965,2.823,3.369,2.3705,2.5335,3.741,2.1695,2.574,4.464,2.2135,1.0439,8,4
+lib.agent_os,system::budget::tests::budgets_follow_nested_caps_and_pressure_without_disabling_one_light_task,12,2.1895,2.776,1.8495,2.3025,2.971,1.9345,2.249,3.566,1.897,2.2555,3.524,1.892,0.9707,5,3
+lib.agent_os,system::capacity::stalls::tests::only_a_consistent_recent_sample_can_relax_the_disk_cap,12,2.21,2.966,1.8715,2.3085,2.804,1.9405,2.235,2.89,1.867,2.0375,3.199,1.7475,1.0847,8,8
+lib.agent_os,system::capacity::tests::intersect_parent_and_leaf_quotas_without_trusting_path_traversal,12,3.686,5.079,3.2735,3.4135,4.853,3.04,3.119,5.179,2.7065,2.951,5.134,2.573,1.2491,11,11
+lib.agent_os,system::capacity::tests::reserve_dirty_shared_and_mapped_data_but_reuse_clean_cache,12,3.56,4.614,2.795,3.5555,4.884,2.869,2.7325,3.995,2.3135,2.7675,4.188,2.3615,1.2864,12,12
+lib.agent_os,system::github::checkout::tests::only_a_github_pair_and_a_local_component_are_accepted,12,2.351,4.013,1.984,2.4255,3.5,2.0355,2.277,3.683,1.915,2.2695,2.853,1.9115,1.0359,7,8
+lib.agent_os,system::github::tests::device_login_forwards_only_a_valid_code_and_registers_https_once,12,36.8905,48.536,36.375,38.3585,49.091,37.782,36.4265,51.875,35.818,37.591,49.879,37.1535,0.9814,5,4
+lib.agent_os,system::metrics::tests::admission_reserves_space_for_the_host_and_interactive_work,12,2.0825,3.386,1.748,2.162,3.365,1.8115,2.077,3.621,1.767,2.1595,3.409,1.818,0.9643,5,5
+lib.agent_os,system::metrics::tests::cpu_deltas_exclude_duplicate_guest_and_handle_resets,12,2.2405,3.025,1.9325,2.2745,2.913,1.9385,2.2435,2.767,1.913,2.245,3.243,1.9125,0.998,5,5
+lib.agent_os,system::resources::ci::tests::uses_job_delta_and_sampled_anonymous_memory_instead_of_lifetime_totals,12,3.6485,5.216,2.6315,3.69,5.483,2.477,2.3205,3.621,2.0045,2.4925,3.644,2.1325,1.4638,12,11
+lib.agent_os,system::resources::cpu::tests::normalize_to_quota_and_suppress_loans_on_throttle_or_counter_reset,12,2.1785,2.968,1.848,2.1525,2.865,1.8135,2.0105,2.964,1.7055,2.13,2.998,1.801,1.0228,3,3
+lib.agent_os,system::resources::tests::cpu_share_scales_by_cores_and_discards_restarts_and_stale_samples,12,1.9745,2.781,1.687,2.0165,2.372,1.7095,1.987,2.855,1.676,1.986,2.457,1.6925,0.9942,9,9
+python,test_a_login_during_a_slow_disk_flush_cancels_the_reboot_and_reopens_the_gate (test_maintenance.Maintenance.test_a_login_during_a_slow_disk_flush_cancels_the_reboot_and_reopens_the_gate),12,18.9625,25.167,5.342,,,,,,,3.484,5.615,3.473,5.4427,12,10
+python,test_a_missing_required_tool_forces_provisioning_on_an_unchanged_runtime (test_maintenance.Maintenance.test_a_missing_required_tool_forces_provisioning_on_an_unchanged_runtime),12,19.775,31.638,9.065,,,,,,,6.2105,9.783,6.2175,3.1841,12,10
+python,test_archive_cannot_escape_or_replace_an_entry (test_updates.Updates.test_archive_cannot_escape_or_replace_an_entry),12,8.257,11.524,8.193,,,,,,,6.8595,10.028,6.166,1.2037,7,8
+python,test_bad_archive_and_unmanaged_link_never_switch_working_tools (test_tools.WorkspaceTools.test_bad_archive_and_unmanaged_link_never_switch_working_tools),12,61.1525,94.9,60.9715,,,,,,,43.4245,66.615,43.345,1.4082,10,10
+python,test_bad_framing_fails_before_large_reads (test_language.Language.test_bad_framing_fails_before_large_reads),12,0.201,0.324,0.207,,,,,,,0.219,0.336,0.225,0.9178,6,5
+python,test_boot_consumes_old_gate_without_a_recursive_service_start (test_maintenance.Maintenance.test_boot_consumes_old_gate_without_a_recursive_service_start),12,7.5905,10.779,2.6905,,,,,,,1.452,2.731,1.456,5.2276,12,10
+python,test_cached_signature_still_checks_signers_and_expiration (test_channel.Channel.test_cached_signature_still_checks_signers_and_expiration),12,132.9075,193.884,108.644,,,,,,,113.452,141.49,103.9745,1.1715,8,7
+python,test_channel_outage_does_not_block_independent_package_maintenance (test_channel.Channel.test_channel_outage_does_not_block_independent_package_maintenance),12,11.407,13.25,4.0725,,,,,,,2.7575,3.601,2.765,4.1367,12,11
+python,test_corrupt_or_missing_prepared_files_block_an_offline_switch (test_tools.WorkspaceTools.test_corrupt_or_missing_prepared_files_block_an_offline_switch),12,86.35,125.599,86.129,,,,,,,62.111,94.321,61.954,1.3903,8,8
+python,test_daily_upgrades_require_idle_and_reopen_the_gate_on_failure (test_packages.Packages.test_daily_upgrades_require_idle_and_reopen_the_gate_on_failure),12,51.509,59.68,15.5915,,,,,,,8.4755,11.049,8.3885,6.0774,12,12
+python,test_existing_layout_or_symlink_suppresses_migration (test_desktop.Desktop.test_existing_layout_or_symlink_suppresses_migration),12,1.6015,2.465,1.6085,,,,,,,1.0925,1.657,1.0985,1.4659,7,7
+python,test_expired_slot_releases_admission_preserving_the_rollback_floor (test_maintenance.Maintenance.test_expired_slot_releases_admission_preserving_the_rollback_floor),12,35.0065,56.371,8.032,,,,,,,4.1835,6.153,4.188,8.3678,12,12
+python,test_external_link_targets_are_excluded (test_language.Language.test_external_link_targets_are_excluded),12,0.651,1.389,0.6555,,,,,,,0.7165,1.08,0.7215,0.9086,6,6
+python,test_failed_inventory_read_keeps_a_verified_release_bootable_and_retries (test_maintenance.Maintenance.test_failed_inventory_read_keeps_a_verified_release_bootable_and_retries),12,33.0175,48.113,11.818,,,,,,,6.2715,8.498,6.2755,5.2647,12,11
+python,test_failed_upgrade_in_ci_mode_keeps_agent_entry_points_closed (test_packages.Packages.test_failed_upgrade_in_ci_mode_keeps_agent_entry_points_closed),12,52.346,65.839,16.4515,,,,,,,8.964,11.851,8.9715,5.8396,12,12
+python,test_file_highlights_are_bound_to_the_open_document (test_language.Language.test_file_highlights_are_bound_to_the_open_document),12,0.3625,0.701,0.367,,,,,,,0.468,0.546,0.4735,0.7746,5,5
+python,test_first_boot_only_installs_selected_gates_and_rejects_bad_markers (test_modes.ModeTests.test_first_boot_only_installs_selected_gates_and_rejects_bad_markers),12,25.833,36.774,7.1745,,,,,,,3.273,4.936,3.2795,7.8928,12,12
+python,test_first_boot_wires_launchers_and_preserves_personal_settings (test_desktop.Desktop.test_first_boot_wires_launchers_and_preserves_personal_settings),12,6.455,11.974,6.4615,,,,,,,5.327,6.985,5.3335,1.2118,7,7
+python,test_idle_classification_binds_older_workers_to_their_service (test_slots.Slots.test_idle_classification_binds_older_workers_to_their_service),12,0.677,0.878,0.684,,,,,,,0.47,0.663,0.475,1.4404,9,9
+python,test_idle_time_must_be_continuous_across_both_windows (test_updates.Updates.test_idle_time_must_be_continuous_across_both_windows),12,0.0845,0.119,0.09,,,,,,,0.0885,0.11,0.09,0.9548,6,7
+python,test_interrupted_reboot_recovers_even_if_the_public_drain_flag_was_lost (test_maintenance.Maintenance.test_interrupted_reboot_recovers_even_if_the_public_drain_flag_was_lost),12,16.0215,26.223,5.83,,,,,,,2.697,4.342,2.7025,5.9405,12,11
+python,test_interrupted_worker_switch_rolls_back_before_boot_and_does_not_repeat (test_recovery.Recovery.test_interrupted_worker_switch_rolls_back_before_boot_and_does_not_repeat),12,25.3925,29.547,5.7765,,,,,,,2.8565,3.077,2.882,8.8894,12,12
+python,test_node_archive_never_extracts_links_into_the_installation (test_tools.WorkspaceTools.test_node_archive_never_extracts_links_into_the_installation),12,6.2355,8.08,6.153,,,,,,,4.977,6.127,4.8745,1.2529,11,11
+python,test_only_complete_nonremoving_transactions_from_trusted_ubuntu (test_packages.Packages.test_only_complete_nonremoving_transactions_from_trusted_ubuntu),12,0.8985,1.158,0.906,,,,,,,0.6285,0.762,0.6335,1.4296,11,11
+python,test_only_empty_owned_files_schedule_a_rate_limited_check (test_channel.Channel.test_only_empty_owned_files_schedule_a_rate_limited_check),12,7.331,10.273,3.324,,,,,,,2.2465,3.279,2.251,3.2633,12,9
+python,test_operator_import_exposes_only_the_bytes_that_were_verified (test_updates.Updates.test_operator_import_exposes_only_the_bytes_that_were_verified),12,3.7785,4.708,3.683,,,,,,,2.4755,3.312,2.4335,1.5264,10,9
+python,test_periodic_check_does_not_hold_a_draining_machine_behind_the_network (test_maintenance.Maintenance.test_periodic_check_does_not_hold_a_draining_machine_behind_the_network),12,11.487,20.265,4.3085,,,,,,,2.184,3.323,2.1885,5.2596,12,10
+python,test_persistent_modes_and_no_restart_of_unchanged_services (test_modes.ModeTests.test_persistent_modes_and_no_restart_of_unchanged_services),12,64.636,82.922,14.415,,,,,,,6.8045,10.196,6.7845,9.499,12,12
+python,test_positions_handle_unicode_and_reject_external_locations (test_language.Language.test_positions_handle_unicode_and_reject_external_locations),12,1.107,2.319,1.1115,,,,,,,1.283,1.924,1.2885,0.8628,5,5
+python,test_profile_copy_reserves_space_and_cleans_up_an_interrupted_candidate (test_recovery.Recovery.test_profile_copy_reserves_space_and_cleans_up_an_interrupted_candidate),12,2.693,4.202,2.7005,,,,,,,1.8965,2.243,1.885,1.42,11,11
+python,test_prune_keeps_current_previous_shared_pins_and_unmanaged_files (test_slots.Slots.test_prune_keeps_current_previous_shared_pins_and_unmanaged_files),12,11.679,15.251,11.669,,,,,,,6.9265,8.905,6.919,1.6861,11,11
+python,test_recheck_disallows_substituted_and_unplanned_packages (test_packages.Packages.test_recheck_disallows_substituted_and_unplanned_packages),12,2.3025,3.517,2.034,,,,,,,1.3395,1.652,1.3445,1.7189,11,11
+python,test_restore_survives_another_crash_between_the_two_renames (test_recovery.Recovery.test_restore_survives_another_crash_between_the_two_renames),12,1.3955,1.995,1.4025,,,,,,,0.7965,1.113,0.801,1.752,11,11
+python,test_reverse_edit_is_refused_without_losing_the_outstanding_reply (test_language.Language.test_reverse_edit_is_refused_without_losing_the_outstanding_reply),12,0.179,0.322,0.184,,,,,,,0.1925,0.346,0.204,0.9299,5,5
+python,test_running_work_and_activation_block_a_switch (test_modes.ModeTests.test_running_work_and_activation_block_a_switch),12,35.272,39.262,9.548,,,,,,,4.871,6.377,4.8215,7.2412,12,12
+python,test_signed_metadata_is_bound_to_exact_bytes_namespace_and_release (test_updates.Updates.test_signed_metadata_is_bound_to_exact_bytes_namespace_and_release),12,35.7005,100.143,33.1955,,,,,,,28.937,47.531,26.7045,1.2337,6,7
+python,test_staged_file_corruption_replacement_and_mode_changes_are_visible (test_slots.Slots.test_staged_file_corruption_replacement_and_mode_changes_are_visible),12,2.1385,3.042,1.816,,,,,,,1.1345,1.394,1.1395,1.885,12,11
+python,test_swift_internal_aliases_never_allow_external_writes_or_reads (test_tools.WorkspaceTools.test_swift_internal_aliases_never_allow_external_writes_or_reads),12,7.412,11.376,7.3645,,,,,,,5.8335,7.49,5.852,1.2706,10,10
+python,test_switch_and_rollback_without_network_or_provider_profile_changes (test_tools.WorkspaceTools.test_switch_and_rollback_without_network_or_provider_profile_changes),12,101.0315,122.757,100.4985,,,,,,,72.3165,103.889,72.1735,1.3971,9,9
+python,test_unhealthy_switch_and_interrupted_recovery_return_to_original_mode (test_modes.ModeTests.test_unhealthy_switch_and_interrupted_recovery_return_to_original_mode),12,51.952,57.28,11.574,,,,,,,5.623,7.132,5.63,9.2392,12,12
+python,test_verified_binary_updates_refresh_the_inventory_without_reusing_old_plans (test_maintenance.Maintenance.test_verified_binary_updates_refresh_the_inventory_without_reusing_old_plans),12,68.4465,79.284,17.9795,,,,,,,7.707,11.811,7.7275,8.8811,12,12
+python,test_wrong_target_expiration_and_policies_are_rejected (test_updates.Updates.test_wrong_target_expiration_and_policies_are_rejected),12,0.3645,0.484,0.3695,,,,,,,0.268,0.581,0.2715,1.3601,6,6
+test.agent_actions,batch_coalesces_repeats_and_preserves_partial_success_without_granting_actions,12,21.0385,31.621,16.489,21.6825,29.381,16.941,17.823,22.696,13.877,20.258,27.382,15.3785,1.0385,10,8
+test.agent_actions,command_graph_preserves_order_propagates_failures_and_drains_noisy_children,12,62.9775,71.583,20.8965,61.7735,64.398,19.68,61.158,65.454,19.0275,62.1625,67.798,20.026,1.0131,8,8
+test.agent_actions,conflicting_ambiguous_linked_and_busy_edits_leave_original_untouched,12,13.627,28.889,12.6295,12.5015,16.322,10.9375,9.545,16.39,8.7045,11.2845,14.419,9.981,1.2076,12,12
+test.agent_actions,edit_reviews_one_version_and_preserves_permissions_without_cascading,12,18.574,37.884,11.824,18.2395,23.639,11.952,10.221,12.923,9.591,10.0655,13.094,9.548,1.8453,12,12
+test.agent_actions,validate_every_step_before_any_command_starts,12,28.761,40.458,28.177,25.9755,38.303,25.473,29.243,41.678,28.742,27.4385,38.856,26.9595,1.0482,4,4
+test.agent_queue,cli_retries_are_bound_to_the_project_task_and_requested_checkout,12,91.286,114.512,73.819,93.401,107.94,74.249,65.2245,76.123,59.37,64.7595,80.977,63.745,1.4096,12,10
+test.agent_queue,first_submission_on_a_fresh_worker_gets_a_durable_timed_result,12,73.196,102.743,40.5055,71.5625,82.571,40.187,57.8665,75.033,36.5555,55.979,75.78,34.488,1.3076,12,11
+test.agent_queue,mode_selector_guards_job_and_desktop_admission_even_if_services_are_invoked_directly,12,58.3685,73.539,41.222,64.996,79.023,46.354,37.8095,55.285,37.1735,43.3885,56.812,42.6855,1.3453,12,4
+test.agent_queue,stale_requests_never_launch_and_only_stable_successes_record_evidence,12,313.773,361.171,266.6525,291.2435,352.113,248.7555,240.705,301.383,238.8995,204.4585,310.988,203.826,1.5347,12,11
+test.ci,action_preserves_failures_and_treats_the_base_and_build_output_as_data,12,70.1135,143.47,69.5275,70.825,98.213,70.221,79.403,95.01,78.8425,77.712,120.006,77.127,0.9022,3,2
+test.ci,an_ignored_manifest_cannot_execute_under_a_git_fingerprint,12,16.0615,24.314,14.6495,16.388,27.132,15.3985,13.496,25.736,13.052,13.604,23.354,13.1015,1.1806,10,9
+test.ci,bottleneck_first_declaration_order_reporting_failure_isolation_and_timeouts,12,32.445,38.434,11.3095,33.052,38.287,11.3815,33.4125,38.337,12.261,32.689,37.661,11.113,0.9925,7,7
+test.ci,changed_graph_covers_staged_and_untracked_paths_and_rejects_stale_results,12,96.1955,137.853,94.7975,93.1205,130.844,91.8565,86.7365,130.283,85.6795,77.2725,138.308,76.327,1.2449,7,7
+test.ci,disposable_commands_get_separate_directories_and_cleanup_on_failure,12,12.6985,19.01,12.18,12.07,16.647,11.4325,11.259,16.612,10.796,11.633,16.602,11.1525,1.0916,9,9
+test.ci,init_cannot_follow_a_redirected_configuration_directory,12,3.6165,6.994,3.2405,4.097,7.347,3.747,3.7315,5.168,3.404,3.7365,5.722,3.3825,0.9679,8,9
+test.ci,init_detects_a_native_suite_and_never_overwrites_a_project_config,12,128.9885,183.432,128.603,127.426,174.15,127.102,143.971,215.859,142.9035,139.461,204.837,137.9605,0.9249,4,6
+test.ci,private_scratch_is_explicit_and_reserved_for_each_selected_runner,12,11.338,15.794,10.959,10.723,15.008,10.356,11.92,19.158,10.525,10.86,18.748,10.4935,1.044,6,6
+test.ci,successful_graph_learns_costs_but_never_skips_work_or_owns_the_checkout,12,89.014,106.752,38.605,91.7995,105.301,41.5995,92.042,98.287,41.7685,91.1485,99.429,40.55,0.9766,5,5
+test.ci,validate_the_whole_dag_before_work_and_do_not_execute_during_preview,12,35.591,58.441,35.0705,35.3405,54.88,34.77,34.0635,59.238,33.4065,36.455,55.186,35.8715,0.9763,7,7
+test.ci_fixture,bad_fixture_never_starts_a_consumer_or_publishes_data,12,60.903,94.28,60.1525,60.816,98.482,60.1085,57.322,105.989,56.742,63.6385,91.557,62.9985,0.957,9,8
+test.ci_fixture,fixture_generation_runs_once_per_invocation_and_each_group_writes_an_independent_copy,12,105.8875,188.346,101.4495,106.6,171.509,102.282,108.4865,162.998,102.5745,110.809,156.207,106.824,0.9556,8,8
+test.ci_fixture,ram_fixtures_charge_the_source_and_every_concurrent_copy,12,19.066,35.153,18.57,17.9885,32.703,17.4965,18.8445,34.042,18.306,19.6755,34.515,19.1915,0.969,7,7
+test.ci_prepare,corrupted_and_misplaced_cache_entries_are_misses_and_tests_can_fail_on_hits,12,87.578,143.584,85.974,54.6895,94.458,53.2365,84.7605,129.088,83.766,50.017,77.345,49.016,1.751,12,12
+test.ci_prepare,overlapping_preparation_and_verification_publish_once_and_never_promote_failures,12,196.8015,221.004,97.4845,163.091,171.638,63.2355,194.966,231.606,93.0305,162.277,171.03,63.1,1.2128,12,12
+test.ci_prepare,prime_the_exact_patch_without_writing_the_worktree_and_always_retest,12,136.713,163.675,129.4935,84.064,107.917,77.189,107.195,148.211,105.9705,83.5285,103.05,79.853,1.6367,12,12
+test.ci_prepare,untracked_private_sources_unsafe_outputs_and_stale_material_are_rejected,12,68.4415,107.427,67.2775,41.0255,63.884,39.6845,68.487,91.599,67.8045,36.1515,53.72,35.498,1.8932,12,12
+test.ci_queue,cancel_drops_the_active_process_group_and_blocked_followers,12,101.7585,107.516,27.4285,97.452,113.506,28.7485,68.1835,88.527,19.4445,71.0745,83.985,21.485,1.4317,12,10
+test.ci_queue,queue_rechecks_before_and_after_then_publishes_only_full_evidence,12,101.6325,110.659,69.179,98.031,119.124,64.8075,55.3845,72.211,54.5995,55.5695,153.228,54.8605,1.8289,11,10
+test.ci_suite,discovery_never_runs_at_preview_and_bad_lists_start_no_cases,12,75.6755,83.034,74.871,73.2195,87.474,72.4635,72.447,80.181,71.648,70.246,89.86,69.579,1.0773,6,6
+test.ci_suite,learned_order_only_follows_successful_exact_discovery_and_still_runs_every_group,12,206.153,219.633,65.224,208.299,229.449,67.713,211.2885,355.696,68.5,203.3985,229.582,62.8005,1.0135,5,5
+test.ci_suite,native_groups_honor_nested_directories_and_empty_suite_checks,12,186.1425,269.62,185.544,172.4975,238.287,171.75,176.039,231.444,165.285,169.4235,230.624,168.8075,1.0987,7,7
+test.ci_suite,suite_keeps_real_arguments_outcomes_and_private_workspaces_in_order,12,43.5945,51.176,16.6805,42.9095,45.965,16.589,40.9325,62.769,14.2935,41.4625,50.2,14.7825,1.0514,7,7
+test.command_budget,discovery_and_generic_calls_expose_read_only_tools_only,12,16.8165,24.076,15.396,14.8105,42.11,14.298,14.349,21.022,13.595,14.938,23.528,14.3625,1.1258,6,6
+test.command_budget,invalid_reservation_on_a_later_step_does_not_run_first_step,12,13.1535,24.66,12.7,13.761,25.133,13.316,12.732,27.17,12.2035,12.3075,22.021,11.8095,1.0687,7,8
+test.command_budget,preview_never_runs_commands_and_execution_respects_restrictions,12,17.73,26.678,17.3185,18.9905,30.872,18.552,15.9235,33.656,15.3785,16.0645,27.762,15.5645,1.1037,8,8
+test.console,authenticated_status_wakes_an_idle_feed_and_events_reuse_the_fresh_sample,12,23.064,36.024,11.8085,22.677,35.158,11.7505,10.506,14.684,10.083,9.427,13.057,8.9915,2.4466,12,12
+test.console,browser_boundary_blocks_cross_site_calls_and_reused_or_mis_scoped_credentials,12,30.716,40.096,20.2085,29.6665,38.922,18.422,15.7325,23.622,15.298,15.5305,25.907,15.087,1.9778,12,11
+test.console,live_logs_are_private_job_scoped_and_unavailable_after_cleanup,12,25.363,33.278,13.347,23.433,35.5,11.9545,11.2285,15.308,10.786,11.368,14.885,10.904,2.2311,12,10
+test.console,package_versions_are_on_demand_and_match_the_active_release,12,4.1455,5.386,3.1975,4.156,5.518,3.3695,3.4635,5.05,3.03,3.129,4.47,2.737,1.3249,12,10
+test.console,submission_sends_a_wakeup_after_the_committed_job_is_visible,12,27.719,33.313,14.7275,29.8445,36.083,15.3025,11.417,15.122,10.9365,10.6915,14.585,10.201,2.5926,12,12
+test.console,update_requests_coalesce_without_parameters_and_never_follow_links,12,23.565,44.66,13.337,24.8085,32.158,12.894,11.496,16.488,10.956,10.5625,14.505,10.0745,2.231,12,11
+test.diagnostics,diagnostics_group_log_positions_ignore_external_frames_and_bind_current_lines,12,16.8635,20.079,12.7595,16.1175,19.675,12.43,14.75,19.176,10.7115,14.4675,16.398,10.3975,1.1656,10,11
+test.fingerprint,ignored_data_is_out_of_scope_and_unreadable_or_private_inputs_withhold_the_digest,12,15.8855,20.29,14.9165,16.458,21.007,15.479,14.662,18.356,14.055,13.4395,16.165,12.8395,1.182,12,12
+test.fingerprint,same_status_and_line_counts_do_not_hide_an_edit_or_a_different_staging_area,12,56.495,74.45,55.159,55.257,62.618,54.1615,52.955,67.203,52.1055,53.1145,65.602,52.2485,1.0636,10,10
+test.git_workflow,branch_review_uses_common_ancestor_and_reports_overlap_without_disclosing_filtered_paths,12,103.441,118.085,101.8725,108.7085,127.59,107.161,104.9095,156.693,103.665,90.932,118.881,89.652,1.1376,7,7
+test.git_workflow,code_context_discards_usages_and_comments_and_finds_nearest_instructions,12,9.9055,13.874,8.573,9.994,14.583,8.788,8.367,11.807,7.8695,7.782,11.336,7.2885,1.2729,12,12
+test.git_workflow,review_distinguishes_index_worktree_binary_and_private_changes,12,21.83,29.604,20.7285,22.147,29.763,21.024,18.8705,25.058,18.2685,19.1095,25.402,18.47,1.1424,12,12
+test.git_workflow,separate_branch_shares_history_while_local_edits_stay_in_the_parent,12,36.045,52.971,32.5205,37.2295,56.24,34.0085,31.1265,49.291,28.6895,31.7985,52.925,29.298,1.1335,8,8
+test.impact,hidden_external_or_linked_dependees_do_not_become_read_capabilities,12,12.3775,48.165,7.9575,13.345,20.481,8.9135,10.2135,16.471,6.2965,10.727,20.149,6.4855,1.1539,10,11
+test.impact,resolves_local_language_forms_without_executing_repository_code,12,16.108,21.199,11.161,13.8185,16.862,9.117,10.8405,15.581,7.189,11.5565,22.513,8.3175,1.3938,10,10
+test.impact,static_imports_reach_tests_across_a_cycle_with_one_explanation_per_path,12,11.935,19.225,7.826,13.3285,18.768,9.6225,11.616,16.371,7.6375,10.6845,19.15,6.9715,1.117,9,12
+test.inventory,a_dirty_submodule_is_not_reported_as_a_clean_checkout,12,37.585,52.931,36.1565,31.8955,51.041,30.4975,27.473,41.844,26.853,30.4095,46.912,29.681,1.236,11,11
+test.inventory,another_backend_can_map_and_search_without_git_or_its_path_format,12,2.7485,4.34,2.4365,2.8525,4.214,2.5085,3.111,4.371,2.654,2.9665,4.161,2.6025,0.9265,7,7
+test.inventory,replacing_a_checkout_cannot_serve_the_prior_directory_from_cache,12,26.0885,32.051,16.4005,27.429,37.036,18.3925,21.0565,28.468,13.4685,19.845,33.419,12.287,1.3146,10,11
+test.inventory,scoped_reads_and_edits_obey_the_full_inventory,12,65.6815,72.945,64.3085,66.1055,82.272,64.887,56.5205,74.391,55.833,52.4065,67.027,51.5985,1.2533,9,9
+test.inventory,sparse_worktrees_map_only_selected_paths,12,28.7325,35.579,27.567,26.062,33.197,24.9445,25.3225,30.313,24.6755,24.271,36.686,23.665,1.1838,9,9
+test.patch,preview_rejects_hidden_targets_and_never_partially_applies_a_stale_plan,12,39.5775,49.119,29.9505,40.6865,49.001,28.842,26.2685,39.395,25.5975,25.28,35.42,24.6875,1.5656,11,11
+test.planning,monorepo_ownership_is_unique_and_continuations_reject_inventory_changes,12,31.605,39.21,17.527,27.5245,44.013,16.3175,23.121,27.686,12.359,27.9965,36.722,14.673,1.1289,9,9
+test.planning,planner_distinguishes_imports_markers_and_unverifiable_inputs,12,35.8,45.953,28.5865,41.4695,50.055,32.9735,35.1525,43.523,25.7375,38.0245,51.423,30.198,0.9415,9,9
+test.queue,an_old_blocked_job_stays_visible_as_light_work_and_log_retention_advance,12,34.935,37.517,15.815,34.718,39.736,15.7935,13.0995,17.142,12.529,11.616,14.533,11.1695,3.0075,12,12
+test.queue,crash_recovery_preserves_backlog_and_does_not_repeat_an_uncertain_action,12,43.3705,58.402,16.3375,37.5835,52.541,14.1185,11.6745,14.24,11.181,10.47,15.465,9.834,4.1424,12,12
+test.queue,failed_schema_upgrade_leaves_no_partial_tables_or_false_ready_socket,12,24.8485,34.382,9.004,24.4255,29.315,9.258,7.755,10.129,7.236,6.8045,11.051,6.314,3.6518,12,11
+test.queue,small_worker_can_admit_interpreter_tests_without_admitting_a_compiler,12,30.908,37.21,12.635,31.908,37.945,12.927,10.7265,12.339,10.0705,9.666,11.774,9.1935,3.1976,12,11
+test.queue,under_pressure_small_tasks_advance_and_cancellation_wins_completion_races,12,35.0185,39.543,12.814,33.6795,39.964,12.5135,10.488,11.499,9.9915,10.655,12.065,10.075,3.2866,12,9
+test.queue,upgrading_history_preserves_evidence_and_never_invents_precise_timings,12,51.9115,60.162,14.567,50.479,56.981,15.2125,11.089,14.227,10.596,11.038,13.864,10.523,4.703,12,11
+test.review_tools,line_ranges_and_blame_share_one_digest_and_omit_identity,12,44.104,54.846,42.944,44.847,57.209,43.6285,40.7935,48.41,40.0005,39.4415,51.336,38.757,1.1182,8,8
+test.review_tools,staged_and_working_hunks_bind_cursor_to_path_scope_and_patch,12,49.103,56.454,47.93,45.7515,57.837,44.5485,40.3965,52.659,39.626,41.3975,50.569,40.455,1.1861,11,10
+test.search,byte_budget_can_be_continued_even_when_first_page_has_no_matches,12,275.669,376.931,270.5115,22.6965,31.129,18.2795,257.756,366.461,253.6975,23.176,33.535,18.6275,11.8946,12,12
+test.search,outline_pages_are_bound_to_the_source_hash,12,21.2285,27.632,16.4995,21.0615,30.994,16.4415,22.5895,27.848,17.34,21.177,27.073,16.2195,1.0024,7,8
+test.search,path_replacement_invalidates_a_cursor_even_when_its_next_offset_is_unchanged,12,18.291,24.996,10.0835,18.9625,23.536,10.896,16.4855,22.721,9.4545,16.6285,22.169,8.766,1.1,8,12
+test.search,scoped_reference_pages_resume_at_the_next_hit_and_detect_shifted_lines,12,19.5875,30.929,12.115,20.089,26.54,11.901,18.335,23.047,10.009,18.338,20.366,10.682,1.0681,9,11
+test.search,search_excerpts_and_later_pages_share_a_file_version,12,13.4865,21.896,8.5465,14.0555,18.944,9.311,12.2615,19.175,8.116,11.9965,16.633,6.992,1.1242,10,12
+test.shared_reads,copied_blocks_exclude_the_source_and_bind_pages_to_both_documents,12,13.224,22.936,9.64,14.6065,21.988,10.971,13.729,16.248,9.0165,12.9255,18.278,8.912,1.0231,8,10
+test.shared_reads,scoped_reads_share_git_but_never_turn_into_a_project_listing,12,36.532,40.956,24.0855,32.2125,49.744,19.953,26.7415,47.87,15.9945,30.8345,39.353,18.5855,1.1848,10,9
+test.shared_reads,sharing_preserves_limits_hashes_and_independent_continuations,12,20.612,21.945,15.0835,19.3095,33.141,15.2405,17.02,23.78,12.115,18.4085,25.817,13.806,1.1197,9,9
+test.storage,storage_counts_unique_files_under_known_roots_without_following_links,12,30.688,45.174,28.7895,32.5785,45.023,31.277,28.917,41.59,28.2245,31.171,39.056,26.699,0.9845,8,10
+test.storage,summaries_keep_only_top_folders_and_shallow_entries_in_stable_order,12,23.991,32.649,22.758,22.428,32.379,21.3495,12.3565,19.308,11.7035,13.556,20.71,12.922,1.7698,12,12
+test.trace,one_scan_groups_multiple_identifiers_and_rejects_stale_excerpts,12,16.027,19.277,11.302,15.089,22.743,9.8825,12.024,17.323,8.134,12.2155,16.186,7.942,1.312,11,11
+test.trace,trace_agrees_with_individual_references_across_skips_and_unicode_boundaries,12,14.761,21.143,9.386,13.948,18.157,9.424,13.175,16.565,8.547,12.3445,16.49,7.9365,1.1958,9,10
+test.workspace,directory_pages_skip_entire_subtrees_and_reject_invalid_cursors,12,12.9265,19.822,8.736,14.182,19.572,9.5745,11.7445,17.263,7.681,10.569,16.928,7.6175,1.2231,9,11
+test.workspace,guarded_replacement_preserves_names_but_refreshes_bytes_and_ignore_rules,12,31.791,46.021,17.3015,32.925,54.198,16.938,18.0455,31.048,13.784,18.9285,24.529,14.6705,1.6795,12,11
+test.workspace,index_follows_a_workspace_without_following_symlinks,12,17.956,24.227,16.915,16.8295,26.265,15.776,14.349,20.239,13.757,15.103,19.961,14.4925,1.1889,11,11
+test.workspace,live_index_reconciles_nested_renames_and_ignore_changes_without_waiting,12,48.1705,56.288,25.904,53.741,58.058,28.191,45.9205,62.415,22.4885,46.463,53.979,22.8495,1.0367,8,8
+test.workspace,mcp_handles_legacy_discovery_notifications_and_broken_requests,12,17.3255,26.244,16.802,16.6915,23.901,16.2235,18.6285,24.905,18.081,16.919,28.09,16.448,1.024,6,6
+test.workspace,two_ordinary_moves_cannot_pose_as_an_exchange,12,22.1375,27.065,13.094,23.4465,26.406,14.098,19.441,24.941,11.2685,20.228,24.998,11.5995,1.0944,12,10

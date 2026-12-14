@@ -2,6 +2,14 @@
 
 Measured on 14 December 2026 on a small VPS shared with existing applications. These are engineering measurements for a particular build. They do not predict model latency, hosted token throughput or performance on another machine.
 
+## CI and agent checks in 0.7.2
+
+The VPS passed 131 Rust and 42 Python tests. The Mac passed its 128 Rust and 42 Python tests. Both Rust targets passed strict Clippy. The [runner check](../scripts/check-runners) tested all 19 runners through the ordinary queue, the CI pipeline and independent groups. Every group used tmpfs. The negative checks caught empty Rust and Go suites, a skipped-only Node suite and a cached Zig result.
+
+The [private client check](../scripts/check-ci-client) exercised the new and previous claim protocols, the first failure with a sibling still working, complete private log tails and cleanup. The [capacity check](../scripts/check-capacity) verified an actual job stayed queued with too few process slots, started after release with no new submission and reported the original input fingerprint. A signed-out local Codex app server discovered and invoked all 32 tools, and the [repair check](../scripts/check-agent-flow) verified a guarded change after a real test failure.
+
+The [measurements](benchmarks/0.7.2.md) include full-suite execution, one-CPU results for every test, release comparisons and a separate control under Mac contention.
+
 ## CI and agent checks in 0.7.1
 
 The Linux build passed 131 Rust and 42 Python tests on the VPS. The Mac passed 128 Rust and 42 Python tests using the repository's [GitHub Actions entry point](../action.yml). Both project pipelines passed lint and formatting checks. The [private client check](../scripts/check-ci-client) exercised real worker and console processes on Linux. It checked the first failing group, progress while another group was active, cancellation, stale inputs, maintenance and operating mode restrictions. The UI fixtures verified running and completed failures, including narrow windows, in Chromium, Firefox and WebKit.
