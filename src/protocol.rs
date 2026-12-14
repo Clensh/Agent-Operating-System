@@ -29,7 +29,8 @@ fn dispatch(tools: &mut Toolset, message: Value) -> Option<Value> {
             json!({"jsonrpc":"2.0","id":id,"error":{"code":-32014,"message":"Unsupported protocol version","data":{"supported":[CURRENT,LEGACY[0]],"requested":v}}}),
         );
     }
-    let mut result = match message["method"].as_str()? {
+    let method = message["method"].as_str()?;
+    let mut result = match method {
         "initialize" => {
             let requested = params["protocolVersion"].as_str().unwrap_or("");
             let version = if LEGACY.contains(&requested) {
@@ -39,8 +40,7 @@ fn dispatch(tools: &mut Toolset, message: Value) -> Option<Value> {
             };
             json!({"protocolVersion":version,"capabilities":caps,"serverInfo":server})
         }
-        "server/discover" => json!({"supportedVersions":[CURRENT],"capabilities":caps,
-            "_meta":{"io.modelcontextprotocol/serverInfo":server},"resultType":"complete"}),
+        "server/discover" => json!({"supportedVersions":[CURRENT],"capabilities":caps}),
         "ping" => json!({}),
         "tools/list" => json!({"tools":tools::definitions()}),
         "tools/call" => {
@@ -62,9 +62,15 @@ fn dispatch(tools: &mut Toolset, message: Value) -> Option<Value> {
         }
         _ => return Some(error(-32601, "Method not found")),
     };
-    if modern.is_some() && result.is_object() {
+    if modern.is_some() || method == "server/discover" {
         result["resultType"] = json!("complete");
         result["_meta"]["io.modelcontextprotocol/serverInfo"] = server;
+        // Both discovery and paginated lists must implement CacheableResult.
+        // Never invite a client to cache a working-tree query response.
+        if matches!(method, "server/discover" | "tools/list") {
+            result["ttlMs"] = json!(60_000);
+            result["cacheScope"] = json!("private");
+        }
     }
     Some(json!({"jsonrpc":"2.0","id":id,"result":result}))
 }

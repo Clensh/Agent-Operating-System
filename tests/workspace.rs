@@ -61,6 +61,8 @@ broken
 {"jsonrpc":"2.0","id":2,"method":"server/discover"}
 {"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"exec"}}
 {"jsonrpc":"2.0","id":4,"method":"tools/list"}
+{"jsonrpc":"2.0","id":5,"method":"tools/list","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28"}}}
+{"jsonrpc":"2.0","id":6,"method":"server/discover","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"2099-01-01"}}}
 "#;
     let mut output = vec![];
     protocol::serve(&input[..], &mut output, &mut Toolset::default()).unwrap();
@@ -69,10 +71,19 @@ broken
         .lines()
         .map(|l| serde_json::from_str(l).unwrap())
         .collect();
-    assert_eq!(a.len(), 5);
+    assert_eq!(a.len(), 7);
     assert_eq!(a[0]["result"]["protocolVersion"], "2025-06-18");
     assert_eq!(a[1]["error"]["code"], -32700);
     assert_eq!(a[2]["result"]["supportedVersions"][0], "2026-07-28");
+    // Modern clients deserialize these as cacheable discovery results. Missing
+    // fields cause the pinned Codex app server to reject the whole handshake.
+    for msg in [&a[2], &a[5]] {
+        assert_eq!(msg["result"]["cacheScope"], "private");
+        assert!(msg["result"]["ttlMs"].is_u64());
+        assert_eq!(msg["result"]["resultType"], "complete");
+    }
+    assert!(a[4]["result"].get("cacheScope").is_none());
+    assert_eq!(a[6]["error"]["code"], -32014);
     assert_eq!(a[3]["result"]["isError"], true);
     let tools = a[4]["result"]["tools"].as_array().unwrap();
     assert!(tools.iter().any(|t| t["name"] == "file_context"));

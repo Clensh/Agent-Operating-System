@@ -1,0 +1,146 @@
+#!/usr/bin/env python3
+"""Exercise the actual Codex MCP handshake in a disposable, signed-out home.
+Uses a local ephemeral thread and direct tool calls. Sends no model turns.
+Run with an absolute path to the aos executable on a host with Codex installed.
+"""
+
+import json
+import os
+import signal
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+
+def ask(p, op, params, num):
+    message = {"method": op, "params": params}
+    if num is not None:
+        message["id"] = num
+    p.stdin.write(json.dumps(message) + "\n")
+    p.stdin.flush()
+    if num is None:
+        return
+    while True:
+        line = p.stdout.readline()
+        if not line:
+            raise SystemExit("server exited")
+        reply = json.loads(line)
+        if reply.get("id") == num and "method" not in reply:
+            if "error" in reply:
+                e = reply["error"]
+                print(op, "error code", e["code"], flush=True)
+                raise SystemExit(1)
+            return reply["result"]
+        if "method" in reply and "id" in reply:
+            raise SystemExit("unexpected server request")
+
+
+def timeout(sig, frame):
+    raise TimeoutError("app server timeout")
+
+
+if len(sys.argv) != 2 or not Path(sys.argv[1]).is_absolute():
+    sys.exit("Pass the absolute path to the Agent OS CLI")
+signal.signal(signal.SIGALRM, timeout)
+signal.alarm(40)
+with tempfile.TemporaryDirectory() as tmp:
+    home = Path(tmp)
+    env = {
+        "HOME": tmp,
+        "PATH": os.environ["PATH"],
+        "CODEX_HOME": str(home / ".codex"),
+        "LANG": "en_US.UTF-8",
+        "DISABLE_AUTOUPDATER": "1",
+        "DO_NOT_TRACK": "1",
+        "NO_COLOR": "1",
+    }
+    root = home / "work"
+    root.mkdir()
+    (home / ".codex").mkdir(mode=0o700)
+    subprocess.run(["git", "init", "-q"], env=env, cwd=root, check=True)
+    (root / "lib.rs").write_text("pub fn from_private_test_fixture(){}")
+    subprocess.run(
+        ["codex", "mcp", "add", "agent-os", "--", sys.argv[1], "mcp"], env=env, cwd=root, check=True
+    )
+    with subprocess.Popen(
+        ["codex", "app-server"],
+        env=env,
+        cwd=home,
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL,
+        text=True,
+    ) as p:
+        try:
+            r = ask(
+                p,
+                "initialize",
+                {
+                    "clientInfo": {"name": "agent_os_qa", "title": "Tests", "version": "1.0"},
+                    "capabilities": {"experimentalApi": True},
+                },
+                1,
+            )
+            print("Codex local app server initialized", flush=True)
+            ask(p, "initialized", {}, None)
+            o = ask(
+                p,
+                "thread/start",
+                {
+                    "ephemeral": True,
+                    "cwd": str(root),
+                    "approvalPolicy": "never",
+                    "sandbox": "read-only",
+                },
+                2,
+            )
+            tid = o["thread"]["id"]
+            for number in range(10, 60):
+                reg = ask(
+                    p, "mcpServerStatus/list", {"threadId": tid, "serverName": "agent-os"}, number
+                )
+                if any(
+                    item.get("runtimeStatus") in ("connected", "failed") for item in reg["data"]
+                ):
+                    break
+                time.sleep(0.1)
+            tools = next((it["tools"] for it in reg["data"] if it["name"] == "agent-os"), {})
+            print(
+                "Discovered tool count",
+                len(tools),
+                "map available",
+                "project_map" in tools,
+                flush=True,
+            )
+            assert "project_map" in tools
+            m = ask(
+                p,
+                "mcpServer/tool/call",
+                {"threadId": tid, "server": "agent-os", "tool": "project_map", "arguments": {}},
+                4,
+            )
+            if m.get("isError"):
+                sys.exit("Cannot read project map")
+            assert json.loads(m["content"][0]["text"])["files"] == 1
+            s = ask(
+                p,
+                "mcpServer/tool/call",
+                {
+                    "threadId": tid,
+                    "server": "agent-os",
+                    "tool": "find_symbols",
+                    "arguments": {"query": "from_private_test_fixture"},
+                },
+                5,
+            )
+            value = json.loads(s["content"][0]["text"])
+            assert value["results"][0]["path"] == "lib.rs"
+            print("Harness tool invocation verified. No hosted turn started.", flush=True)
+        finally:
+            p.terminate()
+            try:
+                p.wait(timeout=2)
+            except subprocess.TimeoutExpired:
+                p.kill()
