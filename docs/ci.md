@@ -14,7 +14,7 @@ aos ci run --summary
 
 `init` detects common root markers and refuses to replace an existing file. Review the result and commit it. For explicit choices use `aos ci init rust pytest` or any names from the [runner catalog](checks.md). Run `aos capabilities` to see which tools are installed. Any other available compiler or test program can be an `argv` step.
 
-In a Git checkout directly under `~/Projects`, run `aos check ci` to queue a complete, fingerprinted run. Follow it with `aos wait UUID 120` or open **Jobs**. The console shows live step states, durations, skipped dependents and artifact reuse. Final output prioritizes failures. **Projects → CI pipeline** previews the schedule before submission. The `ci_plan` MCP tool gives Codex and Claude the same read-only preview.
+In a Git checkout directly under `~/Projects`, run `aos check ci` to queue a complete, fingerprinted run. Follow it with `aos wait UUID 120` or open **Jobs**. The console shows live step and group progress, timings, artifact reuse, sampled resource use and a private tail of recent command output. Completed reports include the slowest group. Logs can contain sensitive data. Keep secrets out of command output. Final output prioritizes failures. **Projects → CI pipeline** previews the schedule before submission. The `ci_plan` MCP tool gives Codex and Claude the same read-only preview.
 
 ### From the Mac
 
@@ -47,10 +47,14 @@ This example uses built-in runners and a separate tool. Each argument is one arr
 }
 ```
 
-- Give each step a unique ID and exactly one of `runner` or `argv`. `after` names earlier IDs. A failure skips its dependent branch while independent steps continue. Use a shared `exclusive` label for commands that write to the same build tree. It serializes those steps within this run. Different projects can run together in the durable queue, which admits a complete pipeline on its own.
+- Give each step a unique ID and one of `runner`, `argv` or `suite`. `after` names earlier IDs. A failure skips its dependent branch while independent steps continue. Use a shared `exclusive` label for commands that write to the same build tree. It serializes those steps within this run. Different projects can run together in the durable queue, which admits a complete pipeline on its own.
 - The manifest limit is 256 KiB with up to 128 steps and 64 concurrent commands. Top-level `parallelism` can lower that limit. A graph has one hour by default. Both the graph and individual steps accept `timeout_ms` up to 7,200,000 (two hours). A step always shares the remaining graph deadline. Keep input paths relative to the project root and `cwd` inside it.
 - Use `threads: "auto"` for a scalable command. Most native build runners do this by default. Interpreter checks start with one thread. The scheduler sets `AOS_THREADS` and common tool variables while respecting smaller configured limits. For a fixed request use a positive integer `threads`. For a mostly waiting single-threaded task use `cpu_millicores` from 1 to 1000. `memory_mib` is an estimate. These declarations guide scheduling. The kernel enforces the service limits.
 - Inspect `budget`, `waves`, `thread_plan` and `priority` in `aos ci plan`. Waves assume equal duration. The real scheduler launches work as soon as dependencies and capacity permit. It checks memory, process headroom and CPU quotas, and reduces concurrency under storage or memory pressure. With no fixed CPU claims, another task can use a fractional core above one full core.
+
+### Independent test groups
+
+Use a [test suite](test-execution.md) to run independent test programs under one step. Choose native runners, trusted commands or a mix of both. The scheduler learns group costs and can overlap waits within its CPU, memory and process budget. To share expensive data setup, create a fresh database or other input once and give each group an independent writable file. The guide covers live counters, fixture sizing, reporters, discovery and repeated comparisons.
 
 ### Disposable test data
 

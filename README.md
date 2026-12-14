@@ -24,7 +24,7 @@ The Mac uses a fresh SSH grant. GitHub CLI handles the token on the VPS and [may
 
 On a configured Mac, `agent-os ci` checks that the same-named VPS checkout matches the clean local commit, queues the pipeline and follows its result. Use `agent-os ci PROJECT` to check the current files in a trusted VPS project. To add a project first, run `agent-os github clone OWNER/REPO`. This creates a new shallow checkout on the workstation. Sign in once for private repositories.
 
-In a trusted project on the workstation, run `aos ci init` once if it has no manifest. Review the generated file, then use `aos ci plan`, `aos ci run --summary` or `aos check ci`. The console previews the work in **Projects** and shows live steps in **Jobs**. The [CI guide](docs/ci.md) covers GitHub Actions, selective checks, preparing a proposed edit and measuring the time saved.
+In a trusted project on the workstation, run `aos ci init` once if it has no manifest. Review the generated file, then use `aos ci plan`, `aos ci run --summary` or `aos check ci`. The console previews the work in **Projects** and shows live steps in **Jobs**. The [CI guide](docs/ci.md) covers GitHub Actions, selective checks and preparing a proposed edit. The [test execution guide](docs/test-execution.md) shows how to measure individual groups, overlap independent checks across languages and give each test its own writable copy of a fresh database.
 
 Both roles start by default. An administrator can switch an idle host with `sudo agent-mode ci`, `sudo agent-mode agents` or `sudo agent-mode both`. Read the current setting with `aos mode`. See [operating modes](docs/operations.md#choose-an-operating-mode) for the services each mode keeps running.
 

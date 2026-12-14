@@ -1,0 +1,101 @@
+# Speed up the work inside a test run
+
+Start with `aos ci run` in a trusted checkout. Find the longest step and compare elapsed time, available CPU measurements and individual group timings. Run a second time to see whether learning the order helps. Keep the same assertions, inputs, build settings and resource limits when comparing schedulers.
+
+| What takes time | What to try | How to check it |
+| --- | --- | --- |
+| Independent binaries waiting behind each other | Put them in a `suite` | Compare time to the last result with a fixed worker pool. |
+| A slow setup repeated by every integration test | Build one fresh fixture and give each group a private copy | Include fixture creation, copying and cleanup in wall time. |
+| Temporary files and database syncs | Opt into `scratch_mib` for disposable data | Check the actual backend and run persistence tests on real storage. |
+| A single CPU-bound function | Profile the function, choose a better algorithm or optimize the hot dependency | Measure CPU time for that named test and the extra build cost. |
+| A large compile before the first assertion | Capture test binaries once in discovery, or [prepare a build](ci.md) | Report the build and execution intervals separately. |
+
+## Independent groups in any language
+
+This example belongs in `.aos/ci.json`. The project owns the program names and arguments. Only declare groups independent if they can overlap and run in either order.
+
+```json
+{
+  "version": 1,
+  "steps": [
+    {
+      "id": "test",
+      "threads": "auto",
+      "memory_mib": 768,
+      "suite": {
+        "case_memory_mib": 192,
+        "max_parallelism": 4,
+        "cases": [
+          {"id": "api", "cwd": "api", "runner": "python", "report": "unittest"},
+          {"id": "web", "cwd": "web", "runner": "node", "report": "tap"},
+          {"id": "codec", "argv": ["./build/check-codec", "--all"], "estimate_ms": 1800}
+        ]
+      }
+    }
+  ]
+}
+```
+
+- A group has a unique `id` of 1–48 ASCII letters, digits, dots, underscores or hyphens. The names `.` and `..` are reserved. Give it one [native runner](checks.md) or an `argv` array. `cwd` is relative to the suite directory and must stay inside it.
+- A group is one independently scheduled unit. It can contain many tests. Keep shared fixtures, ordered tests, global resources and process-scoped hooks in one group. Put dependencies in separate steps with `after`. Use `exclusive` on steps that share a writable build tree. Private temporary directories do not isolate source files, ports, services or accounts.
+- A group inherits the step deadline. Its optional `timeout_ms` can shorten it. An explicit `estimate_ms` takes priority over history. Both values accept 1 through 7,200,000. The pipeline deadline always applies.
+- `report` accepts `libtest`, `unittest` or `tap`. A requested summary must be present. The suite rejects an aggregate reported count of zero. Libtest and TAP count passes, while unittest reports tests run, which can include skips. Counts from different reporters have different meanings. With no reporter a successful command supplies only an exit status and any native runner checks.
+- Every group runs on every full invocation unless cancelled, blocked by a failed prerequisite or prevented by a limit or error. Failures do not suppress independent siblings. A failed suite blocks its dependent steps. Timings only change scheduling order.
+
+### Discover groups without guessing filenames
+
+Replace `cases` with `"discover": ["./scripts/test", "--groups"]` for this repository’s [example](../scripts/qa/test_groups.py). Discovery runs once per suite, only during execution. Standard output must contain a UTF-8 JSON array with the same shape as `cases` and fit in 1 MiB. Send diagnostics to standard error. All entries are checked before any group starts. Use up to 4,096 groups in a suite and 16,384 across the pipeline. An empty list, duplicate ID or invalid path fails the suite.
+
+The example asks Cargo for its test executables, runs each executable once and keeps Python discovery together. It targets this project's conventional test binaries. Projects with doctests, custom harnesses, target runners, generated environment variables or ordering requirements should preserve their own native invocation and verify coverage before switching.
+
+### Limits and timing
+
+`case_memory_mib` estimates a group's peak working memory. Include its descendants. The step must have room for one group and any scratch reservation. Agent OS also accounts for extra thread reservations, the machine's live memory and process headroom and the graph-wide command limit. Estimates guide admission. The worker's kernel limits apply to all its children together.
+
+Suites use whole thread slots and default to automatic allocation. Every group receives a one-thread hint for common tools. Programs can override hints. With measurable CPU slack, the scheduler can start additional groups up to three times its initial allocation, subject to the other limits. It checks recent [full-stall time](https://docs.kernel.org/accounting/psi.html) when the ten-second I/O average is still elevated. Missing data, throttling or sustained pressure inhibit expansion. It leaves running commands alone. Use `adaptive: false` or an explicit integer `threads` to disable lending. Set `max_parallelism` in the suite to cap overlap at 1–64 groups.
+
+On Linux a command lasting at least 40 ms can report `cpu_ms`. Agent OS uses an [exit notification](https://man7.org/linux/man-pages/man2/pidfd_open.2.html) to read [user and system ticks](https://man7.org/linux/man-pages/man5/proc_pid_stat.5.html) before reaping the child. These include the children it waited for. An overlapping sibling pays its own CPU cost. Tick resolution limits precision, and parallel children can use more CPU time than wall time. A multi-command group reports a total only when every command has a measurement. A missing value means unmeasured.
+
+The JSON result includes `suite.discovery_ms`, `execution_ms`, `peak_parallelism`, `adaptive_increases`, `io_recoveries`, `slowest` and a `results` array in declaration order. Group `elapsed_us` includes process time, private copies and teardown. Summing overlapping durations overstates wall time. `--summary` prints the major intervals. For a queued job, **Jobs** shows running groups, elapsed time, available worker metrics and a bounded private log. Running output is transient. Final diagnostics give failed groups priority.
+
+## Share an input without sharing writes
+
+An integration suite can build one deterministic file per invocation. Give the fixture command a size bound and let it write the file named by `AOS_FIXTURE`. Every group sees a different writable file at its own `AOS_FIXTURE` path. For example, these arguments assume the project includes a migration command and two test programs.
+
+```json
+{
+  "version": 1,
+  "steps": [{
+    "id": "ledger",
+    "memory_mib": 384,
+    "suite": {
+      "case_memory_mib": 96,
+      "fixture": {"argv": ["./scripts/seed-ledger"], "max_mib": 24},
+      "cases": [
+        {"id": "payments", "argv": ["./build/test-payments"]},
+        {"id": "refunds", "argv": ["python3", "-m", "unittest", "test_refunds"], "report": "unittest"}
+      ]
+    }
+  }]
+}
+```
+
+The producer must close the database and leave a single regular, nonempty file within `max_mib` (1–256 MiB). A symbolic link, hard link, sidecar or failed producer stops the suite. Checkpoint database journals first. Agent OS opens the file read-only, removes its name and creates an independent inode per group. Where supported, the filesystem shares unchanged blocks until a write. Other filesystems copy the bytes. A new run always creates a new seed, including `--fresh`. The default workspace is under private CI storage outside the checkout. Work directories are removed on normal completion, with stale leased work eligible for later cleanup.
+
+To opt into RAM, set `"scratch_mib": 96` on the step and `"scratch": true` inside `fixture`. Reserve room for the original, every concurrent copy and temporary files including journals. At 24 MiB per file the example can hold three copies plus the seed. Reserve additional space if the cases write other files. The scheduler falls back to private disk storage before setup when RAM is unavailable. Actual output can exceed estimates and cause the command to fail. Avoid RAM for durability tests and databases that must survive a crash.
+
+`suite.fixture` records `setup_ms`, `bytes`, `copies`, `reflinks`, `scratch` and the sum of copy times in microseconds. The setup interval is separate from discovery and execution. Cloning and copying are part of execution. This feature assumes trusted code, deterministic input and independent consumers. Keep producer tests separate when creation itself is under test.
+
+## Reproduce the comparisons
+
+From this repository with its normal development tools, pass a built CLI path or omit it to use `aos` on PATH.
+
+```sh
+scripts/benchmark-suite ./target/release/aos --trials 8
+scripts/benchmark-tests ./target/release/aos --workload fixture --rows 50000 --groups 8 --trials 8
+scripts/benchmark-tests ./target/release/aos --commits 256 --trials 20
+```
+
+The project comparison discovers once outside the timed interval. It rotates sequential binaries with parallel Rust tests, a fixed pool of single-threaded groups, adaptive scheduling and adaptive scheduling with scratch. It checks every name, count and successful outcome against the first run, recording child CPU time and wall time. `--slots N` fixes the direct baseline size. `--previous PATH` includes an earlier suite-capable build. The ledger comparison uses one command slot, includes setup and verifies reopened balances, constraints, rollback, integrity and the same per-group report digests across storage strategies. Neither harness overwrites your manifest.
+
+[Back to CI](ci.md) · [Measured results](performance.md)
