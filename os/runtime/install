@@ -15,8 +15,9 @@ if [[ ! -e /etc/agent-os/access ]]; then
     mv -T /etc/agent-os/access.new /etc/agent-os/access
 fi
 install -d -m 0700 -o agent -g agent /var/lib/agent-os /var/cache/agent-os
-# Give the worker a stable mount point to mask before any interactive login.
-setpriv --reuid=agent --regid=agent --clear-groups --no-new-privs mkdir -m 0700 -p /home/agent/.config/gh
+# Give the worker stable mount points before the first interactive login.
+setpriv --reuid=agent --regid=agent --clear-groups --no-new-privs \
+    mkdir -m 0700 -p /home/agent/{.config/gh,.codex,.claude,.t3,.gnupg,.ssh}
 install -m 0644 tmpfiles.conf /etc/tmpfiles.d/agent-os.conf
 systemd-tmpfiles --create /etc/tmpfiles.d/agent-os.conf
 install -m 0755 grant /usr/local/lib/agent-os/

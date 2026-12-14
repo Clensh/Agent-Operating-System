@@ -4,7 +4,8 @@ Description=Agent OS verification queue
 
 [Service]
 # Background builds use explicitly provisioned CI credentials only.
-InaccessiblePaths=/home/agent/.config/gh
+InaccessiblePaths=/home/agent/.config/gh /home/agent/.codex /home/agent/.claude /home/agent/.t3 /home/agent/.ssh /home/agent/.gnupg
+InaccessiblePaths=-/home/agent/.claude.json -/home/agent/.git-credentials -/home/agent/.netrc
 ExecStart=/opt/agent-os/current/bin/aos-worker
 ExecStopPost=/usr/bin/rm -f /run/agent-os-user/wakeup.sock /run/agent-os-user/pipeline.json
 KillMode=control-group

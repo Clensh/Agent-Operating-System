@@ -1,6 +1,19 @@
 """Offline language projects for the slower on-host release check."""
 
 FIXTURES = {
+    "make": {
+        "Makefile": ".PHONY: test\ntest:\n\t@mkdir -p build && $(CC) -O2 test.c -o build/probe && ./build/probe\n",
+        "test.c": "#include <string.h>\nint main(void){return strspn(\"27x\", \"0123456789\")!=2;}\n",
+    },
+    "perl": {
+        "t/path.t": "use Test::More tests => 2;\nuse File::Basename;\nis basename('src/a.pm'), 'a.pm';\nis dirname('src/a.pm'), 'src';\n",
+    },
+    "lua": {
+        "tests/run.lua": "local text = 'naïve'\nassert(utf8.len(text) == 5)\nassert(#text == 6)\n",
+    },
+    "bash": {
+        "tests/run.sh": "set -eu\nargs=('one entry' two)\n[[ $CI == true && ${#args[@]} == 2 && ${args[0]} == 'one entry' ]]\n",
+    },
     "swift": {
         "Package.swift": """// swift-tools-version: 6.0
 import PackageDescription

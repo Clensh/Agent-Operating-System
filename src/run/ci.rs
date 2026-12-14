@@ -12,7 +12,7 @@ mod select;
 mod summary;
 use super::{Budget, interruptible, schedule::Scheduler};
 use crate::{
-    project::{Git, Overlay, files, proposed},
+    project::{Git, Index, Overlay, files, proposed},
     system::Paths,
 };
 use anyhow::{Context, Result, bail, ensure};
@@ -136,6 +136,12 @@ pub(crate) async fn run(root: &Path, paths: &Paths, options: Options<'_>) -> Res
         (!fresh && !prime).then_some(paths),
     )?;
     let guard = request.scope.fingerprint.as_deref();
+    if expected.is_some() || guard.is_some() {
+        ensure!(
+            Index::for_files(root, &[manifest::FILE])?.contains(manifest::FILE),
+            "the CI manifest must be part of the verified Git inputs"
+        );
+    }
     if let Some(hash) = expected {
         ensure!(
             guard.map_or_else(|| matches(root, hash), |v| hash == v),

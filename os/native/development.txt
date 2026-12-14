@@ -1,4 +1,5 @@
 arc-theme
+bash
 bat
 bison
 bzip2
@@ -60,6 +61,7 @@ ninja-build
 openjdk-21-jdk-headless
 openjdk-21-jre-headless
 patch
+perl
 php-cli
 php8.3-cli
 phpunit

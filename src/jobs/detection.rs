@@ -28,6 +28,24 @@ impl<'a> ProjectChecks<'a> {
             Task::TestPython => self.files().unittest,
             Task::TestPytest => self.files().pytest,
             Task::TestDotnet => self.files().dotnet,
+            Task::TestPerl => self
+                .root
+                .join("t")
+                .symlink_metadata()
+                .is_ok_and(|m| m.is_dir()),
+            Task::TestMake => {
+                use crate::project::files;
+                files::directory(self.root)
+                    .and_then(|d| files::read_text(&d, check.marker))
+                    .is_ok_and(|text| {
+                        text.lines().any(|line| {
+                            !line.starts_with(['#', '\t'])
+                                && line.split_once(':').is_some_and(|(target, rule)| {
+                                    !rule.starts_with('=') && target.trim() == "test"
+                                })
+                        })
+                    })
+            }
             Task::TestPhp => ["vendor/bin/phpunit", "phpunit.xml", "phpunit.xml.dist"]
                 .iter()
                 .any(|file| self.root.join(file).is_file()),

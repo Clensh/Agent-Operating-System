@@ -23,6 +23,10 @@ pub enum Task {
     TestSwift,
     TestZig,
     TestElixir,
+    TestMake,
+    TestPerl,
+    TestLua,
+    TestBash,
     // Preserve access to history from a newer release. Never accept or run it.
     #[serde(skip_deserializing)]
     Unsupported,
@@ -143,10 +147,34 @@ pub(crate) const CHECKS: &[Check] = &[
         "mix",
         "mix.exs",
     ),
+    Check::new(
+        TestMake,
+        "test_make",
+        "Make · test target",
+        "make",
+        "Makefile",
+    ),
+    Check::new(TestPerl, "test_perl", "Perl · TAP tests", "prove", "t"),
+    Check::new(
+        TestLua,
+        "test_lua",
+        "Lua · test script",
+        "lua",
+        "tests/run.lua",
+    ),
+    Check::new(
+        TestBash,
+        "test_bash",
+        "Bash · test script",
+        "bash",
+        "tests/run.sh",
+    ),
 ];
 
 impl Task {
-    pub(crate) const SCRIPTS: [Task; 4] = [TestPython, TestPytest, TestRuby, TestPhp];
+    pub(crate) const SCRIPTS: [Task; 7] = [
+        TestPython, TestPytest, TestRuby, TestPhp, TestPerl, TestLua, TestBash,
+    ];
 
     pub(crate) fn includes(self, ext: &str) -> bool {
         match self {
@@ -169,6 +197,13 @@ impl Task {
             TestSwift => ext == "swift",
             TestZig => ext == "zig",
             TestElixir => matches!(ext, "ex" | "exs"),
+            TestMake => matches!(
+                ext,
+                "mk" | "c" | "cc" | "cpp" | "h" | "hpp" | "cxx" | "s" | "cu"
+            ),
+            TestPerl => matches!(ext, "t" | "pm" | "pl"),
+            TestLua => ext == "lua",
+            TestBash => matches!(ext, "bash" | "sh"),
             _ => false,
         }
     }

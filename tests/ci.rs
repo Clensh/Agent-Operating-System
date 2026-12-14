@@ -254,3 +254,31 @@ fn successful_graph_learns_costs_but_never_skips_work_or_owns_the_checkout() {
     assert_eq!(fresh["priority"], cold["priority"]);
     assert_eq!(fs::read_to_string(path).unwrap(), "{");
 }
+
+#[test]
+fn an_ignored_manifest_cannot_execute_under_a_git_fingerprint() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    git(root, &["init", "-q"]);
+    fs::write(root.join(".gitignore"), ".aos/\n").unwrap();
+    git(root, &["add", ".gitignore"]);
+    let digest = agent_os::project::Git
+        .fingerprint(root)
+        .unwrap()
+        .sha256
+        .unwrap();
+    write(
+        root,
+        json!({"version":1,"steps":[{"id":"check","argv":["touch","started"]}]}),
+    );
+    assert_eq!(
+        agent_os::project::Git
+            .fingerprint(root)
+            .unwrap()
+            .sha256
+            .as_ref(),
+        Some(&digest)
+    );
+    invoke(root, &["run", "--expect", &digest], false);
+    assert!(!root.join("started").exists());
+}

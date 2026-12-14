@@ -165,6 +165,14 @@ pub(crate) fn plan(task: Task, root: &Path, slots: usize) -> Result<Vec<Command>
                 .env("ERL_FLAGS", format!("+S {slots}"));
             vec![cmd]
         }
+        Task::TestMake => vec![check(&["-f", "Makefile", "-j", &slots, "test"])?],
+        Task::TestPerl => vec![check(&["-r", "-j", &slots, "t"])?],
+        Task::TestLua => vec![check(&["tests/run.lua"])?],
+        Task::TestBash => {
+            let mut cmd = check(&["--noprofile", "--norc", "tests/run.sh"])?;
+            cmd.env_remove("BASH_ENV");
+            vec![cmd]
+        }
         Task::Ci => bail!("CI is executed by the pipeline scheduler"),
         Task::Unsupported => bail!("This check requires a different Agent OS release."),
         Task::Map => {

@@ -19,6 +19,11 @@ pub(crate) fn validate(task: Task, output: &mut crate::command::Output) {
 
 fn rejection(task: Task, stdout: &str, clipped: bool) -> Option<&'static str> {
     let empty = match task {
+        Task::TestPerl => stdout
+            .lines()
+            .rev()
+            .take(6)
+            .any(|s| s.trim() == "Result: NOTESTS"),
         Task::TestPython => stdout
             .lines()
             .rev()

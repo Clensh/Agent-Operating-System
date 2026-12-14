@@ -15,8 +15,9 @@ from qa.bench import executable, fixture, request
 
 def verify(binary, limits, tmp):
     def call(command, body=None, ok=True):
+        argv = command.split()
         proc = subprocess.run(
-            [binary, command],
+            [binary, *argv],
             input=json.dumps(body).encode(),
             check=False,
             capture_output=True,
@@ -37,6 +38,8 @@ def verify(binary, limits, tmp):
     if limits.tasks:
         assert 0 < capacity["task_slots"] < limits.tasks
     stats = {}
+    (tmp / ".aos").mkdir()
+    manifest = tmp / ".aos/ci.json"
     for name, reservation in (
         ("default", {}),
         ("waiting", {"cpu_millicores": min(100, cpu), "memory_mib": 16}),
@@ -57,6 +60,17 @@ def verify(binary, limits, tmp):
         else:
             assert high <= max(1, cpu // 1000)
         stats[name] = {"peak": high, "elapsed_ms": actual["elapsed_ms"]}
+        manifest.write_text(json.dumps({"version": 1, **plan}))
+        forecast = call("ci plan")
+        assert forecast["budget"]["cpu_millicores"] == cpu
+        result = call("ci run --fresh")
+        peak = result["peak_parallelism"]
+        assert result["ok"] and len(result["steps"]) == len(steps)
+        if name == "waiting":
+            assert peak * reservation["cpu_millicores"] <= cpu
+        else:
+            assert peak <= max(1, (cpu + 999) // 1000)
+        stats["ci_" + name] = {"peak": peak, "elapsed_ms": result["elapsed_ms"]}
     # A bad last reservation must fail before even the first command runs.
     invalid = {
         "steps": [
@@ -66,6 +80,8 @@ def verify(binary, limits, tmp):
     }
     if (capacity["command_memory_mib"] or 0) in range(1, 16_777_216):
         call("run", invalid, False)
+        manifest.write_text(json.dumps({"version": 1, **invalid}))
+        call("ci run", ok=False)
         assert not (tmp / "unexpected").exists()
     print(
         json.dumps(
@@ -135,5 +151,6 @@ if __name__ == "__main__":
     args = parser.parse_args()
     with tempfile.TemporaryDirectory(prefix="aos-capacity-") as tmp:
         verify(args.binary, args, Path(tmp))
-        if args.large:
+    if args.large:
+        with tempfile.TemporaryDirectory(prefix="aos-inventory-") as tmp:
             oversized(args.binary, Path(tmp))

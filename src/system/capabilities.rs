@@ -28,7 +28,7 @@ const GROUPS: &[(&str, &str)] = &[
     ),
     (
         "languages",
-        "rustc cargo rustfmt python python3 uv pip pytest go gofmt node npm npx pnpm yarn bun deno tsc esbuild java javac mvn gradle kotlinc dotnet ruby bundle rake php composer phpunit lua perl swift swiftc zig elixir mix",
+        "rustc cargo rustfmt python python3 uv pip pytest go gofmt node npm npx pnpm yarn bun deno tsc esbuild java javac mvn gradle kotlinc dotnet ruby bundle rake php composer phpunit lua perl prove swift swiftc zig elixir mix",
     ),
     (
         "shell",
@@ -86,13 +86,15 @@ pub fn capabilities(root: &Path) -> Value {
     let mode = paths.mode();
     json!({
         "roles":mode,
+        "github":{"check":"aos github status","login":"aos github login","import":"aos github clone OWNER/REPO [NAME]"},
         "ci":{"enabled":mode.ci,"configured":root.join(".aos/ci.json").is_file(),
-            "preview":"aos ci plan","execute":"aos ci run","queue":"aos check ci","prepare":"aos ci prime --patch"},
+            "preview":"aos ci plan","execute":"aos ci run","queue":"aos check ci","prepare":"aos ci prime --patch",
+            "select":"aos ci plan --base REF","create":"aos ci init [RUNNER ...]"},
         "version": VERSION, "commands": commands, "checks":checks, "build_slots":slots(&metrics), "local":super::Budget::local(),
         "read_tools":crate::tools::descriptions().map(|(name,_)|name).collect::<Vec<_>>(),
         "desktop":paths.desktop_state(), "queue":mode.ci && paths.run.join("wakeup.sock").exists(),
         "maintenance": paths.draining(),
         "updates": paths.update_details().ok(),
-        "usage":"aos guide for examples. Discover schemas with aos tools TOOL. Pass JSON to aos call TOOL or batch independent reads. Preview commands and edits with plan_commands and preview_edits. Use the approved terminal for aos inspect (language server), run, edit, patch, check, desktop and browser. Detected checks are file hints. Dependencies and test coverage still need verification."
+        "usage":"aos guide for examples. Discover schemas with aos tools TOOL. Pass JSON to aos call TOOL or batch independent reads. Preview commands and edits with plan_commands and preview_edits. Use ci_plan to inspect a trusted pipeline before execution. Use the approved terminal for aos inspect (language server), run, edit, patch, check, ci, github, desktop and browser. Detected checks are file hints. Dependencies and test coverage still need verification."
     })
 }

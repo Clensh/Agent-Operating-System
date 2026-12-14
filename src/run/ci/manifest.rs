@@ -213,6 +213,11 @@ pub(super) fn init(root: &Path, names: &[String]) -> Result<Value> {
                 tasks.push(check.task);
             }
         }
+        // Make often wraps the same language tests. Do not start it as a
+        // concurrent second writer unless the user selects it explicitly.
+        if tasks.len() > 1 {
+            tasks.retain(|t| *t != Task::TestMake);
+        }
         let mentions = |file: &str, name: &str| {
             files::directory(root)
                 .and_then(|d| files::read_text(&d, file))

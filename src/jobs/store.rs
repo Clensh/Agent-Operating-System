@@ -4,7 +4,7 @@ use super::{
 };
 use anyhow::{Result, ensure};
 use rusqlite::{Connection, OpenFlags, OptionalExtension, TransactionBehavior, params};
-use std::{path::Path, time::Duration};
+use std::{path::Path, sync::LazyLock, time::Duration};
 
 pub struct Store(pub(super) Connection);
 
@@ -135,34 +135,42 @@ impl Store {
     }
 
     fn claim_allowed(&mut self, builds: bool, scripts: bool, limit: usize) -> Result<Option<Job>> {
-        let [python, pytest, ruby, php] = Task::SCRIPTS.map(Task::name);
-        let sql = format!("UPDATE jobs SET state='running', started=unixepoch()
+        static CLAIM: LazyLock<String> = LazyLock::new(|| {
+            // The placeholders follow the runner catalog so a new script
+            // cannot be left out of the low-memory admission path.
+            let scripts = (6..6 + Task::SCRIPTS.len())
+                .map(|slot| format!("?{slot}"))
+                .collect::<Vec<_>>()
+                .join(",");
+            format!(
+                "UPDATE jobs SET state='running', started=unixepoch()
             WHERE rowid=(SELECT q.rowid FROM jobs q
-              WHERE q.state='queued' AND (?1 OR q.task IN (?2,?3) OR (?4 AND q.task IN (?5,?6,?7,?8)))
+              WHERE q.state='queued' AND (?1 OR q.task IN (?2,?3) OR (?4 AND q.task IN ({scripts})))
                 AND NOT EXISTS (SELECT 1 FROM jobs b WHERE b.state IN ('running','stopping')
                   AND (q.task='ci' OR b.task='ci' OR b.project=q.project))
                 AND (?1=0 OR NOT EXISTS (SELECT 1 FROM jobs prior WHERE prior.state='queued'
                   AND prior.task='ci' AND prior.rowid < q.rowid))
               ORDER BY q.rowid LIMIT 1)
-            AND (SELECT COUNT(*) FROM jobs WHERE state IN ('running','stopping')) < ?9
-            RETURNING {SUMMARY}, output");
+            AND (SELECT COUNT(*) FROM jobs WHERE state IN ('running','stopping')) < ?5
+            RETURNING {SUMMARY}, output"
+            )
+        });
+        // Numbered parameters go first. The script list starts at slot six.
+        let fixed: [&dyn rusqlite::ToSql; 5] = [
+            &builds,
+            &Task::Map.name(),
+            &Task::CheckDiff.name(),
+            &scripts,
+            &(limit as i64),
+        ];
+        let scripts = Task::SCRIPTS.map(Task::name);
+        let bindings = fixed
+            .into_iter()
+            .chain(scripts.iter().map(|name| name as &dyn rusqlite::ToSql));
         Ok(self
             .0
-            .query_row(
-                &sql,
-                params![
-                    builds,
-                    Task::Map.name(),
-                    Task::CheckDiff.name(),
-                    scripts,
-                    python,
-                    pytest,
-                    ruby,
-                    php,
-                    limit as i64
-                ],
-                read,
-            )
+            .prepare(&CLAIM)?
+            .query_row(rusqlite::params_from_iter(bindings), read)
             .optional()?)
     }
 
