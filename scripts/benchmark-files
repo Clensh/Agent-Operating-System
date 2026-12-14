@@ -1,0 +1,188 @@
+#!/usr/bin/env python3
+"""Compare disposable file work inside programs, without compiler or startup time."""
+
+import argparse
+import ctypes
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+HERE = Path(__file__).resolve()
+sys.path.insert(0, str(HERE.parent))
+from qa.bench import executable
+from qa.file_cases.build import build
+
+
+def cpu_clock(pid):
+    # Linux process CPU clock. Keep the child alive until both clocks have
+    # been read so runtime shutdown cannot race the measurement.
+    get_id = ctypes.CDLL(None).clock_getcpuclockid
+    get_id.argtypes = [ctypes.c_int, ctypes.POINTER(ctypes.c_int)]
+    clock = ctypes.c_int()
+    error = get_id(pid, ctypes.byref(clock))
+    if error:
+        raise OSError(error, os.strerror(error))
+    return clock.value
+
+
+def filesystem(path):
+    return subprocess.check_output(["stat", "-f", "-c", "%T", path], text=True).strip()
+
+
+def measure(report, count, command):
+    # The same two pipes serve every runtime. Include the signal but exclude
+    # compiler time, process creation and interpreter startup from the interval.
+    # An explicit directory prevents tempfile from silently falling back
+    # to another disk when the selected baseline cannot be written.
+    with tempfile.TemporaryDirectory(
+        prefix="file-case-", dir=os.environ["TMPDIR"]
+    ) as work:
+        with subprocess.Popen(
+            command, cwd=work, stdin=subprocess.PIPE, stdout=subprocess.PIPE
+        ) as child:
+            if child.stdout.readline() != b"ready\n":
+                child.kill()
+                raise RuntimeError(f"{report.name} did not signal readiness")
+            clock = cpu_clock(child.pid)
+            before = time.clock_gettime_ns(clock)
+            start = time.monotonic_ns()
+            child.stdin.write(b"go\n")
+            child.stdin.flush()
+            line = child.stdout.readline()
+            duration = time.monotonic_ns() - start
+            used = time.clock_gettime_ns(clock) - before
+            child.stdin.close()
+            if line != b"done\n" or child.stdout.read() or child.wait():
+                raise RuntimeError(f"{report.name} failed the readback check")
+        # Independent validation, outside the body timing. Never infer success
+        # from a fast exit or a cached result from a language test framework.
+        root = Path(work)
+        storage = filesystem(root)
+        if sum(1 for _ in root.iterdir()) != count:
+            raise RuntimeError(f"wrong number of outputs from {report.name}")
+        for i in range(count):
+            name = f"item-{i}"
+            if (root / name).read_bytes() != f"{name}\n".encode():
+                raise RuntimeError(f"incorrect output from {report.name} in {name}")
+    with report.open("x") as f:
+        print(duration, used, storage, file=f)
+
+
+def compare(work, args):
+    programs = build(work, args.files)
+    reports = work / "times"
+    reports.mkdir()
+    project = work / "project"
+    config = project / ".aos/ci.json"
+    config.parent.mkdir(parents=True)
+    env = dict(
+        os.environ,
+        XDG_CACHE_HOME=str(work / "cache"),
+        TMPDIR=str(args.disk),
+        TMP=str(args.disk),
+        TEMP=str(args.disk),
+    )
+    cases = []
+    for name, command in programs.items():
+        args_for_case = [
+            sys.executable,
+            "-IB",
+            str(HERE),
+            "--case",
+            str(reports / name),
+            str(args.files),
+            *command,
+        ]
+        cases.append({"id": name, "argv": args_for_case, "timeout_ms": 30000})
+    # Hold the concurrency at one. Only the test's temporary filesystem changes.
+    step = {
+        "id": "generate",
+        "threads": 1,
+        "memory_mib": 512,
+        "suite": {"cases": cases, "case_memory_mib": 400, "max_parallelism": 1},
+    }
+    rows = []
+    for trial in range(-1, args.trials):
+        for scratch in [True, False] if trial % 4 in (1, 2) else [False, True]:
+            spec = step | ({"scratch_mib": 32} if scratch else {})
+            config.write_text(
+                json.dumps({"version": 1, "parallelism": 1, "steps": [spec]})
+            )
+            run = subprocess.run(
+                [args.binary, "ci", "run", "--fresh"],
+                cwd=project,
+                check=False,
+                env=env,
+                capture_output=True,
+                timeout=600,
+            )
+            if run.returncode:
+                raise RuntimeError(
+                    (run.stdout + run.stderr).decode(errors="replace")[-2000:]
+                )
+            job = json.loads(run.stdout)["steps"][0]
+            suite = job["suite"]
+            backend = job.get("scratch", "system")
+            if (
+                not job["ok"]
+                or suite["passed"] != len(cases)
+                or suite["peak_parallelism"] != 1
+                or suite["learned"]
+                or [r["id"] for r in suite["results"]] != list(programs)
+                or backend != ("tmpfs" if scratch else "system")
+            ):
+                raise RuntimeError(f"invalid execution or unexpected storage {backend}")
+            times = {}
+            cpu = {}
+            expected = "tmpfs" if scratch else filesystem(args.disk)
+            for name in programs:
+                path = reports / name
+                elapsed, used, actual = path.read_text().split()
+                times[name], cpu[name] = int(elapsed), int(used)
+                if actual != expected or min(times[name], cpu[name]) <= 0:
+                    raise RuntimeError(f"unverified {name} sample on {actual}")
+                path.unlink()
+            rows.append(
+                {
+                    "trial": trial,
+                    "backend": backend,
+                    "execution_ms": suite["execution_ms"],
+                    "body_ns": times,
+                    "cpu_ns": cpu,
+                }
+            )
+    return {"files": args.files, "trials": args.trials, "samples": rows}
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("binary", type=executable, default="aos", nargs="?")
+    parser.add_argument("--trials", type=int, default=12)
+    parser.add_argument("--files", type=int, default=1024)
+    parser.add_argument("--disk", type=Path, default=Path("/tmp"))
+    args = parser.parse_args()
+    if sys.platform != "linux":
+        parser.error("this benchmark needs Linux and the Agent OS language SDKs")
+    args.disk = args.disk.resolve()
+    if not 1 <= args.trials <= 100 or not 1 <= args.files <= 4096:
+        parser.error("use 1–100 trials and 1–4096 files")
+    if not args.disk.is_dir() or not os.access(args.disk, os.W_OK | os.X_OK):
+        parser.error("use an existing writable directory for --disk")
+    fstype = filesystem(args.disk)
+    if fstype in {"tmpfs", "ramfs"}:
+        parser.error("use a disk-backed temporary directory")
+    with tempfile.TemporaryDirectory(prefix="ci-files-") as work:
+        result = compare(Path(work), args)
+    result["disk_type"] = fstype
+    print(json.dumps(result, indent=2))
+
+
+if __name__ == "__main__":
+    if sys.argv[1:2] == ["--case"]:
+        measure(Path(sys.argv[2]), int(sys.argv[3]), sys.argv[4:])
+    else:
+        main()
