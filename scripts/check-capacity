@@ -3,13 +3,14 @@
 
 import argparse
 import json
+import os
 import subprocess
 import sys
 import tempfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from qa.bench import executable
+from qa.bench import executable, fixture, request
 
 
 def verify(binary, limits, tmp):
@@ -78,12 +79,61 @@ def verify(binary, limits, tmp):
     )
 
 
+def oversized(binary, root):
+    # Generate only the index and two files, keeping this independent of disk speed.
+    os.environ.update(
+        GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull, GIT_OPTIONAL_LOCKS="0"
+    )
+    count = 250_001
+    fixture(root, count, False)
+    (root / "kept.rs").write_text("first\nsecond\n")
+    (root / ".env").write_text("not visible")
+    with subprocess.Popen(
+        [binary, "mcp"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, cwd=root
+    ) as proc:
+        read = {"path": "kept.rs", "limit": 1}
+        first = request(proc, "read_excerpt", read)[1]
+        assert first["lines"] == ["first"]
+        continued = request(
+            proc,
+            "read_excerpt",
+            {**read, "start": first["next"], "expected_sha256": first["sha256"]},
+        )[1]
+        assert continued["lines"] == ["second"]
+        pack = request(
+            proc,
+            "batch",
+            {
+                "calls": [
+                    {"tool": "project_map"},
+                    {"tool": "read_excerpt", "arguments": read},
+                    {"tool": "read_excerpt", "arguments": {"path": ".env"}},
+                ]
+            },
+        )[1]
+        denied, file, private = pack["results"]
+        assert "budget" in denied["error"] or "headroom" in denied["error"]
+        assert file["result"] == first and "error" in private
+        proc.stdin.close()
+        assert proc.wait(timeout=4) == 0
+        print(
+            "Full map refused at inventory cap. Literal reads and exclusions preserved."
+        )
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("binary", type=executable)
     parser.add_argument("--cpu", type=int, help="ceiling in millicores")
     parser.add_argument("--memory", type=int, help="ceiling in MiB")
     parser.add_argument("--tasks", type=int, help="ceiling in tasks")
+    parser.add_argument(
+        "--large",
+        action="store_true",
+        help="also check a 250,001-entry index, allow 384 MiB for the generator",
+    )
     args = parser.parse_args()
     with tempfile.TemporaryDirectory(prefix="aos-capacity-") as tmp:
         verify(args.binary, args, Path(tmp))
+        if args.large:
+            oversized(args.binary, Path(tmp))

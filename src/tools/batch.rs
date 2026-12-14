@@ -69,25 +69,31 @@ impl Toolset {
             .map(|c| need(&c.tool))
             .max()
             .unwrap_or(Need::None);
-        let scoped;
-        let index = match scope {
-            Need::None => None,
-            Need::Files if !self.persistent => {
-                let paths: Vec<_> = calls
-                    .iter()
-                    .filter(|c| need(&c.tool) == Need::Files)
-                    .filter_map(|c| c.arguments["path"].as_str())
-                    .collect();
-                scoped = Index::for_files(&root, &paths);
-                Some(scoped.as_ref().map_err(|e| e.to_string()))
-            }
-            _ => Some(self.snapshot(refresh).map_err(|e| e.to_string())),
-        };
+        let paths: Vec<_> = calls
+            .iter()
+            .filter(|c| need(&c.tool) == Need::Files)
+            .filter_map(|c| c.arguments["path"].as_str())
+            .collect();
+        let index = (scope != Need::None).then(|| {
+            self.snapshot(refresh, (scope == Need::Files).then_some(paths.as_slice()))
+                .map_err(|e| e.to_string())
+        });
+        // A monorepo may exceed the inventory cap. Group literal lookups
+        // separately in that case, without exposing a partial project map.
+        let scoped = (scope == Need::Project && matches!(index, Some(Err(_))) && !paths.is_empty())
+            .then(|| Index::for_files(&root, &paths));
         let read = |call: &Call| {
-            let result = query(&root, &call.tool, &call.arguments, || match &index {
-                Some(Ok(i)) => Ok(*i),
-                Some(Err(e)) => bail!("{e}"),
-                None => bail!("inventory unavailable"),
+            let result = query(&root, &call.tool, &call.arguments, || {
+                if need(&call.tool) == Need::Files
+                    && let Some(files) = &scoped
+                {
+                    return files.as_ref().map_err(|err| anyhow::anyhow!("{err}"));
+                }
+                match &index {
+                    Some(Ok(i)) => Ok(*i),
+                    Some(Err(e)) => bail!("{e}"),
+                    None => bail!("inventory unavailable"),
+                }
             });
             page(result)
         };

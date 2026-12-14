@@ -34,6 +34,19 @@ fn scoped_reads_share_git_but_never_turn_into_a_project_listing() {
     }
     let next = tools.call("project_map", &json!({})).unwrap();
     assert_eq!(next["files"], 6);
+    let mut live = Toolset::new(root.to_owned());
+    let request = json!({"calls":calls});
+    assert_eq!(live.call("batch", &request).unwrap(), result);
+    assert_eq!(
+        live.call("read_excerpt", &json!({"path":"src/other"}))
+            .unwrap()["lines"][0],
+        "src/other"
+    );
+    assert_eq!(live.call("project_map", &json!({})).unwrap()["files"], 6);
+    assert_eq!(
+        live.call("find_files", &json!({"query":"one"})).unwrap()["results"],
+        json!(["src/one"])
+    );
 }
 
 #[test]
