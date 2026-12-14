@@ -74,6 +74,11 @@ if __name__ == "__main__":
         nargs="+",
         help="optional baseline first, candidate last",
     )
+    parser.add_argument(
+        "--console",
+        action="store_true",
+        help="measure the corresponding aosd binaries instead of MCP",
+    )
     args = parser.parse_args()
     if not sys.platform.startswith("linux") or len(args.binaries) > 2:
         parser.error("Pass one or two Linux binaries on a Linux host.")
@@ -81,4 +86,9 @@ if __name__ == "__main__":
         GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull, GIT_OPTIONAL_LOCKS="0"
     )
     with tempfile.TemporaryDirectory(prefix="aos-qa-idle-") as tmp:
-        verify(Path(tmp), args.binaries)
+        if args.console:
+            from qa import idle_console
+
+            idle_console.verify(Path(tmp), args.binaries)
+        else:
+            verify(Path(tmp), args.binaries)

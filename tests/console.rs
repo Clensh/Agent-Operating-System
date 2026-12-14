@@ -263,3 +263,46 @@ async fn browser_boundary_blocks_cross_site_calls_and_reused_or_mis_scoped_crede
     );
     assert!(!desktop.exists());
 }
+
+#[tokio::test]
+async fn authenticated_status_wakes_an_idle_feed_and_events_reuse_the_fresh_sample() {
+    use futures_util::StreamExt;
+    use tokio::time::{Duration, timeout};
+    let temp = tempfile::tempdir().unwrap();
+    let (app, grant) = fixture(temp.path());
+    let origin = "http://127.0.0.1:4710";
+    let (_, session) = call(&app, "POST", "/api/claim", &grant, origin, json!({})).await;
+    let key = session["key"].as_str().unwrap();
+    let (code, latest) = call(&app, "GET", "/api/status", key, origin, json!({})).await;
+    assert_eq!(code, 200);
+    assert!(latest["metrics"]["cores"].as_u64().unwrap() >= 1);
+    let response = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("GET")
+                .uri("/api/events")
+                .header("Host", "127.0.0.1:4710")
+                .header("Authorization", format!("Bearer {key}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let mut events = response.into_body().into_data_stream();
+    let first = timeout(Duration::from_secs(2), events.next())
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    let message = std::str::from_utf8(&first)
+        .unwrap()
+        .trim()
+        .strip_prefix("data:")
+        .unwrap();
+    let event: Value = serde_json::from_str(message).unwrap();
+    assert_eq!(event["version"], latest["version"]);
+    assert!(event["at"].as_u64() >= latest["at"].as_u64());
+    let (_, history) = call(&app, "GET", "/api/history", key, origin, json!({})).await;
+    assert!(!history.as_array().unwrap().is_empty());
+}

@@ -29,7 +29,8 @@ struct App {
     paths: Arc<Paths>,
     db: Arc<Mutex<Store>>,
     auth: Arc<Auth>,
-    samples: Arc<watch::Receiver<String>>,
+    samples: Arc<watch::Receiver<feed::Reading>>,
+    refresh: Arc<tokio::sync::Notify>,
     history: Arc<Mutex<std::collections::VecDeque<feed::Point>>>,
     pairing: Arc<Semaphore>,
     workspaces: Arc<workspace::Cache>,
@@ -75,12 +76,13 @@ impl IntoResponse for Error {
 }
 
 pub fn router(paths: Paths, key: Vec<u8>, web: PathBuf) -> Result<Router> {
-    let (tx, samples) = watch::channel(String::new());
+    let (tx, samples) = watch::channel(feed::Reading::default());
     let app = App {
         db: Arc::new(Mutex::new(Store::open(&paths.database())?)),
         auth: Arc::new(Auth::new(key)?),
         paths: Arc::new(paths),
         samples: Arc::new(samples),
+        refresh: Arc::default(),
         history: Arc::default(),
         pairing: Arc::new(Semaphore::new(1)),
         workspaces: Arc::default(),

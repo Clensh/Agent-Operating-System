@@ -92,7 +92,9 @@ impl Sampler {
         self.collect(workspace, Limits::current())
     }
 
-    fn collect(&mut self, workspace: &Path, worker: Limits) -> Metrics {
+    // The idle console retains a real one-second CPU and memory trace.
+    // Avoid service, disk, network and pressure queries until a consumer asks.
+    pub(crate) fn vitals(&mut self) -> Metrics {
         let mem = read("/proc/meminfo");
         let bytes = |key| {
             mem.lines()
@@ -101,9 +103,8 @@ impl Sampler {
                 .unwrap_or(0)
                 * 1024
         };
-        let (disk_total, disk_free) = disk(workspace);
         let cpu = read("/proc/stat");
-        let mut m = Metrics {
+        Metrics {
             cpu: self.cpu_sample(&cpu),
             cores: cpu
                 .lines()
@@ -114,6 +115,13 @@ impl Sampler {
                 .max(1),
             mem_total: bytes("MemTotal:"),
             mem_free: bytes("MemAvailable:"),
+            ..Default::default()
+        }
+    }
+
+    fn collect(&mut self, workspace: &Path, worker: Limits) -> Metrics {
+        let (disk_total, disk_free) = disk(workspace);
+        let mut m = Metrics {
             build_memory: worker.memory,
             build_tasks: worker.tasks,
             build_millicores: worker.millicores,
@@ -133,7 +141,7 @@ impl Sampler {
             memory_pressure: pressure(Path::new("/proc/pressure/memory"))
                 .max(worker.memory_pressure),
             io_pressure: pressure(Path::new("/proc/pressure/io")).max(worker.io_pressure),
-            ..Default::default()
+            ..self.vitals()
         };
         // Aggregate only non-loopback interfaces visible to this workspace.
         let (rx, tx) = read("/proc/net/dev")
