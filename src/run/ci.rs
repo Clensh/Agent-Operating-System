@@ -3,6 +3,7 @@
 mod cache;
 mod execute;
 mod history;
+mod init;
 mod inputs;
 mod log;
 mod manifest;
@@ -11,6 +12,7 @@ mod priority;
 pub(crate) mod progress;
 mod scratch;
 mod select;
+mod suite;
 mod summary;
 use super::{Budget, interruptible, schedule::Scheduler};
 use crate::{
@@ -87,6 +89,7 @@ pub(crate) fn preview(root: &Path, base: Option<&str>, worker: bool) -> Result<V
     result["steps"] = json!(request.pipeline.plan.steps.iter().zip(&request.pipeline.recipes)
         .map(|(s,r)|json!({"id":s.id,"runner":r.runner.map(|t|t.name().trim_start_matches("test_")),
         "estimate_ms":r.estimate_ms,"observed_ms":r.observed_ms,
+        "suite":r.suite.as_ref().map(|spec|json!({"cases":spec.len(),"dynamic":spec.len().is_none()})),
         "after":s.after,"prepare":r.prepare.is_some(),"scratch_mib":r.scratch_mib,"auto_threads":r.elastic,"inputs":r.inputs.len()})).collect::<Vec<_>>());
     Ok(request.describe(result))
 }
@@ -163,6 +166,11 @@ pub(crate) async fn run(root: &Path, paths: &Paths, options: Options<'_>) -> Res
         builds: builds.as_ref(),
         observer,
         scratch: scratch::Pool::default(),
+        commands: tokio::sync::Semaphore::new(
+            pipeline.plan.parallelism.unwrap_or(manifest::MAX_LANES),
+        ),
+        history: request.history.as_ref(),
+        case_count: std::cell::Cell::new(0),
     };
     let mut result = schedule
         .run_observed(
@@ -217,7 +225,7 @@ pub fn terminal(args: &[String]) -> Result<()> {
         .context("expected aos ci init, plan, prime or run")?;
     if action == "init" {
         ensure!(paths.mode().ci && !paths.draining(), "CI unavailable");
-        println!("{}", manifest::init(&root, options)?);
+        println!("{}", init::init(&root, options)?);
         return Ok(());
     }
     let mut config = Options {

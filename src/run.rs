@@ -45,6 +45,13 @@ pub(crate) fn hint_threads(cmd: &mut Command, n: usize) {
     Step::thread_env(cmd, n);
 }
 
+fn valid_argv(argv: &[String]) -> bool {
+    !argv.is_empty()
+        && !argv[0].is_empty()
+        && argv.len() <= 256
+        && argv.iter().all(|arg| !arg.contains('\0'))
+}
+
 fn under(root: &Path, step: &Step) -> Result<PathBuf> {
     let Some(cwd) = &step.cwd else {
         return Ok(root.to_owned());
@@ -91,14 +98,7 @@ impl Plan {
             s.validate()?;
             let previous = &self.steps[..i];
             ensure!(!previous.iter().any(|p| p.id == s.id), "duplicate step id");
-            ensure!(
-                !s.argv.is_empty()
-                    && !s.argv[0].is_empty()
-                    && s.argv.len() <= 256
-                    && s.argv.iter().all(|arg| !arg.contains('\0')),
-                "invalid argv for {}",
-                s.id
-            );
+            ensure!(valid_argv(&s.argv), "invalid argv for {}", s.id);
             ensure!(
                 (1..=max_ms).contains(&s.timeout_ms.unwrap_or(1)),
                 "invalid step timeout"

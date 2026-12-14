@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::{
+    cell::RefCell,
     io::Read,
     path::{Path, PathBuf},
 };
@@ -20,15 +21,17 @@ struct Record {
 pub(super) struct History {
     dir: PathBuf,
     key: String,
+    staged: RefCell<Vec<Record>>,
 }
 
 impl History {
     pub fn load(root: &Path, paths: &Paths, pipeline: &mut Pipeline) -> Option<Self> {
-        if pipeline.recipes.len() < 2
-            || pipeline
-                .recipes
-                .iter()
-                .all(|r| r.estimate_ms.is_some() || r.prepare.is_some())
+        if !pipeline.recipes.iter().any(|r| r.suite.is_some())
+            && (pipeline.recipes.len() < 2
+                || pipeline
+                    .recipes
+                    .iter()
+                    .all(|r| r.estimate_ms.is_some() || r.prepare.is_some()))
         {
             return None;
         }
@@ -41,9 +44,10 @@ impl History {
         hash.update(pipeline.hash.as_bytes());
         let this = Self {
             dir,
+            staged: RefCell::default(),
             key: format!("{:x}", hash.finalize()),
         };
-        if let Ok(costs) = this.read(pipeline.recipes.len()) {
+        if let Ok(costs) = this.read(&this.key, pipeline.recipes.len()) {
             for (r, cost) in pipeline.recipes.iter_mut().zip(costs) {
                 if r.estimate_ms.is_none() && r.prepare.is_none() && cost != 0 {
                     r.observed_ms = Some(cost);
@@ -53,13 +57,33 @@ impl History {
         Some(this)
     }
 
-    fn read(&self, len: usize) -> Result<Vec<u64>> {
-        let file = files::open_relative(&files::directory(&self.dir)?, &self.key[..2], false)?;
+    pub fn case_key<'a>(
+        &self,
+        id: &str,
+        commands: impl Iterator<Item = (&'a str, &'a [String])>,
+    ) -> String {
+        let mut hash = Sha256::new();
+        hash.update(self.key.as_bytes());
+        hash.update(id.as_bytes());
+        for (name, argv) in commands {
+            hash.update([0, 0xff]);
+            hash.update(name.as_bytes());
+            for arg in argv {
+                hash.update([0]);
+                hash.update(arg.as_bytes());
+            }
+        }
+        format!("{:x}", hash.finalize())
+    }
+
+    pub fn read(&self, key: &str, len: usize) -> Result<Vec<u64>> {
+        let file = files::open_relative(&files::directory(&self.dir)?, &key[..2], false)?;
         let meta = file.metadata()?;
-        ensure!(meta.is_file() && meta.len() <= 2048, "invalid timing file");
-        let record: Record = serde_json::from_reader(file.take(2049))?;
+        let limit = 256 + len as u64 * 10;
+        ensure!(meta.is_file() && meta.len() <= limit, "invalid timing file");
+        let record: Record = serde_json::from_reader(file.take(limit + 1))?;
         ensure!(
-            record.key == self.key
+            record.key == key
                 && record.costs_ms.len() == len
                 && record.costs_ms.iter().all(|&ms| ms <= super::MAX_TEST_MS),
             "stale timing data"
@@ -67,44 +91,62 @@ impl History {
         Ok(record.costs_ms)
     }
 
-    pub fn record(&self, root: &Path, pipeline: &Pipeline, result: &Value) -> Result<()> {
+    // Commit timing data only after every step and the final input check pass.
+    pub fn stage(
+        &self,
+        key: String,
+        costs: impl Iterator<Item = (Option<u64>, u64)>,
+        elapsed_ms: u64,
+    ) {
         let mut changed = false;
-        let costs_ms = pipeline
-            .recipes
-            .iter()
-            .enumerate()
-            .map(|(i, r)| {
-                if r.estimate_ms.is_some() || r.prepare.is_some() {
+        let costs_ms = costs
+            .map(|(old, ms)| {
+                if ms == 0 {
                     return 0;
                 }
-                let ms = result["steps"][i]["elapsed_ms"]
-                    .as_u64()
-                    .unwrap_or(1)
-                    .clamp(1, super::MAX_TEST_MS);
-                if let Some(old) = r.observed_ms {
-                    // Smooth out one-off delays. Skip writes for normal jitter.
+                let ms = ms.min(super::MAX_TEST_MS);
+                if let Some(old) = old.filter(|&n| n > 0) {
                     changed |= old.abs_diff(ms) > (old / 5).max(5);
                     (old * 3 + ms).div_ceil(4)
                 } else {
-                    // Even a very short check can strand a long compiler on one core.
-                    changed |= result["elapsed_ms"].as_u64().unwrap_or_default() >= 20;
+                    changed |= elapsed_ms >= 20;
                     ms
                 }
             })
             .collect();
-        if !changed {
+        if changed {
+            self.staged.borrow_mut().push(Record { key, costs_ms });
+        }
+    }
+
+    pub fn record(&self, root: &Path, pipeline: &Pipeline, result: &Value) -> Result<()> {
+        if pipeline.recipes.len() > 1 {
+            let costs = pipeline.recipes.iter().enumerate().map(|(i, r)| {
+                let ms = if r.estimate_ms.is_some() || r.prepare.is_some() {
+                    0
+                } else {
+                    result["steps"][i]["elapsed_ms"]
+                        .as_u64()
+                        .unwrap_or(1)
+                        .max(1)
+                };
+                (r.observed_ms, ms)
+            });
+            self.stage(
+                self.key.clone(),
+                costs,
+                result["elapsed_ms"].as_u64().unwrap_or(0),
+            );
+        }
+        if self.staged.borrow().is_empty() {
             return Ok(());
         }
         let dir = cache::storage(&self.dir, root)?;
-        let mut pending = tempfile::NamedTempFile::new_in(&dir)?;
-        serde_json::to_writer(
-            &mut pending,
-            &Record {
-                key: self.key.clone(),
-                costs_ms,
-            },
-        )?;
-        pending.persist(dir.join(&self.key[..2]))?;
+        for record in self.staged.take() {
+            let mut pending = tempfile::NamedTempFile::new_in(&dir)?;
+            serde_json::to_writer(&mut pending, &record)?;
+            pending.persist(dir.join(&record.key[..2]))?;
+        }
         Ok(())
     }
 }

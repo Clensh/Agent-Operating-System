@@ -101,7 +101,13 @@ def report_steps(steps, previous):
             continue
         ms = step.get("elapsed_ms")
         elapsed = f"  {ms} ms" if type(ms) is int and state in ("passed", "failed") else ""
-        print(f"{state:<8} {name}{elapsed}", flush=True)
+        suite = step.get("suite") or {}
+        metrics = ""
+        if state in ("passed", "failed") and type(suite.get("execution_ms")) is int:
+            metrics = f" · {suite['execution_ms']} ms execution"
+            if type(suite.get("reported_tests")) is int:
+                metrics += f" · {suite['reported_tests']} tests reported"
+        print(f"{state:<8} {name}{elapsed}{metrics}", flush=True)
         previous[name] = state
 
 

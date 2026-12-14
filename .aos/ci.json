@@ -4,7 +4,11 @@
   "steps": [
     {
       "id": "test",
-      "argv": ["./scripts/test"],
+      "suite": {
+        "discover": ["./scripts/test", "--groups"],
+        "case_memory_mib": 144
+      },
+      "scratch_mib": 64,
       "exclusive": "cargo",
       "threads": "auto",
       "memory_mib": 896,

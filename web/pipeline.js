@@ -52,6 +52,22 @@ export function showResources(steps, usage, worker, cores) {
     `<div title="${note}"><dt>${icon(glyph)}${label}</dt><dd>${esc(value)}</dd></div>`).join(''));
 }
 
+function groupSummary(step,elapsed) {
+  const data=step.suite;
+  if (!data) return '';
+  const count=Number.isInteger(data.reported_tests)?`${data.reported_tests} tests`:'';
+  const timing=ms=>elapsed({elapsed_ms:ms});
+  if (step.state==='running') {
+    const failures=data.finished-data.passed;
+    return [`${data.finished}/${data.groups} groups`,failures?`${failures} failed`:count]
+      .filter(Boolean).join(' · ');
+  }
+  return [
+    step.state==='failed' && `${data.passed}/${data.groups} groups passed`,
+    count,Number.isFinite(data.execution_ms) && `${timing(data.execution_ms)} execution`
+  ].filter(Boolean).join(' · ');
+}
+
 export function showSteps(node, steps, elapsed) {
   if (!node || !steps?.length) return;
   const counts={done:0, failed:0};
@@ -62,7 +78,7 @@ export function showSteps(node, steps, elapsed) {
     const extra=Object.hasOwn(cache,step.artifact)?cache[step.artifact]:'';
     const timing=step.elapsed_ms==null?'':elapsed(step);
     const running=step.state==='running' && step.started;
-    const hint=step.blocked_by ? `Needs ${step.blocked_by}` : [
+    const hint=step.blocked_by ? `Needs ${step.blocked_by}` : groupSummary(step,elapsed) || [
       step.threads>1 && `${step.threads} threads`,
       step.scratch==='tmpfs' && 'RAM scratch'
     ].filter(Boolean).join(' · ');

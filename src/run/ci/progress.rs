@@ -29,7 +29,22 @@ pub(crate) struct Snapshot {
 }
 
 #[derive(Serialize, Deserialize)]
+struct SuiteProgress {
+    groups: usize,
+    finished: usize,
+    passed: usize,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    reported_tests: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    execution_ms: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    discovery_ms: Option<u64>,
+}
+
+#[derive(Serialize, Deserialize)]
 struct Row {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    suite: Option<SuiteProgress>,
     id: String,
     state: String,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -61,6 +76,7 @@ fn row(name: &str, item: &Value, active: Option<(u64, u64)>) -> Row {
         "failed"
     };
     Row {
+        suite: SuiteProgress::deserialize(&item["suite"]).ok(),
         id: name.to_owned(),
         state: state.to_owned(),
         elapsed_ms: item["elapsed_ms"].as_u64(),
@@ -105,26 +121,51 @@ impl<'a> Progress<'a> {
 
     pub(super) fn observe(&self, pipeline: &Pipeline, out: &[Value]) {
         let starts = self.started.borrow();
-        let steps = pipeline
-            .plan
-            .steps
-            .iter()
-            .enumerate()
-            .map(|(i, s)| {
-                let active = if out[i].is_null() {
-                    starts.get(i).copied().flatten()
-                } else {
-                    None
-                };
-                row(&s.id, &out[i], active)
-            })
-            .collect();
-        self.latest.replace(Some(Snapshot {
-            id: self.id.to_owned(),
-            steps,
+        let mut latest = self.latest.borrow_mut();
+        let snapshot = latest.get_or_insert_with(|| Snapshot {
+            id: self.id.into(),
+            steps: pipeline
+                .plan
+                .steps
+                .iter()
+                .map(|s| row(&s.id, &Value::Null, None))
+                .collect(),
             log_revision: 0,
-        }));
+        });
+        // Keep completed rows and running suite counters. A new task or
+        // completion only changes its own row, even across a large graph.
+        for (i, (step, item)) in snapshot.steps.iter_mut().zip(out).enumerate() {
+            if !item.is_null() && matches!(step.state.as_str(), "pending" | "running") {
+                *step = row(&step.id, item, None);
+            } else if item.is_null()
+                && step.started.is_none()
+                && let Some(&Some(active)) = starts.get(i)
+            {
+                *step = row(&step.id, item, Some(active));
+            }
+        }
         self.changed.set(true);
+    }
+
+    pub(super) fn groups(
+        &self,
+        index: usize,
+        groups: usize,
+        finished: usize,
+        passed: usize,
+        reported: Option<u64>,
+    ) {
+        if let Some(snapshot) = self.latest.borrow_mut().as_mut() {
+            snapshot.steps[index].suite = Some(SuiteProgress {
+                groups,
+                finished,
+                passed,
+                reported_tests: reported,
+                execution_ms: None,
+                discovery_ms: None,
+            });
+            self.changed.set(true);
+        }
     }
 
     fn save(&self, name: &str, value: &impl Serialize) -> bool {
@@ -182,10 +223,10 @@ fn load<T: DeserializeOwned>(paths: &Paths, name: &str) -> Option<T> {
     let dir = files::directory(&paths.run).ok()?;
     let file = files::open_relative(&dir, name, false).ok()?;
     let meta = file.metadata().ok()?;
-    if !meta.is_file() || meta.len() > 48 * 1024 {
+    if !meta.is_file() || meta.len() > 64 * 1024 {
         return None;
     }
-    serde_json::from_reader(file.take(48 * 1024 + 1)).ok()
+    serde_json::from_reader(file.take(64 * 1024 + 1)).ok()
 }
 
 pub(crate) fn read(paths: &Paths) -> Option<Snapshot> {

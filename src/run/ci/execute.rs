@@ -19,6 +19,9 @@ pub(super) struct Runner<'a> {
     pub builds: Option<&'a Builds>,
     pub observer: Option<&'a Progress<'a>>,
     pub scratch: scratch::Pool,
+    pub commands: tokio::sync::Semaphore,
+    pub history: Option<&'a super::history::History>,
+    pub case_count: std::cell::Cell<usize>,
 }
 
 impl Runner<'_> {
@@ -39,11 +42,27 @@ impl Runner<'_> {
             .map(|ms| started + Duration::from_millis(ms))
             .unwrap_or(deadline)
             .min(deadline);
+        // Commands inside suites share the same graph-wide process limit.
+        let _slot = tokio::time::timeout_at(deadline.into(), self.commands.acquire())
+            .await
+            .context("step deadline reached while waiting for a command slot")??;
         if let Some(prep) = &pipeline.recipes[i].prepare {
             return builds
                 .context("missing build snapshot")?
                 .build(pipeline, i, prep, deadline, threads, output)
                 .await;
+        }
+        if let Some(suite) = &pipeline.recipes[i].suite {
+            let group = super::suite::Execution {
+                runner: self,
+                index: i,
+                dir: &dir,
+                deadline,
+                threads,
+            };
+            let mut page = group.run(suite).await?;
+            page["elapsed_ms"] = json!(started.elapsed().as_millis());
+            return Ok(page);
         }
         let scratch = self.scratch.open(pipeline.recipes[i].scratch_mib)?;
         let commands = if let Some(task) = runner {

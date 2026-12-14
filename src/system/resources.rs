@@ -1,8 +1,10 @@
 //! Cgroup telemetry for the four workspace services. Counters only, with no
 //! process names, command lines or access to arbitrary paths.
 mod ci;
+mod cpu;
 use super::{Metrics, Sampler, build_cap, capacity::SLICE, now};
 pub(crate) use ci::WorkerMeter;
+pub(crate) use cpu::CpuSample;
 use serde::Serialize;
 use serde_json::{Value, json};
 use std::{fs, os::unix::fs::MetadataExt, path::Path, time::Instant};

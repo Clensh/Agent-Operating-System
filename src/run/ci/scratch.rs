@@ -109,8 +109,21 @@ impl Scratch<'_> {
     }
 
     pub fn apply(&self, cmd: &mut Command) {
+        self.set_path(cmd, self.dir.path());
+    }
+
+    pub fn for_case(&self, cmd: &mut Command) -> Result<TempDir> {
+        let dir = Builder::new()
+            .prefix("group-")
+            .permissions(Permissions::from_mode(0o700))
+            .tempdir_in(self.dir.path())?;
+        self.set_path(cmd, dir.path());
+        Ok(dir)
+    }
+
+    fn set_path(&self, cmd: &mut Command, path: &Path) {
         for name in ["TMPDIR", "TMP", "TEMP", "TEST_TMPDIR"] {
-            cmd.env(name, self.dir.path());
+            cmd.env(name, path);
         }
         // Java doesn't consult TMPDIR on Unix. Do not override project or
         // operator options, or concatenate a custom path into JVM arguments.
@@ -126,7 +139,7 @@ impl Scratch<'_> {
         {
             cmd.env(
                 "JAVA_TOOL_OPTIONS",
-                format!("-Djava.io.tmpdir={}", self.dir.path().display()),
+                format!("-Djava.io.tmpdir={}", path.display()),
             );
         }
     }

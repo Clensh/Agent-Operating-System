@@ -46,6 +46,19 @@ pub(crate) fn summary(page: &Value) -> String {
         if let Some(cache) = step["artifact"]["status"].as_str() {
             let _ = write!(log, "  artifact {cache}");
         }
+        let suite = &step["suite"];
+        if let Some(count) = suite["groups"].as_u64() {
+            let _ = write!(
+                log,
+                "  {}/{count} groups passed  {} ms discovery  {} ms execution",
+                get(suite, "passed"),
+                get(suite, "discovery_ms"),
+                get(suite, "execution_ms")
+            );
+            if let Some(n) = suite["reported_tests"].as_u64() {
+                let _ = write!(log, "  {n} tests reported");
+            }
+        }
         if let Some(scratch) = step["scratch"].as_str() {
             let _ = write!(log, "  scratch {scratch}");
         }
@@ -64,7 +77,15 @@ pub(crate) fn summary(page: &Value) -> String {
             if passed && stdout.is_empty() && stderr.is_empty() {
                 continue;
             }
-            let _ = writeln!(log, "\n[{id}] {reason}\n{stdout}{stderr}");
+            let (first, next) = if !passed && step["suite"].is_object() {
+                (stderr, stdout)
+            } else {
+                (stdout, stderr)
+            };
+            let _ = writeln!(log, "\n[{id}] {reason}\n{first}{next}");
+            if step["clipped"] == true {
+                log.push_str("\n[step output truncated]\n");
+            }
             if log.len() > LIMIT {
                 log.truncate(log.floor_char_boundary(LIMIT));
                 log.push_str("\n[CI log truncated]\n");

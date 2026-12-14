@@ -1,0 +1,167 @@
+//! Bound diagnostics once per suite, retain every group outcome in
+//! declaration order, and keep parser checks separate from process success.
+use super::spec::{Case, Reporter};
+use crate::command::Output;
+use anyhow::Result;
+use serde_json::{Value, json};
+use std::time::Duration;
+
+impl Reporter {
+    fn count(self, stdout: &str, stderr: &str) -> Option<u64> {
+        let value = match self {
+            Self::Libtest => stdout.lines().rev().find_map(|s| {
+                s.strip_prefix("test result: ok. ")?
+                    .split_once(" passed;")
+                    .map(|(n, _)| n)
+            }),
+            Self::Tap => stdout.lines().rev().find_map(|s| s.strip_prefix("# pass ")),
+            Self::Unittest => stderr.lines().rev().find_map(|line| {
+                let mut fields = line.strip_prefix("Ran ")?.split_whitespace();
+                let count = fields.next()?;
+                (matches!(fields.next()?, "test" | "tests") && fields.next()? == "in")
+                    .then_some(count)
+            }),
+        }?;
+        // Never allow an untrusted count to overflow the aggregate.
+        value.parse::<u32>().ok().map(u64::from)
+    }
+}
+
+pub(super) struct Outcomes {
+    results: Vec<Value>,
+    pub costs: Vec<u64>,
+    pub passed: usize,
+    pub reported: Option<u64>,
+    ok_log: String,
+    bad_log: String,
+    clipped: bool,
+    pub peak: usize,
+}
+
+fn append(log: &mut String, text: &str) -> bool {
+    let remaining = 8192usize.saturating_sub(log.len());
+    if text.len() <= remaining {
+        log.push_str(text);
+        return false;
+    }
+    log.push_str(&text[..text.floor_char_boundary(remaining)]);
+    true
+}
+
+impl Outcomes {
+    pub fn new(count: usize) -> Self {
+        Self {
+            results: vec![Value::Null; count],
+            costs: vec![0; count],
+            passed: 0,
+            reported: None,
+            ok_log: String::new(),
+            bad_log: String::new(),
+            clipped: false,
+            peak: 0,
+        }
+    }
+
+    pub fn record(&mut self, idx: usize, case: &Case, elapsed: Duration, result: Result<Output>) {
+        let (mut ok, mut reason, stdout, stderr) = match result {
+            Ok(out) => {
+                self.clipped |= out.clipped;
+                (out.ok, out.reason, out.stdout, out.stderr)
+            }
+            Err(err) => (false, format!("{err:#}"), String::new(), String::new()),
+        };
+        let mut count = None;
+        if let Some(reporter) = case.report
+            && ok
+        {
+            count = reporter.count(&stdout, &stderr);
+            if let Some(n) = count {
+                *self.reported.get_or_insert(0) += n;
+            } else {
+                ok = false;
+                reason =
+                    "Test process exited successfully without the requested test summary".into();
+            }
+        }
+        let mut row = json!({"id":case.id,"ok":ok,"elapsed_us":elapsed.as_micros()});
+        if let Some(n) = count {
+            row["reported_tests"] = json!(n);
+        }
+        let log = if ok {
+            self.passed += 1;
+            &mut self.ok_log
+        } else {
+            row["reason"] = json!(&reason[..reason.floor_char_boundary(240)]);
+            &mut self.bad_log
+        };
+        if !ok || !stdout.is_empty() || !stderr.is_empty() {
+            for part in [&format!("\n  [{}] {reason}\n", case.id), &stdout, &stderr] {
+                self.clipped |= append(log, part);
+            }
+        }
+        self.results[idx] = row;
+        self.costs[idx] = (elapsed.as_micros().div_ceil(1000) as u64).max(1);
+    }
+
+    pub fn finish(
+        mut self,
+        cases: &[Case],
+        discovery: Duration,
+        execution: Duration,
+        increases: usize,
+        learned: bool,
+    ) -> Value {
+        let mut missed = 0;
+        for (row, case) in self.results.iter_mut().zip(cases) {
+            if row.is_null() {
+                missed += 1;
+                *row = json!({"id":case.id,"ok":false,"skipped":true,"reason":"Suite deadline reached"});
+            }
+        }
+        let slowest = self
+            .results
+            .iter()
+            .filter_map(|row| Some((row["elapsed_us"].as_u64()?, row)))
+            .max_by_key(|&(us, _)| us)
+            .map(|(_, row)| row);
+        let reason = if missed > 0 {
+            "Suite deadline reached"
+        } else if self.passed != cases.len() {
+            "One or more test groups failed"
+        } else if self.reported == Some(0) {
+            "Test reporters returned zero tests"
+        } else {
+            "All test groups passed"
+        };
+        json!({
+            "ok":self.passed==cases.len() && self.reported!=Some(0),
+            "reason":reason,"stdout":self.ok_log,"stderr":self.bad_log,"clipped":self.clipped,
+            "suite":{
+                "groups":cases.len(),"finished":cases.len()-missed,"passed":self.passed,"skipped":missed,
+                "reported_tests":self.reported,
+                "discovery_ms":discovery.as_millis(),"execution_ms":execution.as_millis(),
+                "peak_parallelism":self.peak,"adaptive_increases":increases,"learned":learned,
+                "slowest":slowest,"results":self.results
+            }
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn read_native_final_summaries_and_reject_missing_counts() {
+        assert_eq!(
+            Reporter::Libtest.count("test result: ok. 8 passed; 0 failed; 1 ignored;\n", ""),
+            Some(8)
+        );
+        assert_eq!(
+            Reporter::Unittest.count("", "Ran 1 test in 0.021s\n\nOK"),
+            Some(1)
+        );
+        assert_eq!(Reporter::Tap.count("# pass 0\n# pass 5\n", ""), Some(5));
+        assert_eq!(Reporter::Unittest.count("Ran 3 tests in 0.3s", ""), None);
+        assert_eq!(Reporter::Libtest.count("running 2 tests", ""), None);
+    }
+}

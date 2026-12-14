@@ -31,7 +31,16 @@ pub(super) fn threads(p: &Pipeline, order: &[usize]) -> ThreadPlan {
     let targets: Vec<_> = p
         .recipes
         .iter()
-        .map(|r| if r.elastic { MAX_LANES } else { 1 })
+        .map(|r| {
+            if r.elastic {
+                r.suite
+                    .as_ref()
+                    .and_then(|s| s.max_parallelism)
+                    .unwrap_or(MAX_LANES)
+            } else {
+                1
+            }
+        })
         .collect();
     let mut policy = ThreadPlan {
         targets,

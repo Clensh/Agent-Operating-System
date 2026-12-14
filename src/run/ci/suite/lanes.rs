@@ -1,0 +1,156 @@
+//! Sample only while work is waiting. A slow or blocked test can lend its
+//! CPU time without giving up memory, process slots or its position on disk.
+use super::spec::Suite;
+use crate::{run::admission::EXTRA_MIB, system::Budget};
+use anyhow::{Result, ensure};
+use std::time::{Duration, Instant};
+
+const QUICK: Duration = Duration::from_millis(40);
+const STEADY: Duration = Duration::from_millis(250);
+
+pub(super) struct Lanes {
+    base: usize,
+    requested: usize,
+    ceiling: usize,
+    cost: u64,
+    allowed: usize,
+    previous: Instant,
+    interval: Duration,
+    sample: Option<crate::system::CpuSample>,
+    pub increases: usize,
+}
+
+impl Lanes {
+    pub fn new(
+        suite: &Suite,
+        threads: usize,
+        elastic: bool,
+        step_memory: u64,
+        scratch: u64,
+        count: usize,
+    ) -> Result<Self> {
+        let budget = Budget::ci();
+        let cost = suite.case_memory_mib;
+        let reserved = step_memory + (threads as u64 - 1) * EXTRA_MIB - scratch;
+        let cap = suite
+            .max_parallelism
+            .unwrap_or(64)
+            .min(count)
+            .min((reserved / cost) as usize)
+            .min(budget.hinted_parallelism);
+        let base = threads.min(cap).min(budget.command_parallelism);
+        let may_lend = elastic && suite.adaptive.unwrap_or(true) && budget.cpu_millicores >= 1000;
+        let ceiling = if may_lend { cap.min(base * 3) } else { base };
+        let sample = (ceiling > base)
+            .then(crate::system::CpuSample::start)
+            .flatten();
+        let mut this = Self {
+            base,
+            requested: base,
+            ceiling,
+            cost,
+            allowed: base,
+            previous: Instant::now(),
+            interval: if sample.is_some() { QUICK } else { STEADY },
+            sample,
+            increases: 0,
+        };
+        this.cap(budget, 0)?;
+        Ok(this)
+    }
+
+    pub fn allowed(&self) -> usize {
+        self.allowed
+    }
+
+    pub fn refresh(&mut self, active: usize) -> Result<()> {
+        if self.previous.elapsed() >= self.interval || (active == 0 && self.allowed == 0) {
+            let budget = Budget::ci();
+            let cap_millis = budget.cpu_millicores.min(self.base * 1000);
+            let load = self
+                .sample
+                .as_mut()
+                .and_then(|meter| meter.read(cap_millis));
+            self.previous = Instant::now();
+            let previous = self.requested;
+            self.requested = target(
+                self.base,
+                self.ceiling,
+                self.requested,
+                load,
+                active >= self.allowed && self.allowed >= self.requested,
+                budget.io_pressure_10s > 5. || budget.memory_pressure_10s > 2.,
+            );
+            self.interval = if self.requested > previous {
+                self.increases += 1;
+                QUICK
+            } else if self.requested == self.base {
+                STEADY
+            } else {
+                Duration::from_millis(100)
+            };
+            self.cap(budget, active)?;
+        }
+        Ok(())
+    }
+
+    // Only poll between completions if a new sample could add a process.
+    pub fn wake_after(&self) -> Option<Duration> {
+        (self.sample.is_some() && self.allowed < self.ceiling)
+            .then(|| self.interval.saturating_sub(self.previous.elapsed()))
+    }
+
+    fn cap(&mut self, b: Budget, active: usize) -> Result<()> {
+        let free = b
+            .command_memory_mib
+            .map_or(self.ceiling, |m| (m / self.cost) as usize);
+        let default = self.base.min(b.command_parallelism);
+        let goal = if default < self.base || b.cpu_millicores < 1000 {
+            default
+        } else {
+            self.requested
+        };
+        self.allowed = goal.min(active + free).min(b.hinted_parallelism);
+        ensure!(
+            active > 0 || self.allowed > 0,
+            "not enough memory for a test process"
+        );
+        Ok(())
+    }
+}
+
+fn target(
+    base: usize,
+    max: usize,
+    now: usize,
+    load: Option<u32>,
+    full: bool,
+    pressure: bool,
+) -> usize {
+    if pressure {
+        return base;
+    }
+    match load {
+        // At saturation, retire extra lanes as commands finish. Never kill
+        // or reschedule a command whose side effects have started.
+        None | Some(95..) => base,
+        Some(0..=78) if full => (now + (now / 2).max(1)).min(max),
+        Some(_) => now,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn only_a_full_pool_with_measured_slack_lends_slots() {
+        assert_eq!(target(2, 6, 2, Some(25), true, false), 3);
+        assert_eq!(target(2, 6, 5, Some(25), true, false), 6);
+        assert_eq!(target(2, 6, 2, Some(40), false, false), 2);
+        assert_eq!(target(2, 6, 4, Some(85), true, false), 4);
+        for load in [Some(95), Some(230), None] {
+            assert_eq!(target(2, 6, 4, load, true, false), 2);
+        }
+        assert_eq!(target(2, 6, 5, Some(8), true, true), 2);
+    }
+}

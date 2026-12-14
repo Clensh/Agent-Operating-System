@@ -96,6 +96,49 @@ def check(home, binary):
                 != 1
             ):
                 raise RuntimeError("fast check missing or reported twice")
+            suite = {
+                "case_memory_mib": 16,
+                "cases": [
+                    {"id": "first", "argv": ["printf", "# pass 3\\n"], "report": "tap"},
+                    {"id": "second", "argv": ["printf", "# pass 2\\n"], "report": "tap"},
+                ],
+            }
+            config = {"version": 1, "steps": [{"id": "tests", "suite": suite}]}
+            file.write_text(json.dumps(config))
+            report = run(None)
+            if " ms execution · 5 tests reported" not in report:
+                raise RuntimeError("no per-suite result received")
+            # Exercise the cross-process wakeup with a second database connection.
+            suite["cases"][1] = {
+                "id": "long",
+                "argv": ["sh", "-c", "echo working; exec sleep 15"],
+            }
+            file.write_text(json.dumps(config))
+
+            def aos(*args):
+                return json.loads(subprocess.check_output(
+                    [binary, *args], cwd=project, env=env, timeout=5
+                ))
+
+            job = aos("check", "ci")["id"]
+            live = home / "runtime/pipeline.json"
+            until = time.monotonic() + 5
+            while time.monotonic() < until:
+                if live.exists():
+                    snap = json.loads(live.read_bytes())
+                    if snap["id"] == job and snap["steps"][0].get("suite", {}).get("finished") == 1:
+                        break
+                time.sleep(0.01)
+            else:
+                raise RuntimeError("missing live group status")
+            if "sleep" in str(snap) or "working" in str(snap):
+                raise RuntimeError("command or log in the progress feed")
+            aos("cancel", job)
+            until = time.monotonic() + 5
+            while (row := aos("job", job))["state"] == "stopping" and time.monotonic() < until:
+                time.sleep(0.02)
+            if row["state"] != "cancelled" or row.get("verified_sha256") or live.exists():
+                raise RuntimeError("cancelled suite survived or published evidence")
             file.write_text(
                 json.dumps(
                     {

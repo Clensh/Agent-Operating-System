@@ -1,0 +1,124 @@
+#[path = "support/ci.rs"]
+mod ci;
+use ci::{invoke, write};
+use serde_json::json;
+use std::{fs, path::Path};
+
+#[test]
+fn discovery_never_runs_at_preview_and_bad_lists_start_no_cases() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let config = json!({"version":1,"steps":[{"id":"test","suite":{
+        "case_memory_mib":8,"discover":["sh","-c","touch found;cat list"]
+    }}]});
+    write(root, config);
+    let preview = invoke(root, &["plan"], true);
+    assert_eq!(preview["steps"][0]["suite"]["dynamic"], true);
+    assert!(!root.join("found").exists());
+    let first = json!({"id":"first","argv":["touch","leak"]});
+    for list in [
+        json!([]),
+        json!([first, first]),
+        json!([first,{"id":"last","argv":[]}]),
+        json!([first,{"id":"last","argv":["true"],"timeout_ms":0}]),
+        json!([first,{"id":"last","argv":["true"],"typo":1}]),
+    ] {
+        fs::write(root.join("list"), list.to_string()).unwrap();
+        let data = invoke(root, &["run"], false);
+        assert!(root.join("found").exists());
+        assert_eq!(data["steps"][0]["ok"], false);
+    }
+    // A valid prefix plus oversize whitespace must not execute that prefix.
+    let mut list = json!([first]).to_string().into_bytes();
+    list.resize(1024 * 1024 + 1, b' ');
+    fs::write(root.join("list"), list).unwrap();
+    let data = invoke(root, &["run"], false);
+    assert!(
+        data["steps"][0]["reason"]
+            .as_str()
+            .unwrap()
+            .contains("1 MiB")
+    );
+    assert!(!root.join("leak").exists());
+}
+
+#[test]
+fn suite_keeps_real_arguments_outcomes_and_private_workspaces_in_order() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let config = json!({"version":1,"parallelism":1,"steps":[
+        {"id":"test","scratch_mib":8,"suite":{"case_memory_mib":16,"cases":[
+            {"id":"short","argv":["sh","-c","echo short >> ran; echo \"$TMPDIR\" >> dirs; printf '%s' \"$1\"","check","$(touch wrong)"],"estimate_ms":1},
+            {"id":"long","argv":["sh","-c","echo long >> ran; echo \"$TMPDIR\" >> dirs; echo '# pass 11'"],"report":"tap","estimate_ms":500},
+            {"id":"timeout","argv":["sleep","5"],"timeout_ms":25,"estimate_ms":10},
+            {"id":"missing","argv":["true"],"report":"unittest","estimate_ms":5},
+            {"id":"failure","argv":["sh","-c","echo failure >&2;exit 8"],"estimate_ms":2}
+        ]}},
+        {"id":"next","after":["test"],"argv":["touch","wrong"]}]});
+    write(root, config);
+    let v = invoke(root, &["run"], false);
+    let job = &v["steps"][0];
+    assert!(job["stdout"].as_str().unwrap().contains("$(touch wrong)"));
+    assert!(job["stderr"].as_str().unwrap().contains("failure"));
+    let suite = &job["suite"];
+    assert_eq!(suite["groups"], 5);
+    assert_eq!(suite["passed"], 2);
+    assert_eq!(suite["reported_tests"], 11);
+    assert_eq!(suite["peak_parallelism"], 1);
+    assert_eq!(suite["results"][0]["id"], "short");
+    assert_eq!(suite["results"][2]["reason"], "Time limit exceeded");
+    assert!(
+        suite["results"][3]["reason"]
+            .as_str()
+            .unwrap()
+            .contains("without")
+    );
+    assert_eq!(v["steps"][1]["blocked_by"], "test");
+    assert!(!root.join("wrong").exists());
+    assert_eq!(
+        fs::read_to_string(root.join("ran")).unwrap(),
+        "long\nshort\n"
+    );
+    let paths = fs::read_to_string(root.join("dirs")).unwrap();
+    let names: Vec<_> = paths.lines().collect();
+    assert_eq!(names.len(), 2);
+    assert_ne!(names[0], names[1]);
+    assert!(
+        names
+            .iter()
+            .all(|p| Path::new(p).is_absolute() && !Path::new(p).exists())
+    );
+}
+
+#[test]
+fn learned_order_only_follows_successful_exact_discovery_and_still_runs_every_group() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let project = root.join("project");
+    fs::create_dir(&project).unwrap();
+    let config = json!({"version":1,"parallelism":1,"steps":[{"id":"tests",
+        "suite":{"case_memory_mib":16,"discover":["cat","groups"]}}]});
+    write(&project, config);
+    let list = |step: &str| {
+        let groups = json!([{"id":"a","argv":["sh","-c","printf A >> trace"]},
+            {"id":"b","argv":["sh","-c",step]}]);
+        fs::write(project.join("groups"), groups.to_string()).unwrap();
+    };
+    let run = |ok| {
+        let p = ci::with_cache(&project, &root.join("private"), &["run"], ok);
+        p["steps"][0]["suite"]["learned"].as_bool().unwrap()
+    };
+    list("sleep .06; printf B >> trace");
+    assert!(!run(true));
+    assert!(run(true));
+    assert_eq!(fs::read_to_string(project.join("trace")).unwrap(), "ABBA");
+    list("sleep .04; exit 1");
+    assert!(!run(false));
+    assert!(!run(false));
+    list("printf C >> trace");
+    assert!(!run(true));
+    assert_eq!(
+        fs::read_to_string(project.join("trace")).unwrap(),
+        "ABBAAAAC"
+    );
+}

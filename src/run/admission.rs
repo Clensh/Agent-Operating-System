@@ -6,9 +6,9 @@ use anyhow::{Result, ensure};
 use serde_json::{Value, json};
 use tokio::process::Command;
 
-const EXTRA_MIB: u64 = 384;
+pub(super) const EXTRA_MIB: u64 = 384;
 
-fn label(value: &str) -> bool {
+pub(super) fn label(value: &str) -> bool {
     (1..=48).contains(&value.len())
         && value
             .bytes()
