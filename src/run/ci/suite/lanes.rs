@@ -22,6 +22,7 @@ pub(super) struct Lanes {
     sample: Option<crate::system::CpuSample>,
     stalls: IoWindow,
     started_under_io_pressure: bool,
+    io_constrained: bool,
     pub recoveries: usize,
     pub increases: usize,
 }
@@ -63,6 +64,7 @@ impl Lanes {
             sample,
             stalls,
             started_under_io_pressure: budget.io_pressure_10s > 5.,
+            io_constrained: budget.io_pressure_10s > 5.,
             recoveries: 0,
             increases: 0,
         };
@@ -107,16 +109,19 @@ impl Lanes {
             };
             let old = self.allowed;
             self.cap(budget, active)?;
-            if recovered && self.allowed > old {
+            // Count a transition out of a pressure cap only once. More
+            // loans under the same quiet window are ordinary increases.
+            if self.io_constrained && recovered && self.allowed > old {
                 self.recoveries += 1;
             }
+            self.io_constrained = budget.io_pressure_10s > 5.;
         }
         Ok(())
     }
 
     // Only poll between completions if a new sample could add a process.
     pub fn wake_after(&self) -> Option<Duration> {
-        (self.sample.is_some() && self.allowed < self.ceiling)
+        (self.allowed < self.base || (self.sample.is_some() && self.allowed < self.ceiling))
             .then(|| self.interval.saturating_sub(self.previous.elapsed()))
     }
 
