@@ -111,6 +111,13 @@ def locations(root, items):
         ):
             skipped += 1
             continue
+        try:
+            if not path.resolve().is_relative_to(root.resolve()):
+                skipped += 1
+                continue
+        except (OSError, RuntimeError, ValueError):
+            skipped += 1
+            continue
         start = item["targetSelectionRange" if link else "range"]["start"]
         found.append(
             {
@@ -126,6 +133,22 @@ def hover_text(reply):
     body = (reply or {}).get("contents", [])
     items = body if isinstance(body, list) else [body]
     return "\n".join(item if isinstance(item, str) else item["value"] for item in items)
+
+
+def local_occurrences(rpc, base, root, result):
+    # SourceKit can highlight this file before the workspace index is ready.
+    # A highlight has no URI and can never establish cross-file coverage.
+    try:
+        highlights = rpc.call("textDocument/documentHighlight", base)
+    except ServerError as error:
+        result["errors"]["documentHighlight"] = error.code
+        return
+    items = ({"uri": base["textDocument"]["uri"], "range": h["range"]} for h in highlights or [])
+    matches, skipped = locations(root, items)
+    result["omitted"] += skipped
+    if matches:
+        result["references"] = matches
+        result["reference_scope"] = "file"
 
 
 def inspect(root, path, text, cursor):
@@ -172,15 +195,20 @@ def inspect(root, path, text, cursor):
             else:
                 result[kind], skipped = locations(root, value)
                 result["omitted"] += skipped
+        result["reference_scope"] = "workspace" if result["references"] else "unavailable"
+        if rpc.highlights and not result["references"] and "references" not in result["errors"]:
+            local_occurrences(rpc, base, root, result)
     result["partial"] = bool(
         result["errors"]
         or result["omitted"]
         or result["hover_clipped"]
         or not result["definition"]
-        or not result["references"]
+        or result["reference_scope"] != "workspace"
     )
     result["scope"] = (
-        "Live server view. An empty result can mean indexing is incomplete. Cross-check with aos refs."
+        "Current-file highlights only. Cross-check other files with aos refs."
+        if result["reference_scope"] == "file"
+        else "Live server view. An empty result can mean indexing is incomplete. Cross-check with aos refs."
     )
     return result
 

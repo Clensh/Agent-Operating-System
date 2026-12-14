@@ -19,6 +19,7 @@ class Client:
         self.writer = writer
         self.folder = folder
         self.sequence = 0
+        self.highlights = False
         self.remaining = 8 * 1024**2
         self.messages = 1024
 
@@ -128,6 +129,8 @@ def session(argv, root, options):
         )
         if initial["capabilities"].get("positionEncoding", "utf-16") != "utf-16":
             raise ValueError("unsupported server position encoding")
+        highlights = initial["capabilities"].get("documentHighlightProvider")
+        rpc.highlights = highlights is True or isinstance(highlights, dict)
         rpc.send(method="initialized", params={})
         yield rpc
         rpc.call("shutdown", None)

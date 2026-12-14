@@ -3,7 +3,7 @@
 use super::{Paths, build_cap};
 use crate::{
     VERSION,
-    jobs::{CHECKS, Task},
+    jobs::{CHECKS, ProjectChecks, Task},
 };
 use serde_json::{Value, json};
 use std::{
@@ -60,6 +60,7 @@ pub fn capabilities(root: &Path) -> Value {
                 .collect::<Vec<_>>()
         );
     }
+    let project = ProjectChecks::new(root);
     let checks: Vec<_> = CHECKS
         .iter()
         .map(|check| {
@@ -72,7 +73,7 @@ pub fn capabilities(root: &Path) -> Value {
             };
             json!({"task":check.name, "runner":check.name.trim_start_matches("test_"),
             "label":check.label,"requires":check.command,"installed":present,
-            "detected":check.detected(root)})
+            "detected":project.detects(check)})
         })
         .collect();
     let paths = Paths::from_env();

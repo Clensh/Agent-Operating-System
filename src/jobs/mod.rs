@@ -17,8 +17,10 @@ pub use store::Store;
 pub use verification::Report;
 
 mod checks;
+mod detection;
 pub(crate) use checks::CHECKS;
 pub use checks::Task;
+pub(crate) use detection::ProjectChecks;
 
 #[derive(Debug, Serialize)]
 pub struct Job {

@@ -30,7 +30,7 @@ The same JSON works with the MCP `batch` tool. Up to 16 reads share one inventor
 
 Use `aos context PATH` for the file SHA-256, `aos outline PATH` for declarations and `aos read PATH LINE SHA256` for the original text. The outline labels the parser used. A lexical match can be a comment or string. Continue a large outline with `aos outline PATH OFFSET SHA256`.
 
-For semantic results, run `aos inspect PATH LINE COLUMN SHA256` on a symbol in a trusted checkout. Lines and UTF-16 columns start at 1. This starts one language server on demand for Rust, Python, C, C++, Go, JavaScript, TypeScript or Swift. It returns project-local locations and hover text where available, checks the file hash again and stops the server. Review warnings and partial results. A cold index can miss references, especially in Swift. Check text references and run the relevant tests.
+For semantic results, run `aos inspect PATH LINE COLUMN SHA256` on a symbol in a trusted checkout. Lines and UTF-16 columns start at 1. This starts one language server on demand for Rust, Python, C, C++, Go, JavaScript, TypeScript or Swift. It returns project-local locations and hover text where available, checks the file hash again and stops the server. Check `reference_scope` before editing. A server with a cold index, particularly SourceKit, may only return highlights in this file. Those results say `file` and `partial: true`. An empty result says `unavailable`. Even a `workspace` result can miss references during indexing. Cross-check with `aos refs NAME` and run the relevant tests.
 
 ## Preview an edit and reject a stale write
 

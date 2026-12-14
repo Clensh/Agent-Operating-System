@@ -9,7 +9,6 @@ import sys
 import tempfile
 from pathlib import Path
 
-
 tests = {
     "swift": (
         "Sources/Demo/App.swift",
@@ -75,19 +74,20 @@ def check(home, binary, names):
             item["path"] == filename and item["line"] == target for item in out["definition"]
         ), out
         assert out["sha256"] == digest and "answer" in out["hover"] and not out["errors"], out
-        if name != "swift":
-            assert {target, len(lines)} <= {r["line"] for r in out["references"]}, out
-        elif not out["references"]:
-            assert out["partial"], out
+        assert {target, len(lines)} <= {r["line"] for r in out["references"]}, out
+        if out["reference_scope"] == "file":
+            assert out["partial"] and name == "swift", out
+        else:
+            assert out["reference_scope"] == "workspace", out
         (folder / filename).write_text(code + "\n")
-        result = subprocess.run(cmd, cwd=folder, env=env, timeout=4, capture_output=True)
+        result = subprocess.run(cmd, check=False, cwd=folder, env=env, timeout=4, capture_output=True)
         assert result.returncode and b"file changed" in result.stderr
         print(
             name,
             out["elapsed_ms"],
             "ms",
             len(out["references"]),
-            "references",
+            out["reference_scope"] + " references",
             "partial" if out["partial"] else "ok",
             flush=True,
         )

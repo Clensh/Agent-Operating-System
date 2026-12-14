@@ -1,6 +1,6 @@
 //! Only explicit verification tasks become processes. Keep user-supplied
 //! project names out of argument lists and cap compiler parallelism.
-use super::Task;
+use super::{ProjectChecks, Task};
 use anyhow::{Context, Result, bail, ensure};
 use std::path::Path;
 use tokio::process::Command;
@@ -12,10 +12,11 @@ pub(super) fn plan(task: Task, root: &Path, slots: usize) -> Result<Vec<Command>
         cmd
     };
     let slots = slots.min(crate::system::build_cap()).max(1).to_string();
+    let project = ProjectChecks::new(root);
     let check = |args: &[&str]| {
         let spec = task.check().context("unknown runner")?;
         ensure!(
-            spec.detected(root),
+            project.detects(spec),
             "No matching project files for {}",
             spec.label
         );
@@ -138,7 +139,7 @@ pub(super) fn plan(task: Task, root: &Path, slots: usize) -> Result<Vec<Command>
                 vec![check(&["vendor/bin/phpunit", "--do-not-cache-result"])?]
             } else {
                 ensure!(
-                    task.check().is_some_and(|c| c.detected(root)),
+                    task.check().is_some_and(|c| project.detects(c)),
                     "PHPUnit needs a configuration or vendor/bin/phpunit"
                 );
                 let mut cmd = Command::new("phpunit");

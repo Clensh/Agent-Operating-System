@@ -1,6 +1,5 @@
 //! The queue, CLI and agent discovery all use this runner catalog.
 use serde::{Deserialize, Serialize};
-use std::path::Path;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -50,37 +49,6 @@ impl Check {
             label,
             command,
             marker,
-        }
-    }
-
-    pub fn detected(&self, root: &Path) -> bool {
-        match self.task {
-            Task::TestPython | Task::TestPytest => {
-                [
-                    "pyproject.toml",
-                    "setup.py",
-                    "pytest.ini",
-                    "requirements.txt",
-                    "tests/__init__.py",
-                ]
-                .iter()
-                .any(|name| root.join(name).is_file())
-                    || root.join("tests").is_dir()
-            }
-            Task::TestPhp => ["vendor/bin/phpunit", "phpunit.xml", "phpunit.xml.dist"]
-                .iter()
-                .any(|file| root.join(file).is_file()),
-            Task::TestDotnet => root.read_dir().is_ok_and(|dir| {
-                dir.take(512).flatten().any(|e| {
-                    e.path()
-                        .extension()
-                        .and_then(|s| s.to_str())
-                        .is_some_and(|ext| {
-                            matches!(ext, "sln" | "slnx" | "csproj" | "vbproj" | "fsproj")
-                        })
-                })
-            }),
-            _ => root.join(self.marker).is_file(),
         }
     }
 }

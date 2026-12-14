@@ -23,6 +23,8 @@ In **Projects**, choose a trusted checkout, pick a check and press **Run**. Use 
 | `aos check zig` | Run the build file’s `test` step with bounded parallelism. |
 | `aos check elixir` | Run Mix tests in the test environment with Hex offline and bounded schedulers. |
 
+A Python project can be a single test file. The console detects root-level `test*.py` for unittest and `test_*.py` or `*_test.py` for pytest. It also checks for `tests/` and common Python manifests. Filename discovery for Python and .NET shares one scan of up to 512 root entries. If discovery misses a file in a larger directory, run the underlying test command in that trusted checkout.
+
 Only run tests in projects you trust. Tests and their lifecycle scripts run as the owner of the workspace. The npm offline option applies to npm's package access. Project code can still use the network. A passing command only establishes the result of that command. Check discovery and coverage for your project.
 
 ## Pin a test to an edit

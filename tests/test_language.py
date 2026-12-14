@@ -3,6 +3,7 @@
 import io
 import json
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -17,6 +18,26 @@ def message(**fields):
 
 
 class Language(unittest.TestCase):
+    def test_file_highlights_are_bound_to_the_open_document(self):
+        cursor = {"line": 1, "character": 5}
+        target = {"range": {"start": cursor}, "uri": "file:///unexpected/elsewhere"}
+        rpc = Client(io.BytesIO(message(id=1, result=[target])), io.BytesIO(), {})
+        result = {"reference_scope": "unavailable", "omitted": 0}
+        base = {"textDocument": {"uri": "file:///project/main.swift"}, "position": cursor}
+        language.local_occurrences(rpc, base, Path("/project"), result)
+        self.assertEqual(result["reference_scope"], "file")
+        self.assertEqual(result["references"], [{"path": "main.swift", "line": 2, "column": 6}])
+
+    def test_external_link_targets_are_excluded(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            checkout = root / "repo"
+            checkout.mkdir()
+            link = checkout / "file.swift"
+            link.symlink_to(root / "private.swift")
+            item = {"uri": link.as_uri(), "range": {"start": {"line": 0, "character": 0}}}
+            self.assertEqual(language.locations(checkout, [item]), ([], 1))
+
     def test_positions_handle_unicode_and_reject_external_locations(self):
         text = "first\r\n🙂answer()\r\n"
         start = language.position(text, 2, 3)
