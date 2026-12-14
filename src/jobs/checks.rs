@@ -145,6 +145,8 @@ pub(crate) const CHECKS: &[Check] = &[
 ];
 
 impl Task {
+    pub(crate) const SCRIPTS: [Task; 4] = [TestPython, TestPytest, TestRuby, TestPhp];
+
     pub(crate) fn includes(self, ext: &str) -> bool {
         match self {
             TestRust => ext == "rs",

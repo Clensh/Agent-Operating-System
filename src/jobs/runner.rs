@@ -77,7 +77,7 @@ pub async fn run_worker(paths: Paths) -> Result<()> {
         }
         let metrics = sampler.measure_worker(&paths.projects);
         if !paths.draining()
-            && let Some(job) = store.claim(metrics.restriction().is_none())?
+            && let Some(job) = store.claim_eligible(&metrics)?
         {
             let started = Instant::now();
             let mut result = execute(&job, &paths, &store, &metrics)

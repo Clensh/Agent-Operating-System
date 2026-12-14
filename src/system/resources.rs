@@ -95,7 +95,7 @@ pub fn resources(root: &Path) -> Value {
     let services = Workloads::default().sample(m.cores);
     json!({
         "at":now(), "local":super::Budget::local(), "build_slots":slots(&m),
-        "build_task_slots":m.build_tasks,"build_cpu_quota_millicores":m.build_millicores, "restriction":m.restriction(),
+        "build_task_slots":m.build_tasks,"build_cpu_quota_millicores":m.build_millicores, "restriction":m.restriction(),"script_restriction":m.script_restriction(),
         "workspace_free_bytes":m.disk_free,"host_free_bytes":m.host_free,
         "available_memory_bytes":m.mem_free,"build_memory_bytes":m.build_memory,
         "cpu_cores":m.cores, "load_1m":m.load, "memory_pressure_10s":m.memory_pressure,

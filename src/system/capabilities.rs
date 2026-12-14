@@ -61,6 +61,7 @@ pub fn capabilities(root: &Path) -> Value {
         );
     }
     let project = ProjectChecks::new(root);
+    let metrics = Sampler::default().measure(root);
     let checks: Vec<_> = CHECKS
         .iter()
         .map(|check| {
@@ -71,14 +72,19 @@ pub fn capabilities(root: &Path) -> Value {
                 Task::TestCmake => installed("cmake") && installed("ctest"),
                 _ => installed(check.command),
             };
-            json!({"task":check.name, "runner":check.name.trim_start_matches("test_"),
+            let delay = if Task::SCRIPTS.contains(&check.task) {
+                metrics.script_restriction()
+            } else {
+                metrics.restriction()
+            };
+            json!({"resource_hold":delay,"task":check.name, "runner":check.name.trim_start_matches("test_"),
             "label":check.label,"requires":check.command,"installed":present,
             "detected":project.detects(check)})
         })
         .collect();
     let paths = Paths::from_env();
     json!({
-        "version": VERSION, "commands": commands, "checks":checks, "build_slots":slots(&Sampler::default().measure(root)), "local":super::Budget::local(),
+        "version": VERSION, "commands": commands, "checks":checks, "build_slots":slots(&metrics), "local":super::Budget::local(),
         "read_tools":crate::tools::definitions().iter().map(|d|&d["name"]).collect::<Vec<_>>(),
         "desktop":paths.desktop_state(), "queue":paths.run.join("wakeup.sock").exists(),
         "maintenance": paths.draining(),

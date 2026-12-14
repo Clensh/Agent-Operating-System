@@ -24,11 +24,24 @@ pub struct Metrics {
 
 impl Metrics {
     pub fn restriction(&self) -> Option<&'static str> {
+        self.check_headroom(640)
+    }
+
+    pub(crate) fn script_restriction(&self) -> Option<&'static str> {
+        // Leave host reserves, PID limits and pressure checks unchanged.
+        // A small interpreter can still run when just its service is capped.
+        self.check_headroom(320)
+    }
+
+    fn check_headroom(&self, minimum_mib: u64) -> Option<&'static str> {
         if self.disk_free < 768 * MIB || self.host_free < 2048 * MIB {
             Some("Low disk space")
         } else if self.mem_free < 640 * MIB || self.memory_pressure > 5. {
             Some("Memory pressure")
-        } else if self.build_memory.is_some_and(|bytes| bytes < 640 * MIB) {
+        } else if self
+            .build_memory
+            .is_some_and(|bytes| bytes < minimum_mib * MIB)
+        {
             Some("Low memory in the agent workspace")
         } else if self.build_tasks.is_some_and(|remaining| remaining < 12) {
             Some("Low process headroom in the agent workspace")
@@ -194,11 +207,15 @@ mod tests {
         assert_eq!(m.parallelism(), 2);
         m.build_memory = Some(512 * MIB);
         assert!(m.restriction().is_some());
+        assert!(m.script_restriction().is_none());
+        m.build_memory = Some(319 * MIB);
+        assert!(m.script_restriction().is_some());
         m.build_memory = None;
         m.host_free -= 1;
         assert!(m.restriction().is_some());
         m.host_free += 1;
         m.memory_pressure = 8.;
         assert!(m.restriction().is_some());
+        assert!(m.script_restriction().is_some());
     }
 }

@@ -39,6 +39,46 @@ fn crash_recovery_preserves_backlog_and_does_not_repeat_an_uncertain_action() {
 }
 
 #[test]
+fn small_worker_can_admit_interpreter_tests_without_admitting_a_compiler() {
+    use agent_os::system::Metrics;
+    let dir = tempdir().unwrap();
+    let mut store = Store::open(&dir.path().join("jobs.db")).unwrap();
+    let compiler = Submit {
+        task: Task::TestRust,
+        ..request()
+    };
+    let script = Submit {
+        task: Task::TestPython,
+        ..request()
+    };
+    store.submit(&compiler).unwrap();
+    store.submit(&script).unwrap();
+    let mut limits = Metrics {
+        mem_free: 2 << 30,
+        disk_free: 2 << 30,
+        host_free: 4 << 30,
+        build_memory: Some(380 << 20),
+        build_tasks: Some(10),
+        ..Metrics::default()
+    };
+    assert!(store.claim_eligible(&limits).unwrap().is_none());
+    limits.build_tasks = Some(64);
+    assert_eq!(
+        store.claim_eligible(&limits).unwrap().unwrap().id,
+        script.id
+    );
+    store
+        .finish(&script.id, &Report::new(true, "passed"))
+        .unwrap();
+    assert!(store.claim_eligible(&limits).unwrap().is_none());
+    limits.build_memory = Some(900 << 20);
+    assert_eq!(
+        store.claim_eligible(&limits).unwrap().unwrap().id,
+        compiler.id
+    );
+}
+
+#[test]
 fn under_pressure_small_tasks_advance_and_cancellation_wins_completion_races() {
     let dir = tempdir().unwrap();
     let mut q = Store::open(&dir.path().join("q.db")).unwrap();

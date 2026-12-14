@@ -115,15 +115,36 @@ impl Store {
     }
 
     pub fn claim(&mut self, heavy: bool) -> Result<Option<Job>> {
+        self.claim_allowed(heavy, heavy)
+    }
+
+    pub fn claim_eligible(&mut self, metrics: &crate::system::Metrics) -> Result<Option<Job>> {
+        self.claim_allowed(
+            metrics.restriction().is_none(),
+            metrics.script_restriction().is_none(),
+        )
+    }
+
+    fn claim_allowed(&mut self, builds: bool, scripts: bool) -> Result<Option<Job>> {
+        let [python, pytest, ruby, php] = Task::SCRIPTS.map(Task::name);
         let sql = format!("UPDATE jobs SET state='running', started=unixepoch()
-            WHERE rowid=(SELECT rowid FROM jobs WHERE state='queued' AND (? OR task IN (?,?))
+            WHERE rowid=(SELECT rowid FROM jobs WHERE state='queued' AND (? OR task IN (?,?) OR (? AND task IN (?,?,?,?)))
             ORDER BY rowid LIMIT 1) AND NOT EXISTS(SELECT 1 FROM jobs WHERE state IN ('running','stopping'))
             RETURNING {SUMMARY}, output");
         Ok(self
             .0
             .query_row(
                 &sql,
-                params![heavy, Task::Map.name(), Task::CheckDiff.name()],
+                params![
+                    builds,
+                    Task::Map.name(),
+                    Task::CheckDiff.name(),
+                    scripts,
+                    python,
+                    pytest,
+                    ruby,
+                    php
+                ],
                 read,
             )
             .optional()?)
