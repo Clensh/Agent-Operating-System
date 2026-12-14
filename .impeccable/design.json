@@ -1,0 +1,631 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-12-14T03:00:19Z",
+  "title": "Design System: Agent OS",
+  "extensions": {
+    "colorMeta": {
+      "night": {
+        "role": "neutral",
+        "displayName": "Night blue",
+        "canonical": "#12212f",
+        "tonalRamp": [
+          "#080c10",
+          "#1e2730",
+          "#394754",
+          "#576879",
+          "#798b9d",
+          "#a0b0c0",
+          "#c7d2de",
+          "#eaeff4"
+        ]
+      },
+      "dim": {
+        "role": "neutral",
+        "displayName": "Soft blue-gray",
+        "canonical": "#acbfce",
+        "tonalRamp": [
+          "#080c0f",
+          "#1f282f",
+          "#394752",
+          "#576976",
+          "#7a8c9a",
+          "#a0b0bd",
+          "#c8d3dc",
+          "#eaeff3"
+        ]
+      },
+      "mint": {
+        "role": "primary",
+        "displayName": "Mint",
+        "canonical": "#8df2ce",
+        "tonalRamp": [
+          "#000f09",
+          "#002f22",
+          "#07523e",
+          "#06785c",
+          "#339e7e",
+          "#6dc1a3",
+          "#a9dfca",
+          "#def5eb"
+        ]
+      },
+      "ink": {
+        "role": "neutral",
+        "displayName": "Ink",
+        "canonical": "#172e3c",
+        "tonalRamp": [
+          "#060c10",
+          "#1b2831",
+          "#344855",
+          "#516a7a",
+          "#738d9e",
+          "#9bb2c1",
+          "#c4d4de",
+          "#e9f0f4"
+        ]
+      },
+      "muted": {
+        "role": "neutral",
+        "displayName": "Muted slate",
+        "canonical": "#566a78",
+        "tonalRamp": [
+          "#070c0f",
+          "#1d282f",
+          "#374753",
+          "#556977",
+          "#788c9b",
+          "#9eb1be",
+          "#c6d3dc",
+          "#eaeff3"
+        ]
+      },
+      "green": {
+        "role": "primary",
+        "displayName": "Deep green",
+        "canonical": "#086957",
+        "tonalRamp": [
+          "#000f0a",
+          "#022e25",
+          "#0d5143",
+          "#1f7663",
+          "#499a86",
+          "#7abeab",
+          "#b0dccf",
+          "#e1f3ee"
+        ]
+      },
+      "trace": {
+        "role": "primary",
+        "displayName": "CPU green",
+        "canonical": "#008667",
+        "tonalRamp": [
+          "#010f09",
+          "#032e22",
+          "#04523e",
+          "#16775d",
+          "#309e7e",
+          "#6bc2a4",
+          "#a8dfca",
+          "#def5eb"
+        ]
+      },
+      "violet": {
+        "role": "secondary",
+        "displayName": "Memory violet",
+        "canonical": "#6352b5",
+        "tonalRamp": [
+          "#0b061f",
+          "#261b50",
+          "#443485",
+          "#6453b6",
+          "#8677de",
+          "#aaa0fc",
+          "#cecbfd",
+          "#edecff"
+        ]
+      },
+      "wash": {
+        "role": "primary",
+        "displayName": "CPU wash",
+        "canonical": "#e8f6f0",
+        "tonalRamp": [
+          "#090c0b",
+          "#222825",
+          "#3e4844",
+          "#5d6964",
+          "#808d87",
+          "#a6b1ac",
+          "#cbd3d0",
+          "#ecefee"
+        ]
+      },
+      "warn": {
+        "role": "tertiary",
+        "displayName": "Rust",
+        "canonical": "#99411b",
+        "tonalRamp": [
+          "#190400",
+          "#451501",
+          "#732b09",
+          "#a14823",
+          "#c96c47",
+          "#ea9675",
+          "#fcc2ab",
+          "#ffe9e1"
+        ]
+      },
+      "line": {
+        "role": "neutral",
+        "displayName": "Dividing line",
+        "canonical": "#dce4e5",
+        "tonalRamp": [
+          "#0a0b0c",
+          "#242728",
+          "#414647",
+          "#616868",
+          "#838b8c",
+          "#a9afb0",
+          "#cdd2d2",
+          "#edefef"
+        ]
+      },
+      "input": {
+        "role": "neutral",
+        "displayName": "Control outline",
+        "canonical": "#c6d2d6",
+        "tonalRamp": [
+          "#090c0d",
+          "#222829",
+          "#3e474a",
+          "#5e686c",
+          "#808b8f",
+          "#a6b0b3",
+          "#cbd2d5",
+          "#eceff0"
+        ]
+      },
+      "paper": {
+        "role": "neutral",
+        "displayName": "Paper",
+        "canonical": "#f9fbfa",
+        "tonalRamp": [
+          "#0b0b0b",
+          "#262726",
+          "#444545",
+          "#656666",
+          "#888a89",
+          "#adaead",
+          "#d0d1d1",
+          "#eeeeee"
+        ]
+      },
+      "white": {
+        "role": "neutral",
+        "displayName": "White",
+        "canonical": "#ffffff",
+        "tonalRamp": [
+          "#0b0b0b",
+          "#262626",
+          "#454545",
+          "#666666",
+          "#898989",
+          "#aeaeae",
+          "#d1d1d1",
+          "#eeeeee"
+        ]
+      },
+      "green-hover": {
+        "role": "primary",
+        "displayName": "Deep green on hover",
+        "canonical": "#065144",
+        "tonalRamp": [
+          "#020e0b",
+          "#082d26",
+          "#195044",
+          "#337365",
+          "#589788",
+          "#84bbad",
+          "#b6dad0",
+          "#e3f3ee"
+        ]
+      },
+      "control-hover": {
+        "role": "neutral",
+        "displayName": "Control hover",
+        "canonical": "#f1f5f4",
+        "tonalRamp": [
+          "#0a0b0b",
+          "#252726",
+          "#434645",
+          "#636766",
+          "#868a89",
+          "#abafae",
+          "#cfd1d1",
+          "#eeefee"
+        ]
+      },
+      "danger": {
+        "role": "tertiary",
+        "displayName": "End session red",
+        "canonical": "#963334",
+        "tonalRamp": [
+          "#1a0303",
+          "#471112",
+          "#762526",
+          "#a54140",
+          "#cd6562",
+          "#ee908b",
+          "#fdbfbb",
+          "#fee9e7"
+        ]
+      },
+      "danger-hover": {
+        "role": "tertiary",
+        "displayName": "End session red on hover",
+        "canonical": "#7e282a",
+        "tonalRamp": [
+          "#190404",
+          "#441415",
+          "#722a2a",
+          "#9f4645",
+          "#c76a67",
+          "#e8938f",
+          "#fbc0bc",
+          "#fee9e7"
+        ]
+      },
+      "current-page": {
+        "role": "neutral",
+        "displayName": "Current page teal",
+        "canonical": "#1e3d45",
+        "tonalRamp": [
+          "#050d0f",
+          "#182a2e",
+          "#304a51",
+          "#4c6c75",
+          "#6f9099",
+          "#96b4bc",
+          "#c1d5db",
+          "#e8f0f3"
+        ]
+      },
+      "rail-hover": {
+        "role": "neutral",
+        "displayName": "Rail hover",
+        "canonical": "#1d3445",
+        "tonalRamp": [
+          "#060c11",
+          "#1b2832",
+          "#344857",
+          "#51697d",
+          "#738da1",
+          "#9ab1c4",
+          "#c4d3e0",
+          "#e9eff5"
+        ]
+      },
+      "memory-wash": {
+        "role": "secondary",
+        "displayName": "Memory wash",
+        "canonical": "#f0edff",
+        "tonalRamp": [
+          "#0b0b0e",
+          "#27252d",
+          "#45434f",
+          "#666473",
+          "#898797",
+          "#aeacba",
+          "#d1cfda",
+          "#eeeef2"
+        ]
+      },
+      "row-hover": {
+        "role": "neutral",
+        "displayName": "Selected row",
+        "canonical": "#eef4f2",
+        "tonalRamp": [
+          "#0a0b0b",
+          "#242726",
+          "#424645",
+          "#626766",
+          "#858a89",
+          "#aaafad",
+          "#ced2d1",
+          "#edefee"
+        ]
+      },
+      "running": {
+        "role": "secondary",
+        "displayName": "Running indigo",
+        "canonical": "#4845b0",
+        "tonalRamp": [
+          "#070722",
+          "#1e1c56",
+          "#38368e",
+          "#5555c1",
+          "#767aea",
+          "#9da5fb",
+          "#c7cdfd",
+          "#ebedfe"
+        ]
+      },
+      "failed": {
+        "role": "tertiary",
+        "displayName": "Failed check red",
+        "canonical": "#a83231",
+        "tonalRamp": [
+          "#1c0202",
+          "#4b090b",
+          "#7d1b1c",
+          "#ad3735",
+          "#d75d57",
+          "#f78a82",
+          "#fdbfb9",
+          "#fee9e7"
+        ]
+      },
+      "focus": {
+        "role": "primary",
+        "displayName": "Focus teal",
+        "canonical": "#22867c",
+        "tonalRamp": [
+          "#000f0d",
+          "#042d29",
+          "#05504a",
+          "#01766d",
+          "#3c9b90",
+          "#72beb4",
+          "#abddd5",
+          "#dff4f0"
+        ]
+      }
+    },
+    "typographyMeta": {
+      "page-title": {
+        "displayName": "Page title",
+        "purpose": "Main heading in the workspace."
+      },
+      "section-title": {
+        "displayName": "Section title",
+        "purpose": "Performance, project, job and detail headings."
+      },
+      "subheading": {
+        "displayName": "Subheading",
+        "purpose": "File names and nested project headings."
+      },
+      "reading": {
+        "displayName": "Reading",
+        "purpose": "Current CPU, memory and disk percentages."
+      },
+      "body": {
+        "displayName": "Body",
+        "purpose": "Explanatory text and the page subtitle."
+      },
+      "row-title": {
+        "displayName": "Row title",
+        "purpose": "Project and task names."
+      },
+      "control": {
+        "displayName": "Control",
+        "purpose": "Secondary actions and select controls."
+      },
+      "primary": {
+        "displayName": "Primary",
+        "purpose": "The leading action in each task."
+      },
+      "field": {
+        "displayName": "Field",
+        "purpose": "Typed text and the masked one-time code."
+      },
+      "detail": {
+        "displayName": "Detail",
+        "purpose": "Branch, project, time and usage details."
+      },
+      "axis": {
+        "displayName": "Axis",
+        "purpose": "Percentage and time ticks on the plot."
+      },
+      "code": {
+        "displayName": "Code",
+        "purpose": "Commands, file extracts and job output."
+      }
+    },
+    "shadows": [
+      {
+        "name": "toast",
+        "value": "0 12px 36px #152b3c22",
+        "purpose": "Lift the transient failure message above the workspace."
+      }
+    ],
+    "motion": [
+      {
+        "name": "ease",
+        "value": "cubic-bezier(.16,1,.3,1)",
+        "purpose": "Button movement and the initial chart reveal."
+      },
+      {
+        "name": "control",
+        "value": "color .18s, background-color .18s, border-color .18s, transform .2s var(--ease)",
+        "purpose": "Change the surface on hover and move an enabled button down 1px on press."
+      },
+      {
+        "name": "navigation",
+        "value": "background .2s, color .2s",
+        "purpose": "Highlight a rail destination."
+      },
+      {
+        "name": "trace-in",
+        "value": "trace-in .65s var(--ease) backwards",
+        "purpose": "Reveal the SVG from left to right with clip-path."
+      },
+      {
+        "name": "reduced-motion",
+        "value": "0s",
+        "purpose": "Disable transitions, animations and smooth scrolling when reduced motion is requested."
+      }
+    ],
+    "breakpoints": [
+      {
+        "name": "compact-rail",
+        "value": "1100px"
+      },
+      {
+        "name": "compact-plot",
+        "value": "1060px"
+      },
+      {
+        "name": "single-column",
+        "value": "990px"
+      },
+      {
+        "name": "legend-below",
+        "value": "920px"
+      },
+      {
+        "name": "rail-minimum",
+        "value": "761px"
+      },
+      {
+        "name": "bottom-navigation",
+        "value": "760px"
+      },
+      {
+        "name": "two-column-legend",
+        "value": "570px"
+      },
+      {
+        "name": "compact-actions",
+        "value": "510px"
+      },
+      {
+        "name": "text-actions",
+        "value": "370px"
+      }
+    ],
+    "focusRings": [
+      {
+        "name": "workspace",
+        "value": "3px solid #22867c",
+        "offset": "3px"
+      },
+      {
+        "name": "rail-and-remote",
+        "value": "3px solid var(--mint)",
+        "offset": "3px"
+      }
+    ]
+  },
+  "components": [
+    {
+      "name": "Primary button",
+      "kind": "button",
+      "refersTo": "button-primary",
+      "description": "Lead action in the workspace header.",
+      "html": "<button type=\"button\" class=\"ds-ctrl ds-primary\">Open T3 Code<svg class=\"ds-icon\" viewBox=\"0 0 24 24\" aria-hidden=\"true\"><path d=\"M6 18 18 6M6 6h12v12\"/></svg></button>",
+      "css": ".ds-ctrl{font:15px/1.5 \"Instrument Sans\",sans-serif;font-variant-numeric:tabular-nums;box-sizing:border-box;color:var(--ink,#172e3c);}.ds-ctrl{background: white; border: 1px solid var(--input,#c6d2d6); border-radius: 8px; padding: 0 15px; min-height: 41px; min-width: 0; max-width: 100%; font-size: 14px; font-weight: 550;}.ds-ctrl{display: inline-flex; cursor: pointer; align-items: center; justify-content: center; gap: 8px; transition: color .18s, background-color .18s, border-color .18s, transform .2s var(--ease,cubic-bezier(.16,1,.3,1));}.ds-ctrl:hover:not(:disabled){background-color: #f1f5f4; border-color: #9cb1b8;}.ds-ctrl:active:not(:disabled){transform: translateY(1px);}.ds-ctrl:disabled{opacity: .58; cursor: wait;}.ds-ctrl:focus-visible{outline: 3px solid #22867c; outline-offset: 3px; border-radius: 4px;}@media(prefers-reduced-motion:reduce){.ds-ctrl{animation:none!important;transition-duration:0s!important}}.ds-ctrl.ds-primary{color: white; background: var(--green,#086957); border-color: transparent; font-weight: 600;}.ds-ctrl.ds-primary:hover:not(:disabled){background: #065144; border-color: transparent;}.ds-icon{width: 18px; height: 18px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round;}"
+    },
+    {
+      "name": "Default button",
+      "kind": "button",
+      "refersTo": "button-default",
+      "description": "Companion action for the private desktop.",
+      "html": "<button type=\"button\" class=\"ds-ctrl ds-default\"><svg class=\"ds-icon\" viewBox=\"0 0 24 24\" aria-hidden=\"true\"><rect x=\"2.5\" y=\"3.5\" width=\"19\" height=\"13\" rx=\"2\"/><path d=\"M12 17v4M7.5 21h9\"/></svg>Start desktop</button>",
+      "css": ".ds-ctrl{font:15px/1.5 \"Instrument Sans\",sans-serif;font-variant-numeric:tabular-nums;box-sizing:border-box;color:var(--ink,#172e3c);}.ds-ctrl{background: white; border: 1px solid var(--input,#c6d2d6); border-radius: 8px; padding: 0 15px; min-height: 41px; min-width: 0; max-width: 100%; font-size: 14px; font-weight: 550;}.ds-ctrl{display: inline-flex; cursor: pointer; align-items: center; justify-content: center; gap: 8px; transition: color .18s, background-color .18s, border-color .18s, transform .2s var(--ease,cubic-bezier(.16,1,.3,1));}.ds-ctrl:hover:not(:disabled){background-color: #f1f5f4; border-color: #9cb1b8;}.ds-ctrl:active:not(:disabled){transform: translateY(1px);}.ds-ctrl:disabled{opacity: .58; cursor: wait;}.ds-ctrl:focus-visible{outline: 3px solid #22867c; outline-offset: 3px; border-radius: 4px;}@media(prefers-reduced-motion:reduce){.ds-ctrl{animation:none!important;transition-duration:0s!important}}.ds-icon{width: 18px; height: 18px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round;}"
+    },
+    {
+      "name": "Danger button",
+      "kind": "button",
+      "refersTo": "button-danger",
+      "description": "Confirm that the desktop and its applications will close.",
+      "html": "<button type=\"button\" class=\"ds-ctrl ds-danger\">End session</button>",
+      "css": ".ds-ctrl{font:15px/1.5 \"Instrument Sans\",sans-serif;font-variant-numeric:tabular-nums;box-sizing:border-box;color:var(--ink,#172e3c);}.ds-ctrl{background: white; border: 1px solid var(--input,#c6d2d6); border-radius: 8px; padding: 0 15px; min-height: 41px; min-width: 0; max-width: 100%; font-size: 14px; font-weight: 550;}.ds-ctrl{display: inline-flex; cursor: pointer; align-items: center; justify-content: center; gap: 8px; transition: color .18s, background-color .18s, border-color .18s, transform .2s var(--ease,cubic-bezier(.16,1,.3,1));}.ds-ctrl:hover:not(:disabled){background-color: #f1f5f4; border-color: #9cb1b8;}.ds-ctrl:active:not(:disabled){transform: translateY(1px);}.ds-ctrl:disabled{opacity: .58; cursor: wait;}.ds-ctrl:focus-visible{outline: 3px solid #22867c; outline-offset: 3px; border-radius: 4px;}@media(prefers-reduced-motion:reduce){.ds-ctrl{animation:none!important;transition-duration:0s!important}}.ds-ctrl.ds-danger{background: #963334; color: white; border-color: transparent;}.ds-ctrl.ds-danger:hover:not(:disabled){background: #7e282a;}"
+    },
+    {
+      "name": "Text button",
+      "kind": "button",
+      "refersTo": "button-text",
+      "description": "Recheck provider access from the section heading.",
+      "html": "<button type=\"button\" class=\"ds-ctrl ds-text\"><svg class=\"ds-icon\" viewBox=\"0 0 24 24\" aria-hidden=\"true\"><path d=\"M20 5v5h-5M4 19v-5h5M4.6 9a8 8 0 0 1 15-1l.4 2M4 14l.4 2a8 8 0 0 0 15-1\"/></svg>Check sign-in</button>",
+      "css": ".ds-ctrl{font:15px/1.5 \"Instrument Sans\",sans-serif;font-variant-numeric:tabular-nums;box-sizing:border-box;color:var(--ink,#172e3c);}.ds-ctrl{background: white; border: 1px solid var(--input,#c6d2d6); border-radius: 8px; padding: 0 15px; min-height: 41px; min-width: 0; max-width: 100%; font-size: 14px; font-weight: 550;}.ds-ctrl{display: inline-flex; cursor: pointer; align-items: center; justify-content: center; gap: 8px; transition: color .18s, background-color .18s, border-color .18s, transform .2s var(--ease,cubic-bezier(.16,1,.3,1));}.ds-ctrl:hover:not(:disabled){background-color: #f1f5f4; border-color: #9cb1b8;}.ds-ctrl:active:not(:disabled){transform: translateY(1px);}.ds-ctrl:disabled{opacity: .58; cursor: wait;}.ds-ctrl:focus-visible{outline: 3px solid #22867c; outline-offset: 3px; border-radius: 4px;}@media(prefers-reduced-motion:reduce){.ds-ctrl{animation:none!important;transition-duration:0s!important}}.ds-ctrl.ds-text{color: var(--green,#086957); background: none; border: none; padding: 4px 6px; min-height: 32px;}.ds-icon{width: 18px; height: 18px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round;}"
+    },
+    {
+      "name": "One-time code",
+      "kind": "input",
+      "refersTo": "access-code",
+      "description": "A labeled, masked field for the private sign-in form.",
+      "html": "<label class=\"ds-code\">One-time code<input class=\"ds-ctrl\" type=\"password\" maxlength=\"160\" autocomplete=\"one-time-code\" required></label>",
+      "css": ".ds-code{font:15px/1.5 \"Instrument Sans\",sans-serif;font-variant-numeric:tabular-nums;box-sizing:border-box;color:var(--ink,#172e3c);display:grid;gap:8px;font-weight:600}.ds-ctrl{font:15px/1.5 \"Instrument Sans\",sans-serif;font-variant-numeric:tabular-nums;box-sizing:border-box;color:var(--ink,#172e3c);caret-color:var(--green,#086957)}.ds-ctrl{background: white; border: 1px solid var(--input,#c6d2d6); border-radius: 8px; padding: 0 15px; min-height: 41px; min-width: 0; max-width: 100%; font-size: 14px; font-weight: 550;}.ds-ctrl{font-weight: 450;}.ds-code input{width:100%; min-height:44px;}.ds-code input{border-color:#788b95;}.ds-code input[aria-invalid]{border-color:var(--warn,#99411b);}.ds-ctrl:focus-visible{outline: 3px solid #22867c; outline-offset: 3px; border-radius: 4px;}@media(max-width:760px){.ds-ctrl{font-size:16px}}"
+    },
+    {
+      "name": "Workspace navigation",
+      "kind": "nav",
+      "refersTo": "rail-link",
+      "description": "The current page stays highlighted in the dark navigation rail.",
+      "html": "<nav aria-label=\"Workspace\" class=\"ds-rail\"><a href=\"#overview\" aria-current=\"page\"><svg class=\"ds-icon\" viewBox=\"0 0 24 24\" aria-hidden=\"true\"><rect x=\"3\" y=\"3\" width=\"7\" height=\"10\" rx=\"1.5\"/><rect x=\"14\" y=\"3\" width=\"7\" height=\"6\" rx=\"1.5\"/><rect x=\"3\" y=\"17\" width=\"7\" height=\"4\" rx=\"1.5\"/><rect x=\"14\" y=\"13\" width=\"7\" height=\"8\" rx=\"1.5\"/></svg>Overview</a><a href=\"#projects\"><svg class=\"ds-icon\" viewBox=\"0 0 24 24\" aria-hidden=\"true\"><path d=\"M3 6a2 2 0 0 1 2-2h5l2 3h7a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z\"/><path d=\"M3 10h18\"/></svg>Projects</a><a href=\"#jobs\"><svg class=\"ds-icon\" viewBox=\"0 0 24 24\" aria-hidden=\"true\"><path d=\"m3 6 1.8 1.8L8 4m3 2h10M3 13l1.8 1.8L8 11m3 2h10M3 20h4m4 0h10\"/></svg>Jobs</a><a href=\"#desktop\"><svg class=\"ds-icon\" viewBox=\"0 0 24 24\" aria-hidden=\"true\"><rect x=\"2.5\" y=\"3.5\" width=\"19\" height=\"13\" rx=\"2\"/><path d=\"M12 17v4M7.5 21h9\"/></svg>Desktop</a><a href=\"#system\"><svg class=\"ds-icon\" viewBox=\"0 0 24 24\" aria-hidden=\"true\"><path d=\"M3 5h4m4 0h10M3 12h10m4 0h4M3 19h2m4 0h12\"/><circle cx=\"9\" cy=\"5\" r=\"2\"/><circle cx=\"15\" cy=\"12\" r=\"2\"/><circle cx=\"7\" cy=\"19\" r=\"2\"/></svg>System</a></nav>",
+      "css": ".ds-rail{font:15px/1.5 \"Instrument Sans\",sans-serif;font-variant-numeric:tabular-nums;box-sizing:border-box;color:var(--ink,#172e3c);display:grid;gap:6px;padding:14px;width:222px;max-width:100%;background:var(--night,#12212f);color:var(--dim,#acbfce)}.ds-rail a{box-sizing:border-box;text-decoration:none;color:inherit}.ds-rail a{display: flex; justify-content: flex-start; align-items: center; gap: 13px; background: none; padding: 0 15px; width: 100%; height: 45px; font-weight: 520; font-size: 15px; border: none; border-radius: 8px; transition: background .2s, color .2s;}.ds-rail a:hover,.ds-rail a:active{color: white; background: #1d3445;}.ds-rail a[aria-current]{color: var(--mint,#8df2ce); background: #1e3d45; font-weight: 600;}.ds-rail a:focus-visible{outline: 3px solid #22867c; outline-offset: 3px; border-radius: 4px;outline-color:var(--mint,#8df2ce)}.ds-icon{width: 18px; height: 18px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round;}@media(prefers-reduced-motion:reduce){.ds-rail a{animation:none!important;transition-duration:0s!important}}"
+    },
+    {
+      "name": "Active jobs",
+      "kind": "chip",
+      "refersTo": "job-count",
+      "description": "A positive count appears inside the Jobs destination while work is active.",
+      "html": "<nav aria-label=\"Workspace\" class=\"ds-rail\"><a href=\"#jobs\"><svg class=\"ds-icon\" viewBox=\"0 0 24 24\" aria-hidden=\"true\"><path d=\"m3 6 1.8 1.8L8 4m3 2h10M3 13l1.8 1.8L8 11m3 2h10M3 20h4m4 0h10\"/></svg>Jobs<span class=\"ds-count\">2</span></a></nav>",
+      "css": ".ds-rail{font:15px/1.5 \"Instrument Sans\",sans-serif;font-variant-numeric:tabular-nums;box-sizing:border-box;color:var(--ink,#172e3c);display:grid;gap:6px;padding:14px;width:222px;max-width:100%;background:var(--night,#12212f);color:var(--dim,#acbfce)}.ds-rail a{box-sizing:border-box;text-decoration:none;color:inherit}.ds-rail a{display: flex; justify-content: flex-start; align-items: center; gap: 13px; background: none; padding: 0 15px; width: 100%; height: 45px; font-weight: 520; font-size: 15px; border: none; border-radius: 8px; transition: background .2s, color .2s;}.ds-rail a:hover,.ds-rail a:active{color: white; background: #1d3445;}.ds-rail a[aria-current]{color: var(--mint,#8df2ce); background: #1e3d45; font-weight: 600;}.ds-rail a:focus-visible{outline: 3px solid #22867c; outline-offset: 3px; border-radius: 4px;outline-color:var(--mint,#8df2ce)}.ds-icon{width: 18px; height: 18px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round;}@media(prefers-reduced-motion:reduce){.ds-rail a{animation:none!important;transition-duration:0s!important}}.ds-rail .ds-count{margin-left: auto; font-size: 12px; font-weight: 650; padding: 1px 7px; color: var(--night,#12212f); background: var(--mint,#8df2ce); border-radius: 6px;}"
+    },
+    {
+      "name": "CPU reading",
+      "kind": "custom",
+      "refersTo": "reading",
+      "description": "The selected CPU reading pairs a percentage with core count and load.",
+      "html": "<div class=\"ds-readings\"><button class=\"ds-ctrl ds-reading\" type=\"button\" aria-pressed=\"true\"><span><i></i>CPU<strong>8.1%</strong></span><small>2 vCPU · 0.20 load</small></button></div>",
+      "css": ".ds-ctrl{font:15px/1.5 \"Instrument Sans\",sans-serif;font-variant-numeric:tabular-nums;box-sizing:border-box;color:var(--ink,#172e3c);}.ds-ctrl{background: white; border: 1px solid var(--input,#c6d2d6); border-radius: 8px; padding: 0 15px; min-height: 41px; min-width: 0; max-width: 100%; font-size: 14px; font-weight: 550;}.ds-ctrl{display: inline-flex; cursor: pointer; align-items: center; justify-content: center; gap: 8px; transition: color .18s, background-color .18s, border-color .18s, transform .2s var(--ease,cubic-bezier(.16,1,.3,1));}.ds-ctrl:hover:not(:disabled){background-color: #f1f5f4; border-color: #9cb1b8;}.ds-ctrl:active:not(:disabled){transform: translateY(1px);}.ds-ctrl:disabled{opacity: .58; cursor: wait;}.ds-ctrl:focus-visible{outline: 3px solid #22867c; outline-offset: 3px; border-radius: 4px;}@media(prefers-reduced-motion:reduce){.ds-ctrl{animation:none!important;transition-duration:0s!important}}.ds-readings{max-width:298px}.ds-readings .ds-reading{text-align:left; display:block; height:auto; width:100%; font-weight:550; border:1px solid transparent; border-radius:10px; padding:13px 15px; color:var(--ink,#172e3c);}.ds-reading>span{display:flex; align-items:center; gap:8px; font-size:14px;}.ds-reading>span i{width:9px; height:9px; border-radius:3px; background:var(--trace,#008667);}.ds-reading strong{margin-left:auto; font-size:22px; font-weight:630; letter-spacing:-.03em; line-height:1.2;}.ds-readings button.ds-reading[aria-pressed=true]{background:var(--wash,#e8f6f0); border-color:transparent;}.ds-readings button.ds-reading:hover:not(:disabled){border-color:var(--line,#dce4e5); background:var(--paper,#f9fbfa);}.ds-reading small{color: var(--muted,#566a78); font-size: 13px; font-weight: 450;display:block}.ds-reading small{margin-top:6px; font-size:13px;}"
+    },
+    {
+      "name": "Project row",
+      "kind": "custom",
+      "refersTo": "data-row",
+      "description": "A project name and its Git state share one full-width target.",
+      "html": "<button type=\"button\" class=\"ds-ctrl ds-row\"><span class=\"ds-folder\"><svg class=\"ds-icon\" viewBox=\"0 0 24 24\" aria-hidden=\"true\"><path d=\"M3 6a2 2 0 0 1 2-2h5l2 3h7a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z\"/><path d=\"M3 10h18\"/></svg></span><span class=\"ds-datum\"><b>Agent-Operating-System</b><small><svg class=\"ds-icon\" viewBox=\"0 0 24 24\" aria-hidden=\"true\"><circle cx=\"6\" cy=\"18\" r=\"3\"/><circle cx=\"17\" cy=\"6\" r=\"3\"/><path d=\"M6 3v12c0-6 11-1 11-6\"/></svg>main <span>·</span> Clean</small></span><svg class=\"ds-icon\" viewBox=\"0 0 24 24\" aria-hidden=\"true\"><path d=\"M4 12h16m-6-6 6 6-6 6\"/></svg></button>",
+      "css": ".ds-ctrl{font:15px/1.5 \"Instrument Sans\",sans-serif;font-variant-numeric:tabular-nums;box-sizing:border-box;color:var(--ink,#172e3c);}.ds-ctrl{background: white; border: 1px solid var(--input,#c6d2d6); border-radius: 8px; padding: 0 15px; min-height: 41px; min-width: 0; max-width: 100%; font-size: 14px; font-weight: 550;}.ds-ctrl{display: inline-flex; cursor: pointer; align-items: center; justify-content: center; gap: 8px; transition: color .18s, background-color .18s, border-color .18s, transform .2s var(--ease,cubic-bezier(.16,1,.3,1));}.ds-ctrl:hover:not(:disabled){background-color: #f1f5f4; border-color: #9cb1b8;}.ds-ctrl:active:not(:disabled){transform: translateY(1px);}.ds-ctrl:disabled{opacity: .58; cursor: wait;}.ds-ctrl:focus-visible{outline: 3px solid #22867c; outline-offset: 3px; border-radius: 4px;}@media(prefers-reduced-motion:reduce){.ds-ctrl{animation:none!important;transition-duration:0s!important}}.ds-icon{width: 18px; height: 18px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round;}button.ds-row{width:100%; min-height:76px; padding:14px 4px; background:none; border:none; border-radius:0; border-bottom:1px solid var(--line,#dce4e5); display:flex; gap:14px; justify-content:flex-start; text-align:left;}button.ds-row:hover:not(:disabled),button.ds-row[aria-pressed=true]{border-color:var(--line,#dce4e5); background:#eef4f2;}.ds-row .ds-datum{min-width:0; flex:1;}.ds-row b{font-size:15px; font-weight:580; display:block; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;}.ds-row small{color: var(--muted,#566a78); font-size: 13px; font-weight: 450;display:block}.ds-row small{margin-top:3px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;}.ds-row small .ds-icon{display:inline-block; width:14px; height:14px; vertical-align:middle; margin-right:4px;}.ds-row small span{margin:0 3px;}.ds-folder{flex:none; display:grid; place-items:center; width:39px; height:39px; color:var(--green,#086957); background:#e2f2eb; border-radius:10px;}.ds-folder .ds-icon{height:21px; width:21px;}.ds-row>.ds-icon{color:var(--muted,#566a78); margin-right:6px;}"
+    },
+    {
+      "name": "Performance plot",
+      "kind": "card",
+      "refersTo": "instrument",
+      "description": "Static CPU plot transcribed from the desktop capture. In the console the pointer and arrow keys inspect individual samples.",
+      "html": "<section class=\"ds-panel\" aria-label=\"CPU history preview\"><div class=\"ds-scope\"><div class=\"ds-heading\"><h2>Performance</h2><span>Last 60 seconds</span></div><div class=\"ds-plot\" role=\"group\" tabindex=\"0\" aria-label=\"CPU history from a fixed sample\"><div class=\"ds-axis\"><span>100%</span><span>75%</span><span>50%</span><span>25%</span><span>0%</span></div><div class=\"ds-paper\"><svg class=\"ds-wave\" viewBox=\"0 0 703 218\" preserveAspectRatio=\"none\" aria-hidden=\"true\"><defs><linearGradient id=\"ds-wash\" x1=\"0\" x2=\"0\" y1=\"0\" y2=\"1\"><stop stop-color=\"currentColor\" stop-opacity=\".22\"/><stop offset=\"1\" stop-color=\"currentColor\" stop-opacity=\".02\"/></linearGradient></defs><path d=\"M12 179 24 215 35 211 47 175 59 213 71 203 82 176 94 122 106 205 117 189 129 214 141 199 153 48 164 34 176 187 188 202 199 191 211 208 223 122 234 61 246 82 258 115 270 209 281 213 293 212 305 210 316 215 328 215 340 212 351 208 363 212 375 186 387 200 398 210 410 216 422 212 433 213 445 211 457 184 468 183 480 182 492 206 504 214 515 206 527 214 539 211 550 211 562 217 574 217 585 204 597 215 609 212 621 208 632 216 644 215 656 215 668 200 679 206 691 215 703 200V218H12Z\" fill=\"url(#ds-wash)\"/><path d=\"M12 179 24 215 35 211 47 175 59 213 71 203 82 176 94 122 106 205 117 189 129 214 141 199 153 48 164 34 176 187 188 202 199 191 211 208 223 122 234 61 246 82 258 115 270 209 281 213 293 212 305 210 316 215 328 215 340 212 351 208 363 212 375 186 387 200 398 210 410 216 422 212 433 213 445 211 457 184 468 183 480 182 492 206 504 214 515 206 527 214 539 211 550 211 562 217 574 217 585 204 597 215 609 212 621 208 632 216 644 215 656 215 668 200 679 206 691 215 703 200\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2.1\" vector-effect=\"non-scaling-stroke\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/></svg><div class=\"ds-time\"><span>−60s</span><span>−45s</span><span>−30s</span><span>−15s</span><span>Now</span></div></div></div><div class=\"ds-flow\"><span>Received <b>0 B/s</b></span><span>Sent <b>0 B/s</b></span></div></div></section>",
+      "css": ".ds-panel{font:15px/1.5 \"Instrument Sans\",sans-serif;font-variant-numeric:tabular-nums;box-sizing:border-box;color:var(--ink,#172e3c);}.ds-panel{background: white; border-radius: 15px; border: 1px solid var(--line,#dce4e5); display: grid; grid-template-columns: minmax(0,1fr) clamp(215px,22vw,298px);grid-template-columns:1fr}.ds-scope{padding: 24px 28px 22px; min-width: 0;}.ds-heading{display:flex; align-items:center; justify-content:space-between; gap:12px; padding-bottom:15px; border-bottom:1px solid var(--line,#dce4e5); min-height:26px;}.ds-scope .ds-heading{border: none; margin-bottom: 26px; padding-bottom: 0;}.ds-heading span{color:var(--muted,#566a78); font-size:13px;}.ds-heading h2{text-wrap: balance; line-height: 1.18; letter-spacing: -.025em;margin:0}.ds-heading h2{font-size: 19px; font-weight: 640;}.ds-plot{display:flex; height:clamp(148px,21vh,224px); gap:11px; margin:0 0 38px; color:var(--trace,#008667);}.ds-axis,.ds-time{display:flex; justify-content:space-between; color:var(--muted,#566a78); font-size:12px;}.ds-axis{flex-direction:column; align-items:end; margin: -9px 0; width:32px;}.ds-paper{position:relative; flex:1; cursor:crosshair; min-width:0; background-image: linear-gradient(var(--line,#dce4e5) 1px, transparent 1px),linear-gradient(90deg, #ecf1f2 1px, transparent 1px); background-size:100% 25%,8.33333% 100%; border-bottom: 1px solid var(--line,#dce4e5);}.ds-time{position:absolute; inset:calc(100% + 10px) 0 auto;}.ds-wave{display:block; width:100%; height:100%; overflow:visible; animation:ds-trace-in .65s var(--ease,cubic-bezier(.16,1,.3,1)) backwards;}@keyframes ds-trace-in { from { clip-path:inset(0 100% 0 0) } to { clip-path:inset(0 0 0 0) } }.ds-flow{display:flex; gap:26px; align-items:center; font-size:13px; color:var(--muted,#566a78); padding-top:12px;}.ds-flow b{margin-left:5px; color:var(--ink,#172e3c);font-weight:600}.ds-plot:focus-visible{outline: 3px solid #22867c; outline-offset: 3px; border-radius: 4px;}@media(prefers-reduced-motion:reduce){.ds-wave{animation:none!important;transition-duration:0s!important}}@media(max-width:570px){.ds-scope{padding:18px 14px}.ds-plot{height:144px;gap:6px}.ds-heading span{font-size:12px}.ds-flow{gap:16px;font-size:12px;padding-top:8px}}"
+    }
+  ],
+  "narrative": {
+    "northStar": "A workstation with a pulse",
+    "overview": "The workstation shows what changed over the last minute. A single trace runs across a fine grid, with current values close enough to compare a spike with the machine's present load. Project names, branches, checks and times line up below it.\n\nThe dark rail and three mint blades identify the workspace. On a phone the mark moves beside the host name and the five destinations move within thumb reach. The same type, colors and status labels carry through sign-in, project inspection and the desktop toolbar.",
+    "keyCharacteristics": [
+      "One measured trace with a selectable numeric legend.",
+      "Dark blue navigation, a near-white work surface and fine dividing lines.",
+      "Tabular figures, explicit states and compact rows with aligned details."
+    ],
+    "rules": [
+      {
+        "name": "The Metric Color Rule",
+        "body": "Match the active trace, area fill, crosshair and legend swatch to the same metric. Keep the percentage in ink.",
+        "section": "colors"
+      },
+      {
+        "name": "The Tabular Figures Rule",
+        "body": "Keep tabular numerals enabled on the page and form controls so successive samples hold their alignment.",
+        "section": "typography"
+      }
+    ],
+    "dos": [
+      "Do show the sample time in the reconnecting notice, including on narrow screens.",
+      "Do pair each job state with a written label and an icon.",
+      "Do keep the 60-second chart readable with both pointer and keyboard inspection."
+    ],
+    "donts": [
+      "Don't bridge gaps in the trace or display a missing percentage as zero.",
+      "Don't use the memory color for a running job. Each has a separate token.",
+      "Don't add shadows to the chart or ledger rows. Their 1px rules already establish the boundaries."
+    ]
+  }
+}
