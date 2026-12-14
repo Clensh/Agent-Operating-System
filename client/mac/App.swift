@@ -78,20 +78,16 @@ final class AgentApp: NSObject, NSApplicationDelegate {
 
     private func verify(_ url: URL) async {
         let client = URLSession(configuration: .ephemeral)
-        var claim = URLRequest(url: URL(string:"http://127.0.0.1:4710/api/claim")!)
-        claim.httpMethod = "POST"
-        claim.setValue("Bearer " + (url.fragment ?? ""), forHTTPHeaderField: "Authorization")
-        claim.setValue("http://127.0.0.1:4710", forHTTPHeaderField: "Origin")
         do {
-            let (_, response) = try await client.data(for: claim)
-            let (_, t3) = try await client.data(from: URL(string:"http://127.0.0.1:4773/")!)
-            finish((response as? HTTPURLResponse)?.statusCode == 200 && (t3 as? HTTPURLResponse)?.statusCode == 200)
+            guard let grant = url.fragment,
+                  try await Health.check(grant: grant, client: client) else { finish(false) }
+            finish(true)
         } catch { finish(false) }
     }
 
     private func finish(_ passed: Bool) -> Never {
         tunnel.stop()
-        print(passed ? "Private console and T3 passed." : "Private connection check failed.")
+        print(passed ? "Private console and enabled services passed." : "Private connection check failed.")
         exit(passed ? 0 : 1)
     }
 
