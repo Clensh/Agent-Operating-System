@@ -93,6 +93,8 @@ assert byte_sum(b"\0\xff" * 4096) == 1_044_480
 
 ## Native programs
 
+See [complete examples for C++, Rust, Go, Swift, C#, Ruby, PHP and Java](byte-clients.md). Each one checks the same buffer and fails if the answer changes.
+
 Read `aos ci sdk` once to locate the include directory, object and library in one release. See [the C header](../os/runtime/ci/aos_bytes.h) for the ownership and length limits. For example, count LF bytes, including any that follow embedded NULs.
 
 ```c
@@ -118,5 +120,7 @@ printf '\000\000\000\003A\000B\000\000\000\000' | aos ci reduce sum 2 1
 ```
 
 ## Check the benefit
+
+See the [timings for JavaScript, TypeScript and ten other languages](benchmarks/0.9.7.md), including 17 programs checked over a pipe.
 
 Use the same runtime, test files, seeds, working set and CPU quota. Alternate the original and accelerated versions. Include a deliberately wrong expected result and an observable callback. Compare the time inside the operation, CPU time and whole-job time separately. Check the number of named tests and the failure identity in each run. Keep the ordinary path when it wins.

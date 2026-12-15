@@ -2,6 +2,12 @@
 
 Agent OS runs on Ubuntu 24.04 LTS. The useful comparison is how quickly a specific job finishes on the same machine. Agent OS can schedule independent work, shorten a dependency chain's idle time, share file reads and move a build into review time. It cannot change a provider's response time or the CPU's peak throughput.
 
+## Agent OS 0.9.7 calculations inside tests
+
+On one CPU, a 58-test JavaScript and TypeScript job took **1,459 ms with ordinary typed array reductions, 528 ms with indexed loops and 397 ms with the opt-in adapter**. The first and last configurations ran the same expressions. All three detected the same wrong answer. Each includes startup, input reads and assertions.
+
+Ten more languages called the same implementation. On two large inputs, 128 of 240 complete processes and 2,714 of 3,360 timed operations took at most half the baseline time. Small buffers and already optimized loops sometimes favored the existing code. See [the full measurements](benchmarks/0.9.7.md) and [when to enable the adapter](native-bytes.md).
+
 ## Agent OS 0.9.6 record checks and CPU time
 
 For a job that checks 64 reordered file inventories in eight languages, reusing a record index cut median elapsed time on one CPU from **2,981 to 745 ms**. Total CPU fell from 2,967 to 729 ms. The baseline counted occurrences, including duplicates. Across 4,608 large reordered checks inside programs, 4,369 took at most half the time of the faster native method. For 16 files, starting a program and loading the library usually cost more than the checks saved.
