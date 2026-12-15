@@ -12,7 +12,7 @@ Start with `aos ci run` in a trusted checkout. Find the longest step and compare
 | A single CPU-bound function | Profile the function, choose a better algorithm or optimize the hot dependency | Measure CPU time for that named test and the extra build cost. |
 | A large compile before the first assertion | Capture test binaries once in discovery, or [prepare a build](ci.md) | Report the build and execution intervals separately. |
 
-See the [210-test breakdown](benchmarks/0.9.1.md) for time inside tests, CPU cost and cases where the batch finished sooner but individual checks took longer. The [0.9.0 measurements](benchmarks/0.9.0.md) include cross-language comparisons and fractional CPU quotas.
+See the [placement and output comparison](benchmarks/0.9.2.md) for a 214-test workload and two upstream language suites. See the [210-test breakdown](benchmarks/0.9.1.md) for time inside tests, CPU cost and cases where the batch finished sooner but individual checks took longer. The [0.9.0 measurements](benchmarks/0.9.0.md) include cross-language comparisons and fractional CPU quotas.
 
 ## Independent groups in any language
 

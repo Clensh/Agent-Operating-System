@@ -2,6 +2,12 @@
 
 Agent OS runs on Ubuntu 24.04 LTS. The useful comparison is how quickly a specific job finishes on the same machine. Agent OS can schedule independent work, shorten a dependency chain's idle time, share file reads and move a build into review time. It cannot change a provider's response time or the CPU's peak throughput.
 
+## Agent OS 0.9.2 test execution and CPU placement
+
+On the same two vCPUs, **214 tests took 3.76 s sequentially, 2.97 s in a fixed pool and 2.15 s with adaptive scheduling and private RAM**. The adaptive run used about 10% less CPU time than the sequential run. Changing just the runner from 0.9.1 had mixed results. The fastest configuration with optional [CPU placement](test-execution.md#spread-independent-groups-across-cpus) took 2.02 s in the separate all-RAM comparison.
+
+For backlogged large logs, time in the actual write loop fell 22% and whole-job CPU dropped 19% across 432 pairs. Seven ordinary programs together were flat. The [full results](benchmarks/0.9.2.md) include [test-body timing](benchmarks/0.9.2-placement.csv), [Go](benchmarks/0.9.2-go.csv) and [CPython](benchmarks/0.9.2-python.csv).
+
 ## Agent OS 0.9.1 execution, output and Git
 
 On two vCPUs the same **210 checks took 4.33 s as sequential binaries, 3.24 s in a fixed pool and 2.24 s with adaptive scheduling and private RAM**. The private RAM run used 17% less CPU than the sequential run. Changing only the runner from 0.9.0 to 0.9.1 made a small difference in either direction.

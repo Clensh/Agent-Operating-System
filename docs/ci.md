@@ -76,7 +76,7 @@ Leave this option out for crash recovery, power loss, storage benchmarks, cross-
 
 Run `scripts/benchmark-tests /path/to/aos --trials 20 --commits 256` for an alternating SQLite comparison. Each trial commits transfers with full synchronization, exercises rollback, reopens the database, checks integrity and compares every row. The report separates loop time from whole-command latency and records the backend that actually ran.
 
-For a breakdown of time spent inside tests, running the whole suite and verifying a checkout, see the [execution measurements](benchmarks/0.9.1.md).
+Compare [time inside tests, CPU placement and log writers](benchmarks/0.9.2.md). The [previous experiments](benchmarks/0.9.1.md) include Git checkout verification and compiler settings.
 
 ### How timing estimates help
 
