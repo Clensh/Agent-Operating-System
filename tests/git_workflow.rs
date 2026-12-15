@@ -138,6 +138,17 @@ fn branch_review_uses_common_ancestor_and_reports_overlap_without_disclosing_fil
     assert_eq!(report["partial"], true);
     assert!(!report.to_string().contains(".env"));
     assert!(!report.to_string().contains("unrelated"));
+
+    // Tracking changes branch statistics, never the CI input identity.
+    let inputs = tools.call("git_fingerprint", &json!({})).unwrap();
+    assert!(inputs["sha256"].is_string());
+    assert_eq!(inputs["changes"], 1);
+    git(p, &["branch", "--set-upstream-to=main"]);
+    assert_eq!(tools.call("git_fingerprint", &json!({})).unwrap(), inputs);
+    let status = tools.call("git_state", &json!({})).unwrap();
+    assert_eq!(status["ahead"], 2);
+    assert_eq!(status["behind"], 1);
+
     git(p, &["tag", "main"]);
     for bad in [
         "main",

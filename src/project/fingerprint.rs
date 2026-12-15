@@ -52,6 +52,9 @@ impl Git {
                 "status",
                 "--porcelain=v2",
                 "--branch",
+                // The digest needs branch.oid and dirty records only. Leave
+                // upstream traversal to the separate Git state query.
+                "--no-ahead-behind",
                 "-z",
                 "--no-renames",
                 "--untracked-files=all",
