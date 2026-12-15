@@ -90,7 +90,7 @@ Leave this option out for crash recovery, power loss, storage benchmarks, cross-
 
 Run `scripts/benchmark-tests /path/to/aos --trials 20 --commits 256` for an alternating SQLite comparison. Each trial commits transfers with full synchronization, exercises rollback, reopens the database, checks integrity and compares every row. The report separates loop time from whole-command latency and records the backend that actually ran.
 
-See [individual JSON checks and whole jobs](benchmarks/0.9.5.md) and [ordered output, repeated values and live result delivery](benchmarks/0.9.4.md). Compare [the planner and streamed assertions under CPU and memory limits](benchmarks/0.9.3.md) and [time inside tests, CPU placement and log writers](benchmarks/0.9.2.md). The [previous experiments](benchmarks/0.9.1.md) include Git checkout verification and compiler settings.
+See [record checks, JSON scanning and complete projects](benchmarks/0.9.6.md), [individual JSON checks and whole jobs](benchmarks/0.9.5.md) and [ordered output, repeated values and live result delivery](benchmarks/0.9.4.md). Compare [the planner and streamed assertions under CPU and memory limits](benchmarks/0.9.3.md) and [time inside tests, CPU placement and log writers](benchmarks/0.9.2.md). The [previous experiments](benchmarks/0.9.1.md) include Git checkout verification and compiler settings.
 
 ### How timing estimates help
 

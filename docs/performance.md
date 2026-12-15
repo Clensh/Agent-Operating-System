@@ -2,6 +2,12 @@
 
 Agent OS runs on Ubuntu 24.04 LTS. The useful comparison is how quickly a specific job finishes on the same machine. Agent OS can schedule independent work, shorten a dependency chain's idle time, share file reads and move a build into review time. It cannot change a provider's response time or the CPU's peak throughput.
 
+## Agent OS 0.9.6 record checks and CPU time
+
+For a job that checks 64 reordered file inventories in eight languages, reusing a record index cut median elapsed time on one CPU from **2,981 to 745 ms**. Total CPU fell from 2,967 to 729 ms. The baseline counted occurrences, including duplicates. Across 4,608 large reordered checks inside programs, 4,369 took at most half the time of the faster native method. For 16 files, starting a program and loading the library usually cost more than the checks saved.
+
+See the [individual checks, JSON comparisons and complete project](benchmarks/0.9.6.md) and [how to choose a comparison](record-assertions.md).
+
 ## Agent OS 0.9.5 checks inside test programs
 
 When the test already has serialized JSON, [compare it against a prepared reference](json-assertions.md). Across 103 different package records in eight languages, the median paired speedup was **7.48× per check**. Including setup and exit, the eight sequential programs went from 678 to 333 ms in total and used about half the CPU time. The median paired speedup for complete programs was 1.96×.
