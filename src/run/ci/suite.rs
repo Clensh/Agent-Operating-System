@@ -274,6 +274,13 @@ impl Execution<'_, '_> {
         // a long I/O wait. Check only runs that can publish timing hints.
         let guard = lanes.fractional && self.runner.history.is_some() && cases.len() > 1;
         let mut running = 0;
+        let mut reserved = if self.runner.pipeline.recipes.len() > 1
+            && self.runner.pipeline.recipes[self.index].elastic
+        {
+            self.threads
+        } else {
+            1
+        };
         if let Some(live) = self.runner.observer {
             live.groups(self.index, cases.len(), 0, 0, None, None);
         }
@@ -281,7 +288,21 @@ impl Execution<'_, '_> {
             if let Some(seed) = seed {
                 seed.check()?;
             }
-            let waiting = ready.eligible() > 0 && Instant::now() < self.deadline;
+            // After setup each group uses one thread. A returning private
+            // copy can replace at most the writer that just exited. This
+            // bound only falls, unlike the pressure-adjusted launch limit.
+            let eligible = ready.eligible();
+            if reserved > 1 {
+                let width = lanes.ceiling.min(active.len() + eligible);
+                if width > 0 && width < reserved {
+                    reserved = width;
+                    self.runner
+                        .returned_slots
+                        .borrow_mut()
+                        .push((self.index, width));
+                }
+            }
+            let waiting = eligible > 0 && Instant::now() < self.deadline;
             let mut blocked = false;
             if waiting {
                 // A completion can coincide with a sampling deadline. The

@@ -183,6 +183,7 @@ pub(crate) async fn run(root: &Path, paths: &Paths, options: Options<'_>) -> Res
         ),
         history: request.history.as_ref(),
         case_count: std::cell::Cell::new(0),
+        returned_slots: Default::default(),
         sole_step: tokio::sync::watch::Sender::new(false),
     };
     let capacity_wait_ms = waiting_since.map_or(0, |t| t.elapsed().as_millis());
@@ -204,6 +205,7 @@ pub(crate) async fn run(root: &Path, paths: &Paths, options: Options<'_>) -> Res
                     live.observe(pipeline, out)
                 }
             },
+            || runner.returned_slots.borrow_mut().pop(),
         )
         .await?;
     if result["ok"] == true {

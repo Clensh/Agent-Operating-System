@@ -102,6 +102,8 @@ Long downstream chains go first. `estimate_ms` takes precedence over observed ti
 
 An automatic compiler cannot usually add threads after startup. For a short group of independent checks at the end of the priority order, the scheduler compares their total known cost to the potential gain from one extra compiler thread. At `n` threads and estimated cost `T`, the ideal gain is `T / (n × (n + 1))`. It must exceed twice the cost of the group. Each additional thread also reserves 384 MiB and a task slot. Missing estimates, explicit CPU claims, dependency edges and locks keep a check out of that group. Tools and workloads vary, so measure before setting estimates.
 
+An automatic suite can give an extra CPU slot back while its last groups are still running. This lets a short independent check start sooner. The scheduler still checks available resources, locks, dependencies and deadlines. If those short checks alone would leave a preferred build short of a CPU it can use, the scheduler lets them finish before starting that build. See [when slots return](test-execution.md#limits-and-timing).
+
 ## Select work after an edit
 
 ```sh

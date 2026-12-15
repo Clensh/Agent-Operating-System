@@ -46,7 +46,7 @@ pub(super) struct Lanes {
     pub fractional: bool,
     waiting_only: bool,
     requested: usize,
-    ceiling: usize,
+    pub ceiling: usize,
     cost: u64,
     largest_mib: u64,
     pub live_mib: u64,
@@ -154,11 +154,11 @@ impl Lanes {
                 self.allowed = self.allowed.min(self.base);
             }
         }
-        if solo && !self.solo && self.sample.is_some() {
-            self.solo = true;
+        if solo != self.solo && self.sample.is_some() {
+            self.solo = solo;
             if running_before_wake > 0 {
-                // Including the departed command's CPU time could hide
-                // the spare capacity for another 250 ms.
+                // A step can now enter or leave while we're running. Avoid
+                // mixing two different CPU allowances in the same sample.
                 self.restart_sample();
             }
         }

@@ -23,6 +23,8 @@ pub(super) struct Runner<'a> {
     pub commands: tokio::sync::Semaphore,
     pub history: Option<&'a super::history::History>,
     pub case_count: std::cell::Cell<usize>,
+    /// (Step index, upper bound on simultaneous groups) after a suite shrinks.
+    pub returned_slots: std::cell::RefCell<Vec<(usize, usize)>>,
     pub sole_step: tokio::sync::watch::Sender<bool>,
 }
 

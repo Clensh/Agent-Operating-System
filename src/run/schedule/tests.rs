@@ -1,0 +1,139 @@
+use super::Scheduler;
+use crate::{
+    run::{
+        Plan,
+        admission::{Allocation, Target, ThreadPlan},
+    },
+    system::Budget,
+};
+use serde_json::json;
+use std::{cell::Cell, time::Duration};
+
+fn two_slots() -> Budget {
+    Budget {
+        cpu_millicores: 2000,
+        command_parallelism: 2,
+        hinted_parallelism: 2,
+        command_memory_mib: Some(160),
+        task_slots: Some(2),
+        ..Budget::local()
+    }
+}
+
+#[tokio::test]
+async fn a_suite_can_return_a_slot_without_finishing_or_releasing_its_lock() {
+    let plan: Plan = serde_json::from_value(json!({"parallelism":2,"steps":[
+        {"id":"suite","argv":["suite"],"exclusive":"db","memory_mib":84},
+        {"id":"locked","argv":["edit"],"exclusive":"db","memory_mib":30},
+        {"id":"large","argv":["build"],"memory_mib":33},
+        {"id":"peer","argv":["lint"],"memory_mib":32},
+        {"id":"child","argv":["pack"],"after":["suite"],"memory_mib":16}
+    ]}))
+    .unwrap();
+    let mut scheduler = Scheduler::new(
+        &plan,
+        vec![vec![], vec![], vec![], vec![], vec![0]],
+        two_slots,
+    )
+    .unwrap();
+    let mut targets = vec![Target::build(1); 5];
+    targets[0] = Target::suite(2, 84, 64, false);
+    scheduler.threads = ThreadPlan {
+        early: Some((1, targets.clone())),
+        targets,
+    };
+
+    let peer = tokio::sync::Notify::new();
+    let returned = Cell::new(None);
+    let finished = Cell::new(false);
+    let step = |i, _, allocation: Allocation| {
+        let (peer, returned, finished) = (&peer, &returned, &finished);
+        async move {
+            match i {
+                0 => {
+                    assert_eq!((allocation.threads, allocation.memory_mib), (2, 128));
+                    returned.set(Some((0, 1)));
+                    peer.notified().await;
+                    finished.set(true);
+                }
+                3 => {
+                    assert!(!finished.get());
+                    peer.notify_one();
+                }
+                1 | 2 => assert!(finished.get()),
+                _ => panic!("a failed dependency must block its child"),
+            }
+            Ok(json!({"ok": i != 0}))
+        }
+    };
+    let run = scheduler.run_observed(None, step, |_, _| {}, || returned.take());
+    let result = tokio::time::timeout(Duration::from_secs(2), run)
+        .await
+        .expect("independent peer was never admitted")
+        .unwrap();
+    let steps = &result["steps"];
+    assert_eq!(steps[0]["threads"], 2);
+    assert_eq!(steps[0]["reserved_mib"], 128);
+    assert_eq!(steps[3]["ok"], true);
+    assert_eq!(steps[4]["blocked_by"], "suite");
+    assert_eq!(result["ok"], false);
+}
+
+#[tokio::test]
+async fn returned_slots_do_not_cost_the_next_compiler_its_second_thread() {
+    let plan: Plan = serde_json::from_value(json!({"parallelism":2,"steps":[
+        {"id":"suite","argv":["suite"],"exclusive":"build","memory_mib":84},
+        {"id":"compile","argv":["compile"],"exclusive":"build","memory_mib":84},
+        {"id":"short","argv":["lint"],"memory_mib":32}
+    ]}))
+    .unwrap();
+    let mut scheduler = Scheduler::new(&plan, vec![vec![]; 3], || Budget {
+        command_memory_mib: Some(550),
+        ..two_slots()
+    })
+    .unwrap();
+    let targets = vec![Target::build(2), Target::build(2), Target::build(1)];
+    scheduler.threads = ThreadPlan {
+        early: Some((2, targets.clone())),
+        targets,
+    };
+    let peer = tokio::sync::Notify::new();
+    let returned = Cell::new(None);
+    let finish_check = tokio::sync::Notify::new();
+    let step = |i, _, allocation: Allocation| {
+        let (peer, returned, finish_check) = (&peer, &returned, &finish_check);
+        async move {
+            match i {
+                0 => {
+                    assert_eq!(allocation.threads, 2);
+                    returned.set(Some((0, 1)));
+                    peer.notified().await;
+                }
+                1 => assert_eq!(allocation.threads, 2),
+                2 => {
+                    peer.notify_one();
+                    finish_check.notified().await;
+                }
+                _ => unreachable!(),
+            }
+            Ok(json!({"ok":true}))
+        }
+    };
+    let run = scheduler.run_observed(
+        None,
+        step,
+        |out, _| {
+            // The build lock is free now. Keep the short check in flight
+            // through this admission pass, then let it drain.
+            if out[0]["ok"] == true {
+                finish_check.notify_one();
+            }
+        },
+        || returned.take(),
+    );
+    let result = tokio::time::timeout(Duration::from_secs(2), run)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(result["ok"], true);
+}

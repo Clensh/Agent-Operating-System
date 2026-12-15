@@ -8,9 +8,13 @@ use anyhow::{Result, ensure};
 use futures_util::{StreamExt, stream::FuturesUnordered};
 use serde_json::{Value, json};
 use std::{
-    future::Future,
+    future::{Future, poll_fn},
+    task::Poll,
     time::{Duration, Instant},
 };
+
+#[cfg(test)]
+mod tests;
 
 pub(super) struct Scheduler<'a> {
     plan: &'a Plan,
@@ -42,7 +46,7 @@ impl<'a> Scheduler<'a> {
         self,
         start: impl Fn(usize, Instant, Allocation) -> F,
     ) -> Result<Value> {
-        self.run_observed(None, start, |_, _| {}).await
+        self.run_observed(None, start, |_, _| {}, || None).await
     }
 
     pub async fn run_observed<F: Future<Output = Result<Value>>>(
@@ -50,6 +54,7 @@ impl<'a> Scheduler<'a> {
         waiting_since: Option<Instant>,
         start: impl Fn(usize, Instant, Allocation) -> F,
         mut observe: impl FnMut(&[Value], usize),
+        mut released: impl FnMut() -> Option<(usize, usize)>,
     ) -> Result<Value> {
         let Self {
             plan,
@@ -87,6 +92,9 @@ impl<'a> Scheduler<'a> {
                 } else if Instant::now() >= deadline {
                     out[i] = json!({"id":step.id,"ok":false,"skipped":true,"reason":"Plan deadline reached"});
                 } else if pool.fits(step) {
+                    if pool.wait_for_checks(i, &order, &threads) {
+                        break;
+                    }
                     pool.active.push(i);
                     pending.push(i);
                 } else if pool.active.is_empty() {
@@ -119,16 +127,30 @@ impl<'a> Scheduler<'a> {
                 });
             }
             peak = peak.max(running.len());
-            if !running.is_empty() {
-                // All launches for this wave have been admitted. A single
-                // remaining step cannot gain a sibling until it completes.
-                observe(&out, running.len());
-            }
-            let Some((index, page)) = running.next().await else {
+            if running.is_empty() {
                 break;
-            };
-            pool.active.retain(|&i| i != index);
-            out[index] = page;
+            }
+            observe(&out, running.len());
+            // These futures run on this task. A suite can report unused slots
+            // during a poll without a timer, channel or extra wakeup. Drain
+            // them even when a different step finishes in the same poll.
+            let finished = poll_fn(|cx| {
+                let next = running.poll_next_unpin(cx);
+                let mut changed = false;
+                while let Some((i, remaining)) = released() {
+                    changed |= pool.release_groups(i, remaining);
+                }
+                if next.is_pending() && changed && started.contains(&false) {
+                    Poll::Ready(None)
+                } else {
+                    next
+                }
+            })
+            .await;
+            if let Some((index, page)) = finished {
+                pool.active.retain(|&i| i != index);
+                out[index] = page;
+            }
         }
         ensure!(
             out.iter().all(|v| !v.is_null()),
