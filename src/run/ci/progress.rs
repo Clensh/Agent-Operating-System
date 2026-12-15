@@ -32,6 +32,8 @@ struct Slowest {
     elapsed_us: u64,
     #[serde(skip_serializing_if = "Option::is_none")]
     cpu_ms: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    cpu_us: Option<u64>,
 }
 
 #[derive(Serialize, Deserialize)]

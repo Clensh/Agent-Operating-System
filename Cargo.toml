@@ -34,6 +34,10 @@ sha2 = { version = "0.10", features = ["asm"] }
 [target.'cfg(target_arch = "x86_64")'.dependencies]
 cpufeatures = "0.2.17"
 
+# Only this Linux ABI uses the raw, non-reaping waitid CPU measurement.
+[target.'cfg(all(target_os = "linux", target_arch = "x86_64", target_pointer_width = "64"))'.dependencies]
+libc = "0.2.191"
+
 [dev-dependencies]
 tower = { version = "0.5", features = ["util"] }
 

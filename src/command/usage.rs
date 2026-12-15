@@ -3,20 +3,64 @@
 use std::{io, process::ExitStatus};
 use tokio::process::Child;
 
+#[cfg(all(
+    target_os = "linux",
+    target_arch = "x86_64",
+    target_pointer_width = "64"
+))]
+mod linux;
+
+#[derive(Clone, Copy, Default, serde::Serialize)]
+pub(crate) struct Cost {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cpu_ms: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cpu_us: Option<u64>,
+    #[serde(skip)]
+    pub blocked: bool,
+}
+
+impl Cost {
+    // A native runner can use several commands. A partial sum could make
+    // a CPU-heavy group look idle. Only add measurements present for both.
+    pub fn add(self, next: Self) -> Self {
+        let cpu_us = self
+            .cpu_us
+            .zip(next.cpu_us)
+            .and_then(|(a, b)| a.checked_add(b));
+        let cpu_ms = cpu_us.map(|us| us / 1000).or_else(|| {
+            self.cpu_ms
+                .zip(next.cpu_ms)
+                .and_then(|(a, b)| a.checked_add(b))
+        });
+        Self {
+            cpu_ms,
+            cpu_us,
+            blocked: self.blocked || next.blocked,
+        }
+    }
+}
+
 pub(super) async fn wait(
     child: &mut Child,
     measure: bool,
-) -> io::Result<(ExitStatus, Option<u64>)> {
+) -> io::Result<(ExitStatus, Option<Cost>)> {
     #[cfg(target_os = "linux")]
     let cpu = if measure {
-        // Sub-tick readings are too coarse for short tests. Keep those
-        // on the ordinary wait path without another descriptor or proc read.
-        // Tokio's child wait is cancellation safe.
+        #[cfg(all(target_arch = "x86_64", target_pointer_width = "64"))]
+        if let Some(result) = linux::measured_wait(child).await {
+            return result;
+        }
+        // When the kernel ABI or sandbox precludes precise accounting,
+        // keep sub-tick commands on Tokio's ordinary cancellation-safe path.
         let grace = std::time::Duration::from_millis(40);
         if let Ok(status) = tokio::time::timeout(grace, child.wait()).await {
             return Ok((status?, None));
         }
-        before_reap(child).await
+        before_reap(child).await.map(|ms| Cost {
+            cpu_ms: Some(ms),
+            ..Cost::default()
+        })
     } else {
         None
     };
@@ -61,6 +105,36 @@ fn cpu_millis(stat: &[u8], hz: u64) -> Option<u64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn combine_whole_command_sequences_before_truncating_the_cost() {
+        let half = Cost {
+            cpu_ms: Some(0),
+            cpu_us: Some(560),
+            blocked: true,
+        };
+        let other = Cost {
+            cpu_ms: Some(0),
+            cpu_us: Some(580),
+            blocked: false,
+        };
+        let both = half.add(other);
+        assert!(both.blocked);
+        assert_eq!((both.cpu_ms, both.cpu_us), (Some(1), Some(1140)));
+        let coarse = Cost {
+            cpu_ms: Some(20),
+            ..Cost::default()
+        };
+        let mixed = both.add(coarse);
+        assert_eq!((mixed.cpu_ms, mixed.cpu_us), (Some(21), None));
+        let unknown = both.add(Cost::default());
+        assert_eq!((unknown.cpu_ms, unknown.cpu_us), (None, None));
+        let big = Cost {
+            cpu_ms: Some(u64::MAX),
+            ..Cost::default()
+        };
+        assert_eq!(big.add(coarse).cpu_ms, None);
+    }
+
     #[test]
     fn only_charge_the_command_and_its_reaped_descendants() {
         let stat = b"721 (some )\xff\nname) Z 47 49 1 4 5 6 7 8 9 10 5 1 16 3 55 56";

@@ -12,6 +12,7 @@ dependencies = [
  "cpufeatures",
  "futures-util",
  "hmac",
+ "libc",
  "listenfd",
  "memchr",
  "rusqlite",

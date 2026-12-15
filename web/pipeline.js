@@ -66,9 +66,12 @@ function groupSummary(step,elapsed) {
       .filter(Boolean).join(' · ');
   }
   const slow=data.groups>1 && data.slowest;
+  const cpu=slow?.cpu_ms>0 ? timing(slow.cpu_ms)
+    : Number.isSafeInteger(slow?.cpu_us) && slow.cpu_us>0 && slow.cpu_us<1000
+      ? `${slow.cpu_us} µs` : '';
   const detail=slow && Number.isFinite(slow.elapsed_us)
     ? `Slowest ${slow.id} ${timing(Math.ceil(slow.elapsed_us/1000))}`+
-      (slow.cpu_ms>0 ? ` (${timing(slow.cpu_ms)} CPU)` : '') : '';
+      (cpu ? ` (${cpu} CPU)` : '') : '';
   const fixture=data.fixture;
   const kind=fixture?.read_only
     ? (fixture.shared?'shared read-only fixture':'private read-only fixture')

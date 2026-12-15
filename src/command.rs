@@ -15,20 +15,21 @@ use std::{
     time::{Duration, Instant},
 };
 use tokio::{process::Command, time};
+pub(crate) use usage::Cost;
 
 #[derive(Serialize)]
 pub(crate) struct Output {
     pub ok: bool,
     pub(crate) code: Option<i32>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub cpu_ms: Option<u64>,
+    #[serde(flatten)]
+    pub cost: Cost,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub stdout_check: Option<compare::Comparison>,
     pub reason: String,
     pub stdout: String,
     pub stderr: String,
     pub(crate) clipped: bool,
-    elapsed_ms: u128,
+    pub elapsed_ms: u128,
 }
 
 // Also fire if the enclosing CLI future is cancelled by an interrupt.
@@ -141,7 +142,7 @@ async fn execute(
         output,
         collect(child.stderr.take().unwrap(), &observe, Format::Log),
     ));
-    let ((mut ok, code, mut reason, cpu_ms), read) = {
+    let ((mut ok, code, mut reason, cost), read) = {
         let finish = async {
             tokio::select! {
                 result=usage::wait(&mut child, measure) => {
@@ -186,7 +187,7 @@ async fn execute(
         ok,
         stdout_check,
         code,
-        cpu_ms,
+        cost: cost.unwrap_or_default(),
         reason,
         stdout,
         stderr,

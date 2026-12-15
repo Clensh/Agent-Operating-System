@@ -1,0 +1,104 @@
+//! Reuse the wakeups from Tokio's existing wait. A second descriptor and
+//! timer per command would cost more than measuring many short groups.
+use super::Cost;
+use std::{future::poll_fn, io, mem::MaybeUninit, process::ExitStatus, task::Poll};
+use tokio::process::Child;
+
+pub(super) async fn measured_wait(
+    child: &mut Child,
+) -> Option<io::Result<(ExitStatus, Option<Cost>)>> {
+    let pid = child.id()?;
+    let mut wait = std::pin::pin!(child.wait());
+    let mut cost = None;
+    poll_fn(|cx| {
+        if cost.is_none() {
+            let Ok(observation) = peek(pid) else {
+                // Leave the child to the same ordinary wait as other ABIs.
+                return Poll::Ready(None);
+            };
+            cost = observation;
+        }
+        // Only this future can reap our child. If it exits between the
+        // observation and this poll, its status wins and CPU may be absent.
+        wait.as_mut()
+            .poll(cx)
+            .map(|result| Some(result.map(|status| (status, cost))))
+    })
+    .await
+}
+
+fn micros(time: libc::timeval) -> Option<u64> {
+    if !(0..1_000_000).contains(&time.tv_usec) {
+        return None;
+    }
+    u64::try_from(time.tv_sec)
+        .ok()?
+        .checked_mul(1_000_000)?
+        .checked_add(time.tv_usec as u64)
+}
+
+fn peek(pid: u32) -> io::Result<Option<Cost>> {
+    let mut info = MaybeUninit::<libc::siginfo_t>::zeroed();
+    let mut usage = MaybeUninit::<libc::rusage>::zeroed();
+    // Linux waitid has a fifth argument for rusage, unlike the libc wrapper.
+    // SAFETY: This module is compiled only for the Linux x86-64 ABI. Both
+    // outputs are aligned, writable, disjoint, zero-initialized C structs
+    // with integer fields. The kernel retains neither pointer. WNOWAIT
+    // keeps the child waitable and WNOHANG never parks an executor thread.
+    let (info, usage) = unsafe {
+        let result = libc::syscall(
+            libc::SYS_waitid,
+            libc::P_PID as libc::c_long,
+            pid as libc::c_long,
+            info.as_mut_ptr(),
+            (libc::WEXITED | libc::WNOHANG | libc::WNOWAIT) as libc::c_long,
+            usage.as_mut_ptr(),
+        );
+        if result != 0 {
+            return Err(io::Error::last_os_error());
+        }
+        (info.assume_init(), usage.assume_init())
+    };
+    if info.si_signo != libc::SIGCHLD
+        || !matches!(
+            info.si_code,
+            libc::CLD_EXITED | libc::CLD_KILLED | libc::CLD_DUMPED
+        )
+    {
+        return Ok(None);
+    }
+    // SAFETY: The signal and code above identify the child-status variant.
+    if unsafe { info.si_pid() } != pid as i32 {
+        return Ok(None);
+    }
+    let total = micros(usage.ru_utime)
+        .zip(micros(usage.ru_stime))
+        .and_then(|(u, s)| u.checked_add(s));
+    Ok(total.map(|us| Cost {
+        cpu_ms: Some(us / 1000),
+        cpu_us: Some(us),
+        blocked: usage.ru_nvcsw > 0,
+    }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rustix::process::{Pid, WaitId, WaitIdOptions, waitid};
+    use std::process::Command;
+
+    #[test]
+    fn observing_an_exit_repeatedly_preserves_the_original_wait_status() {
+        let mut child = Command::new("sh").args(["-c", "exit 19"]).spawn().unwrap();
+        let id = child.id();
+        let process = WaitId::Pid(Pid::from_raw(id as i32).unwrap());
+        let observed = waitid(process, WaitIdOptions::EXITED | WaitIdOptions::NOWAIT);
+        let first = peek(id);
+        let again = peek(id);
+        assert_eq!(child.wait().unwrap().code(), Some(19));
+        assert_eq!(observed.unwrap().unwrap().exit_status(), Some(19));
+        let cost = first.unwrap().unwrap();
+        assert_eq!(cost.cpu_us, again.unwrap().unwrap().cpu_us);
+        assert_eq!(cost.cpu_ms, Some(cost.cpu_us.unwrap() / 1000));
+    }
+}

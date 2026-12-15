@@ -141,6 +141,8 @@ def report_steps(steps, previous):
                 metrics += f" · slowest {slow['id']} {(slow['elapsed_us'] + 999) // 1000} ms"
                 if type(slow.get("cpu_ms")) is int and slow["cpu_ms"] > 0:
                     metrics += f" ({slow['cpu_ms']} ms CPU)"
+                elif type(slow.get("cpu_us")) is int and 0 < slow["cpu_us"] < 1000:
+                    metrics += f" ({slow['cpu_us']} µs CPU)"
         print(f"{state:<8} {name}{elapsed}{metrics}", flush=True)
         previous[name] = state
 

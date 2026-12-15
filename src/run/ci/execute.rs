@@ -155,10 +155,8 @@ pub(super) async fn run_commands(
             output.stdout = log.stdout;
             output.stderr = log.stderr;
             output.clipped |= log.clipped;
-            output.cpu_ms = log
-                .cpu_ms
-                .zip(output.cpu_ms)
-                .and_then(|(a, b)| a.checked_add(b));
+            output.elapsed_ms = output.elapsed_ms.saturating_add(log.elapsed_ms);
+            output.cost = log.cost.add(output.cost);
         }
         if !output.ok {
             return Ok(output);

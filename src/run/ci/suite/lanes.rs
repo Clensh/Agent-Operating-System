@@ -107,7 +107,9 @@ impl Lanes {
         }
         // Recheck before refilling borrowed slots. Several waits can end
         // together and hand a wide pool to the next CPU-bound phase.
-        if active < running_before_wake && self.allowed > self.base {
+        if active < running_before_wake
+            && (self.allowed > self.base || running_before_wake > self.base)
+        {
             self.interval = FIRST;
         }
         if self.previous.elapsed() >= self.interval || (active == 0 && self.allowed == 0) {
@@ -143,6 +145,7 @@ impl Lanes {
                 full: running_before_wake >= self.allowed && self.allowed >= previous,
                 contended: load.contended,
                 mixed_tail: mixed_remaining == Some(previous + 1),
+                measured: running_before_wake.min(self.pair_cap),
             };
             self.requested = sample.target(floor, self.ceiling, previous);
             self.interval = if self.requested > previous {
@@ -215,6 +218,7 @@ struct Sample {
     full: bool,
     contended: bool,
     mixed_tail: bool,
+    measured: usize,
 }
 
 impl Sample {
@@ -234,6 +238,9 @@ impl Sample {
         if !spare {
             return now;
         }
+        // Start from the width whose CPU cost we just measured. Predicted
+        // waits can already occupy slots beyond the ordinary request.
+        let now = now.max(self.measured);
         if cpu <= 20 {
             return (now * 2).min(max);
         }
@@ -244,6 +251,28 @@ impl Sample {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_live_pair_can_expand_only_on_a_full_uncontended_sample() {
+        let mut sample = Sample {
+            cpu: Some(44),
+            full: true,
+            measured: 2,
+            ..Sample::default()
+        };
+        assert_eq!(sample.target(1, 4, 1), 3);
+        sample.cpu = Some(12);
+        assert_eq!(sample.target(1, 4, 1), 4);
+        assert_eq!(sample.target(1, 2, 1), 2);
+        sample.contended = true;
+        assert_eq!(sample.target(1, 4, 1), 1);
+        sample.contended = false;
+        sample.full = false;
+        assert_eq!(sample.target(1, 4, 1), 1);
+        sample.full = true;
+        sample.cpu = Some(91);
+        assert_eq!(sample.target(1, 4, 1), 1);
+    }
+
     #[test]
     fn only_a_full_pool_with_measured_slack_lends_slots() {
         let full = |percent| Sample {

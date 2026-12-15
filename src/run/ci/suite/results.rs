@@ -75,7 +75,10 @@ impl Outcomes {
         elapsed: Duration,
         result: Result<Output>,
     ) -> bool {
-        let cpu = result.as_ref().ok().and_then(|out| out.cpu_ms);
+        let (cost, command_ms, comparing) = result
+            .as_ref()
+            .map(|out| (out.cost, out.elapsed_ms, out.stdout_check.is_some()))
+            .unwrap_or_default();
         let mut row = json!({"id":case.id,"elapsed_us":elapsed.as_micros()});
         let mut difference = None;
         let (mut ok, mut reason, stdout, stderr) = match result {
@@ -108,8 +111,11 @@ impl Outcomes {
             }
         }
         row["ok"] = json!(ok);
-        if let Some(ms) = cpu {
+        if let Some(ms) = cost.cpu_ms {
             row["cpu_ms"] = json!(ms);
+        }
+        if let Some(us) = cost.cpu_us {
+            row["cpu_us"] = json!(us);
         }
         if let Some(n) = count {
             row["reported_tests"] = json!(n);
@@ -129,7 +135,9 @@ impl Outcomes {
         }
         self.results[idx] = row;
         self.costs[idx] = (elapsed.as_micros().div_ceil(1000) as u64).max(1);
-        let waiting = ok && super::ready::waiting(self.costs[idx], cpu);
+        // The worker can be comparing a large stream while the child blocks.
+        let waiting =
+            ok && !comparing && super::ready::waiting(elapsed.as_micros(), command_ms, cost);
         if waiting {
             self.waits.push(idx);
         }

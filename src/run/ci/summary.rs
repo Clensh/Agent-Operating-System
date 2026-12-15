@@ -93,6 +93,8 @@ pub(crate) fn summary(page: &Value) -> String {
                     && cpu > 0
                 {
                     let _ = write!(log, " ({cpu} ms CPU)");
+                } else if let Some(us @ 1..=999) = slow["cpu_us"].as_u64() {
+                    let _ = write!(log, " ({us} µs CPU)");
                 }
             }
         }
