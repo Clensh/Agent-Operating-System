@@ -1,7 +1,7 @@
 //! A device authorization for the workstation account. Only the short-lived
 //! user code crosses SSH. The GitHub CLI owns both the token and Git helper.
 mod checkout;
-use super::Paths;
+use super::{FileLock, Paths};
 use anyhow::{Context, Result, bail, ensure};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -215,8 +215,7 @@ pub(crate) async fn run(
     } else {
         env::var_os("PATH").context("PATH missing")?
     };
-    let lock = fs::File::open(&paths.home)?;
-    lock.try_lock()
+    let _lock = FileLock::acquire(fs::File::open(&paths.home)?)
         .context("a GitHub connection check is already running")?;
     Client {
         home: &paths.home,

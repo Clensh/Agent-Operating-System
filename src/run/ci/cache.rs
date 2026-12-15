@@ -1,6 +1,9 @@
 //! Private content-addressed artifacts. Writers build outside the published
 //! tree. A hit is copied into a new inode and verified before any test sees it.
-use crate::{project::files, system::Paths};
+use crate::{
+    project::files,
+    system::{FileLock, Paths},
+};
 use anyhow::{Context, Result, ensure};
 use sha2::{Digest, Sha256};
 use std::{
@@ -32,12 +35,12 @@ fn available(path: &Path) -> Result<u64> {
 pub(super) struct Cache {
     dir: PathBuf,
     work: TempDir,
-    _lease: File,
+    _lease: FileLock,
 }
 
 pub(super) struct Entry {
     path: PathBuf,
-    _lock: File,
+    _lock: FileLock,
     pub waited: bool,
 }
 
@@ -78,8 +81,7 @@ impl Cache {
 
     pub fn temporary(dir: PathBuf) -> Result<Self> {
         let work = Builder::new().prefix(".work-").tempdir_in(&dir)?;
-        let lease = File::open(work.path())?;
-        lease.try_lock()?;
+        let lease = FileLock::acquire(File::open(work.path())?)?;
         Ok(Self {
             dir,
             work,
@@ -98,7 +100,7 @@ impl Cache {
     pub async fn entry(&self, key: &str, deadline: Instant) -> Result<Entry> {
         // A bounded collection of lock files avoids creating an inode per
         // historic key or unlinking a lock while another process waits on it.
-        let lock = OpenOptions::new()
+        let mut lock = OpenOptions::new()
             .write(true)
             .create(true)
             .truncate(false)
@@ -107,10 +109,11 @@ impl Cache {
             .open(self.dir.join(format!(".lock-{}", &key[..2])))?;
         let mut waited = false;
         let mut delay = Duration::from_millis(2);
-        loop {
-            match lock.try_lock() {
-                Ok(()) => break,
-                Err(TryLockError::WouldBlock) => {
+        let lock = loop {
+            match FileLock::attempt(lock) {
+                Ok(held) => break held,
+                Err((TryLockError::WouldBlock, original)) => {
+                    lock = original;
                     let left = deadline
                         .checked_duration_since(Instant::now())
                         .context("waiting for prepared build timed out")?;
@@ -118,9 +121,9 @@ impl Cache {
                     delay = (delay * 2).min(Duration::from_millis(40));
                     waited = true;
                 }
-                Err(TryLockError::Error(e)) => return Err(e.into()),
+                Err((TryLockError::Error(e), _)) => return Err(e.into()),
             }
-        }
+        };
         Ok(Entry {
             path: self.dir.join(key),
             _lock: lock,
@@ -132,9 +135,9 @@ impl Cache {
     /// after a non-blocking lease check. Never follow symlinks during cleanup.
     pub fn trim(&self) -> Result<()> {
         let guard = File::open(&self.dir)?;
-        if guard.try_lock().is_err() {
+        let Ok(_guard) = FileLock::acquire(guard) else {
             return Ok(());
-        }
+        };
         let mut items = Vec::new();
         let limit = (available(&self.dir)?.saturating_sub(768 * MIB) / 8).min(512 * MIB);
         for entry in self.dir.read_dir()?.flatten() {
@@ -151,7 +154,7 @@ impl Cache {
             if name.starts_with(".work-") || name.starts_with(".publish-") {
                 if modified.elapsed().is_ok_and(|d| d.as_secs() > 3600)
                     && let Ok(lock) = File::open(&path)
-                    && lock.try_lock().is_ok()
+                    && let Ok(_lease) = FileLock::acquire(lock)
                 {
                     let _ = fs::remove_dir_all(path);
                 }
@@ -278,4 +281,20 @@ impl Entry {
         fs::rename(publish.path(), &self.path)?;
         Ok(())
     }
+}
+
+#[cfg(test)]
+#[tokio::test]
+async fn a_completed_build_releases_its_key_even_during_another_process_launch() {
+    let dir = tempfile::tempdir().unwrap();
+    let cache = Cache::temporary(dir.path().to_owned()).unwrap();
+    let key = "a".repeat(64);
+    let active = cache.entry(&key, Instant::now()).await.unwrap();
+    let inherited = active._lock.file().try_clone().unwrap();
+    assert!(cache.entry(&key, Instant::now()).await.is_err());
+    drop(active);
+    let next = cache.entry(&key, Instant::now()).await.unwrap();
+    assert!(!next.waited);
+    drop(inherited);
+    assert!(cache.entry(&key, Instant::now()).await.is_err());
 }

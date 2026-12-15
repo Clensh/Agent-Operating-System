@@ -5,6 +5,7 @@ use super::{
     Index,
     files::{self, MAX_FILE_BYTES},
 };
+use crate::system::FileLock;
 use anyhow::{Context, Result, ensure};
 use rustix::fs;
 use serde::Deserialize;
@@ -31,30 +32,13 @@ struct Edit {
     changes: Vec<Change>,
 }
 
-// A concurrent fork may keep a duplicate descriptor until the next exec.
-// Unlock our open file description explicitly, including on rejected edits.
-struct EditLock<'a>(&'a File);
-
-impl<'a> EditLock<'a> {
-    fn acquire(file: &'a File) -> Result<Self> {
-        file.try_lock().context("another edit is in progress")?;
-        Ok(Self(file))
-    }
-}
-
-impl Drop for EditLock<'_> {
-    fn drop(&mut self) {
-        let _ = self.0.unlock();
-    }
-}
-
 #[cfg(test)]
 #[test]
 fn rejected_edit_releases_its_lock_even_if_a_child_inherited_the_descriptor() {
     let temp = tempfile::NamedTempFile::new().unwrap();
     let original = temp.reopen().unwrap();
     let inherited = {
-        let _lock = EditLock::acquire(&original).unwrap();
+        let _lock = FileLock::acquire(&original).unwrap();
         original.try_clone().unwrap()
     };
     drop(original);
@@ -236,7 +220,7 @@ fn publish(index: &Index, changes: &[Prepared<'_>], apply: bool) -> Result<()> {
     }
     let _locks = changes
         .iter()
-        .map(|c| EditLock::acquire(&c.original))
+        .map(|c| FileLock::acquire(&c.original).context("another edit is in progress"))
         .collect::<Result<Vec<_>>>()?;
     stage::commit(index, changes)
 }

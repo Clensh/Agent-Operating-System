@@ -1,5 +1,6 @@
 //! Wake queue readers after a commit. No job ID, state or data crosses
 //! this boundary. A reader must still check its own database connection.
+use crate::system::FileLock;
 use anyhow::{Context, Result, ensure};
 use rustix::fs::OFlags;
 use std::{
@@ -19,7 +20,7 @@ use tokio::{
 
 const LEASE: &str = "worker.lock";
 
-pub(super) fn acquire(run: &Path) -> Result<File> {
+pub(super) fn acquire(run: &Path) -> Result<FileLock> {
     let file = File::options()
         .write(true)
         .create(true)
@@ -29,14 +30,13 @@ pub(super) fn acquire(run: &Path) -> Result<File> {
         .open(run.join(LEASE))?;
     let meta = file.metadata()?;
     ensure!(meta.is_file() && meta.nlink() == 1, "invalid worker lease");
-    file.try_lock().context("another worker is active")?;
-    Ok(file)
+    FileLock::acquire(file).context("another worker is active")
 }
 
-pub(super) fn signal(lease: &File) {
+pub(super) fn signal(lease: &FileLock) {
     // Change the already locked inode, never a path supplied by a client.
     if cfg!(target_os = "linux") {
-        let _ = lease.set_modified(SystemTime::now());
+        let _ = lease.file().set_modified(SystemTime::now());
     }
 }
 
@@ -151,8 +151,14 @@ mod tests {
         fs::remove_file(&path).unwrap();
         let held = acquire(tmp.path()).unwrap();
         assert!(acquire(tmp.path()).is_err());
+        // A concurrent process launch can inherit this open file description
+        // between fork and exec. Model that interval with a duplicated fd.
+        let inherited = held.file().try_clone().unwrap();
         drop(held);
-        assert!(acquire(tmp.path()).is_ok());
+        let successor = acquire(tmp.path()).unwrap();
+        drop(inherited);
+        assert!(acquire(tmp.path()).is_err());
+        drop(successor);
         assert_eq!(fs::read(other).unwrap(), b"preserve");
     }
 
