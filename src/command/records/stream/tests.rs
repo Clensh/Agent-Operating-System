@@ -129,3 +129,47 @@ fn a_repeated_record_at_the_end_does_not_rescan_every_prefix() {
     assert!(!cursor.take(b"h"));
     assert_eq!(cursor.matched, 8);
 }
+
+#[tokio::test]
+async fn repeated_values_use_a_small_index_and_charge_only_the_copies_left() {
+    let a = b"\0".repeat(3072);
+    let b = b"\xffx\0".repeat(29);
+    let c = b"directory/lib/\0".repeat(2048);
+    let d = b"end\0";
+    let moved = 557 * b"directory/lib/\0".len();
+    let mut data = [a.as_slice(), &b, &c, d].concat();
+    for split_key in [false, true] {
+        let mut file = tempfile::tempfile().unwrap();
+        if split_key {
+            data.extend_from_slice(&b);
+        }
+        file.write_all(&data).unwrap();
+        let index = Index::load(
+            &file,
+            data.len() as u64,
+            Separator::Nul,
+            Instant::now() + Duration::from_secs(5),
+        )
+        .unwrap();
+        assert_eq!(index.unique.len(), 4);
+        assert!(index.buckets.len() <= 16, "table grew with duplicate count");
+
+        let mut valid = [&c[..moved], &a, &b, &c[moved..], d].concat();
+        if split_key {
+            valid.extend_from_slice(&b);
+        }
+        // Already spent part of c, then reached it again in the reference.
+        // Overdraw at the first extra c even when one comparison spans d.
+        let excess = [&c[..moved], &data].concat();
+        let first = (a.len() + b.len() + c.len()) as u64 + 1;
+        for split in [0, 1, moved - 1, moved, moved + 1, first as usize - 2] {
+            let (left, right) = valid.split_at(split);
+            let good = index.check(left.chain(right)).await.unwrap();
+            assert_eq!(good.first_difference, None);
+            let (left, right) = excess.split_at(split);
+            let bad = index.check(left.chain(right)).await.unwrap();
+            assert_eq!(bad.first_difference, Some(first));
+            assert_eq!(bad.actual_bytes, excess.len() as u64);
+        }
+    }
+}

@@ -1,5 +1,7 @@
+mod advance;
 use super::{Index, MAX_LENGTH, Summary};
 use crate::command::compare::Comparison;
+use advance::Advance;
 use std::io;
 use tokio::io::AsyncReadExt;
 
@@ -11,7 +13,10 @@ struct Cursor<'a, N> {
     bytes: u64,
 }
 
-impl<N: Copy + PartialEq + From<u8> + std::ops::SubAssign> Cursor<'_, N> {
+impl<N: Copy + PartialEq + From<u8> + std::ops::SubAssign> Cursor<'_, N>
+where
+    Self: Advance,
+{
     fn take(&mut self, record: &[u8]) -> bool {
         // Ordered runs are common even in an unordered stream. Predict the
         // next distinct value, or another copy of this one, before hashing.
@@ -71,49 +76,9 @@ impl<N: Copy + PartialEq + From<u8> + std::ops::SubAssign> Cursor<'_, N> {
         Some(at)
     }
 
-    // Distinct references have one offset per record. Equal runs can
-    // be compared as bytes, then committed up to a complete boundary.
-    fn advance(&mut self, data: &[u8]) -> usize {
-        let keys = &self.index.unique;
-        let begin = self.next;
-        let Some(&after) = keys.get(begin + 3) else {
-            return 0;
-        };
-        let at = keys[begin] as usize;
-        let width = (after as usize) - at;
-        if data.get(width - 1) != Some(&self.index.separator.byte()) {
-            return 0;
-        }
-        let remaining = &self.index.text[at..];
-        let count = crate::command::bytes::difference(remaining, data).unwrap_or(remaining.len());
-        if count < width {
-            return 0;
-        }
-        let end = if count == remaining.len() {
-            keys.len()
-        } else {
-            begin + keys[begin + 1..].partition_point(|&p| p as usize <= at + count)
-        };
-        // Stop at the first spent key. Retrying the whole prefix one
-        // record at a time would make one late duplicate quadratic.
-        let mark = &mut self.counts[begin..end];
-        let count = if mark.contains(&N::from(0)) {
-            mark.iter().take_while(|&&n| n != N::from(0)).count()
-        } else {
-            mark.len()
-        };
-        mark[..count].fill(N::from(0));
-        let end = begin + count;
-        let consumed = keys.get(end).map_or(self.index.text.len(), |&p| p as usize) - at;
-        self.matched += end - begin;
-        self.bytes += consumed as u64;
-        self.next = end;
-        consumed
-    }
-
     fn consume(&mut self, block: &[u8], partial: &mut Vec<u8>) -> bool {
         let mut begin = 0;
-        let runs = self.index.total == self.index.unique.len();
+        let runs = Self::DISTINCT || self.index.grouped;
         let mut misses = 0;
         if partial.is_empty() && runs {
             begin = self.advance(block);
@@ -138,10 +103,10 @@ impl<N: Copy + PartialEq + From<u8> + std::ops::SubAssign> Cursor<'_, N> {
             begin = end + 1;
             // A confirmed prediction suggests a run. Arbitrary permutations
             // should not pay for another random offset lookup per record.
-            if runs && self.next == predicted + 1 {
+            if runs && (self.next == predicted + 1 || (!Self::DISTINCT && self.next == predicted)) {
                 begin += self.advance(&block[begin..]);
                 misses = 0;
-            } else if runs && self.index.unique.len() >= 16 * 1024 {
+            } else if self.index.unique.len() >= 16 * 1024 {
                 misses += 1;
                 if misses >= 3 {
                     let Some(consumed) = self.batch(&block[begin..]) else {
@@ -181,11 +146,14 @@ impl Index {
         self.read_stream(pipe, counts).await
     }
 
-    async fn read_stream<N: Copy + PartialEq + From<u8> + std::ops::SubAssign>(
-        &self,
+    async fn read_stream<'a, N: Copy + PartialEq + From<u8> + std::ops::SubAssign>(
+        &'a self,
         mut pipe: impl tokio::io::AsyncRead + Unpin,
         counts: Vec<N>,
-    ) -> io::Result<Comparison> {
+    ) -> io::Result<Comparison>
+    where
+        Cursor<'a, N>: Advance,
+    {
         let mut cursor = Cursor {
             index: self,
             counts,

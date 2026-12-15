@@ -52,12 +52,43 @@ pub(crate) struct Index {
     unique: Vec<u32>,
     counts: Vec<u32>,
     total: usize,
+    // A repeated key outside its first span requires individual lookups.
+    grouped: bool,
 }
 
 fn reserved<T>(count: usize) -> Result<Vec<T>> {
     let mut list = Vec::new();
     list.try_reserve_exact(count)?;
     Ok(list)
+}
+
+// An adjacent copy of a complete record must repeat its delimiter too.
+// Compare overlapping ranges to prove the whole run in one pass. Bound
+// every comparison so a long sequence still reaches deadline checks.
+fn groups(
+    text: &[u8],
+    delimiter: u8,
+    compact: bool,
+) -> impl Iterator<Item = (usize, usize, u32)> + '_ {
+    let mut raw = memchr_iter(delimiter, text);
+    let mut at = 0;
+    std::iter::from_fn(move || {
+        if !compact {
+            let end = raw.next()?;
+            return Some((std::mem::replace(&mut at, end + 1), end, 1));
+        }
+        let start = at;
+        let data = &text[start..];
+        let width = memchr::memchr(delimiter, data)? + 1;
+        let mut count = 1;
+        if data.get(2 * width - 1) == Some(&delimiter) {
+            let n = (data.len() - width).min(1 << 20);
+            let equal = super::bytes::difference(&data[..n], &data[width..][..n]).unwrap_or(n);
+            count += equal / width;
+        }
+        at += count * width;
+        Some((start, start + width - 1, count as u32))
+    })
 }
 
 impl Index {
@@ -84,7 +115,19 @@ impl Index {
             total <= MAX_COUNT,
             "expected at most {MAX_COUNT} fixture records"
         );
-        let capacity = (total * 2).next_power_of_two();
+        // A sample only selects a strategy. Always count the actual groups
+        // before sizing the table, even when repeats fill the sample.
+        let compact = total >= 4096
+            && groups(&text, delimiter, true)
+                .take(128)
+                .any(|(_, _, n)| n > 1);
+        let entries = if compact {
+            groups(&text, delimiter, true).count()
+        } else {
+            total
+        };
+        ensure!(Instant::now() < deadline, "record setup timed out");
+        let capacity = (entries * 2).next_power_of_two();
         let mut buckets = reserved(capacity)?;
         buckets.resize(
             capacity,
@@ -98,12 +141,12 @@ impl Index {
             separator,
             hash: foldhash::fast::RandomState::default(),
             buckets,
-            unique: reserved(total)?,
-            counts: reserved(total)?,
+            unique: reserved(entries)?,
+            counts: reserved(entries)?,
             total,
+            grouped: true,
         };
-        let mut begin = 0;
-        for (i, end) in memchr_iter(delimiter, &index.text).enumerate() {
+        for (i, (begin, end, count)) in groups(&index.text, delimiter, compact).enumerate() {
             if i % 4096 == 0 {
                 ensure!(Instant::now() < deadline, "record setup timed out");
             }
@@ -112,18 +155,14 @@ impl Index {
                 "fixture record exceeds {MAX_LENGTH} bytes"
             );
             let piece = &index.text[begin..end];
-            if let Some(id) = index.unique.len().checked_sub(1)
-                && index.matches(index.unique[id], piece)
-            {
-                index.counts[id] += 1;
-                begin = end + 1;
-                continue;
-            }
             match index.find(piece) {
-                Slot::Match(id) => index.counts[id] += 1,
+                Slot::Match(id) => {
+                    index.counts[id] += count;
+                    index.grouped = false;
+                }
                 Slot::Open(slot, tag) => {
                     index.unique.push(begin as u32);
-                    index.counts.push(1);
+                    index.counts.push(count);
                     index.buckets[slot] = Entry {
                         begin: begin as u32,
                         tagged_id: tag | index.unique.len() as u32,
@@ -131,10 +170,9 @@ impl Index {
                 }
                 Slot::Full => anyhow::bail!("fixture record index too crowded"),
             }
-            begin = end + 1;
         }
         if index.total == index.unique.len() {
-            // Every group can start with one byte per item. Once built, a
+            // Every stream can start with one byte per item. Once built, a
             // distinct inventory needs no shared count table either.
             index.counts = Vec::new();
         }
