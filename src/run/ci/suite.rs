@@ -166,8 +166,10 @@ impl Execution<'_, '_> {
             .plan
             .parallelism
             .unwrap_or(super::manifest::MAX_LANES);
+        let waits = times.as_ref().map_or(&[][..], |(_, _, old)| &old.waits);
         let mut lanes = Lanes::new(
             suite,
+            waits.len() >= 2,
             self.threads,
             recipe.elastic,
             spec.memory_mib.unwrap_or(DEFAULT_MIB),
@@ -176,7 +178,6 @@ impl Execution<'_, '_> {
                 .map_or(count, |seed| seed.capacity(count))
                 .min(limit),
         )?;
-        let waits = times.as_ref().map_or(&[][..], |(_, _, old)| &old.waits);
         let width = lanes.pairing_width();
         let copy_slots = seed.as_ref().and_then(Seed::slots);
         let mut ready = Ready::new(
@@ -239,6 +240,9 @@ impl Execution<'_, '_> {
         let mut active = FuturesUnordered::new();
         let mut slots = slots::Slots::new(&self.runner.commands, self.runner.sole_step.subscribe());
         let mut results = Outcomes::new(cases.len());
+        // A CPU-bound command interrupted by the quota can look like
+        // a long I/O wait. Check only runs that can publish timing hints.
+        let guard = lanes.fractional && self.runner.history.is_some() && cases.len() > 1;
         let mut running = 0;
         if let Some(live) = self.runner.observer {
             live.groups(self.index, cases.len(), 0, 0, None, None);
@@ -253,7 +257,13 @@ impl Execution<'_, '_> {
                 // just-finished process occupied its slot during that sample.
                 let mixed = !results.waits.is_empty() && results.passed > results.waits.len();
                 let tail = mixed.then_some(active.len() + ready.len());
-                lanes.refresh(active.len(), running, slots.solo(), tail)?;
+                lanes.refresh(
+                    active.len(),
+                    running,
+                    slots.solo(),
+                    tail,
+                    ready.only_waits(active.len()),
+                )?;
                 // Spending the last copy slot can also invalidate a predicted pair.
                 while active.len() < ready.limit(active.len(), lanes) {
                     if !slots.reserve(active.len()) {
@@ -261,9 +271,10 @@ impl Execution<'_, '_> {
                     }
                     let ticket = ready.take(active.len()).context("no eligible test group")?;
                     active.push(async move {
+                        let meter = guard.then(crate::system::CpuSample::start).flatten();
                         let start = Instant::now();
                         let result = self.one(&cases[ticket.index], scratch, seed).await;
-                        (ticket, start.elapsed(), result)
+                        (ticket, start.elapsed(), result, meter)
                     });
                 }
             }
@@ -280,10 +291,13 @@ impl Execution<'_, '_> {
             let Some(finished) = slots.wait(active.next(), blocked, wake).await? else {
                 continue;
             };
-            let (ticket, elapsed, result) = finished.context("missing test command result")?;
+            let (ticket, elapsed, result, meter) =
+                finished.context("missing test command result")?;
             slots.release(active.len());
             let i = ticket.index;
-            let actual_wait = results.record(i, &cases[i], elapsed, result);
+            let actual_wait = results.record(i, &cases[i], elapsed, result, || {
+                if guard { meter?.lost_us() } else { Some(0) }
+            });
             ready.finish(ticket, actual_wait);
             if let Some(live) = self.runner.observer {
                 live.groups(

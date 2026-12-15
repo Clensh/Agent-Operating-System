@@ -69,7 +69,13 @@ A group can earn an extra slot on the next run when it spent at least 80% of its
 
 A full pool with measured spare CPU and no contention can grow from the number of running groups, including the predicted pairs it just measured. The next check moves back to the short sampling interval as those groups finish. Normal pressure, task, memory, copy and concurrency limits still apply.
 
-Missing measurements, memory or storage pressure, limits below one CPU and sustained CPU throttling suspend pairing. A brief throttle affecting at most 5% of the sampling interval still permits a predicted pair. Any throttle prevents ordinary expansion. The graph and suite limits always apply. `--fresh` ignores history. An explicit thread count or `adaptive: false` disables both kinds of extra concurrency.
+At one CPU or more, missing measurements, memory or storage pressure and sustained CPU throttling suspend pairing. A brief throttle affecting at most 5% of the sampling interval still permits a predicted pair. Any throttle prevents ordinary expansion.
+
+At 250–999 millicores, a suite starts serially. It can overlap waits after a successful run identified at least two of them. Every remaining group must be a known waiter, including running groups and writers queued for a file slot. A new measurement of that phase must confirm spare CPU. The scheduler aims for 60% of the quota to leave room for simultaneous wakeups, with at most four groups. It withdraws the extra slots at 70% usage, on contention, throttling, pressure, missing CPU data or a missed prediction. Running commands finish normally. Smaller quotas stay serial.
+
+A busy process can spend most of its time paused under a small quota. Before learning a wait below one CPU, the worker discounts the larger of the cgroup's throttled time and runnable stall time. The two counters can overlap, and other processes in the cgroup can make this estimate conservative. Displayed durations always include the full elapsed time.
+
+Graph, memory, process and suite limits always apply. `--fresh` ignores history. An explicit thread count or `adaptive: false` disables extra concurrency.
 
 The JSON result includes `suite.discovery_ms`, `execution_ms`, `peak_parallelism`, `adaptive_increases`, `paired`, `io_recoveries`, `slowest`, `first_failure` and a `results` array in declaration order. Group `elapsed_us` includes process time, private copies and teardown. Summing overlapping durations overstates wall time. `--summary` prints the major intervals. For a queued job, **Jobs** shows running groups, elapsed time, available worker metrics and a bounded private log. Running output is transient. Final diagnostics give failed groups priority. If a group fails, the console and Mac client show the first failure observed even while other groups are running. The shared progress feed carries the group ID. Command output is available separately in the selected job.
 

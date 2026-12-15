@@ -41,6 +41,31 @@ impl Reading {
         })
     }
 
+    fn stalled(self, old: Self) -> Option<u64> {
+        match (self.runnable_stall_us, old.runnable_stall_us) {
+            (None, None) => Some(0), // Kernel without PSI.
+            (Some(now), Some(then)) => now.checked_sub(then),
+            _ => None,
+        }
+    }
+
+    fn throttled_us(self, old: Self) -> Option<u64> {
+        self.blocked_us?.checked_sub(old.blocked_us?)
+    }
+
+    fn lost_us(self, old: Self) -> Option<u64> {
+        self.used.checked_sub(old.used)?;
+        let blocked = match (self.blocked_us, old.blocked_us) {
+            (None, None) if self.throttled == old.throttled => 0,
+            _ => {
+                self.throttled.checked_sub(old.throttled)?;
+                self.throttled_us(old)?
+            }
+        };
+        // PSI and quota counters can cover the same interval.
+        Some(blocked.max(self.stalled(old)?))
+    }
+
     fn measure(self, old: Self, micros: u128, millicores: usize) -> Option<Load> {
         let events = self.throttled.checked_sub(old.throttled)?;
         let delta = self.used.checked_sub(old.used)? as u128;
@@ -50,18 +75,11 @@ impl Reading {
         // normal expansion on any such event. Allow a known waiter to
         // overlap only when total throttled time is at most 5% of wall.
         let brief = self
-            .blocked_us
-            .zip(old.blocked_us)
-            .and_then(|(next, prev)| next.checked_sub(prev))
+            .throttled_us(old)
             .is_some_and(|us| u128::from(us) * 20 <= micros);
         // A runnable group that lost its CPU to a neighbour is not idle.
         // Detect that within this sample, without waiting for a 10 s average.
-        // Older kernels without PSI retain quota-based scheduling.
-        let contended = match (self.runnable_stall_us, old.runnable_stall_us) {
-            (None, None) => false,
-            (Some(now), Some(then)) => u128::from(now.checked_sub(then)?) * 5 > micros,
-            _ => return None,
-        };
+        let contended = u128::from(self.stalled(old)?) * 5 > micros;
         Some(Load {
             percent: (events == 0).then_some(percent),
             can_pair: events == 0 || brief,
@@ -94,6 +112,10 @@ impl CpuSample {
         })
     }
 
+    pub fn lost_us(self) -> Option<u64> {
+        Reading::at(&self.path)?.lost_us(self.previous)
+    }
+
     pub fn read(&mut self, capacity_millicores: usize) -> Option<Load> {
         let next = Reading::at(&self.path)?;
         let instant = Instant::now();
@@ -111,6 +133,40 @@ impl CpuSample {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn stalls_can_overlap_and_must_not_be_deducted_twice() {
+        let start = Reading {
+            used: 100,
+            throttled: 1,
+            blocked_us: Some(100),
+            runnable_stall_us: Some(20),
+        };
+        let end = Reading {
+            used: 200,
+            throttled: 2,
+            blocked_us: Some(75_100),
+            runnable_stall_us: Some(15_020),
+        };
+        assert_eq!(end.lost_us(start), Some(75_000));
+        assert_eq!(start.lost_us(end), None);
+        assert_eq!(
+            Reading {
+                blocked_us: None,
+                ..end
+            }
+            .lost_us(start),
+            None
+        );
+        assert_eq!(
+            Reading {
+                blocked_us: Some(200),
+                ..end
+            }
+            .lost_us(start),
+            Some(15_000)
+        );
+    }
+
     #[test]
     fn normalize_to_quota_and_suppress_loans_on_throttle_or_counter_reset() {
         let start = Reading {

@@ -74,6 +74,7 @@ impl Outcomes {
         case: &Case,
         elapsed: Duration,
         result: Result<Output>,
+        delay: impl FnOnce() -> Option<u64>,
     ) -> bool {
         let (cost, command_ms, comparing) = result
             .as_ref()
@@ -136,8 +137,9 @@ impl Outcomes {
         self.results[idx] = row;
         self.costs[idx] = (elapsed.as_micros().div_ceil(1000) as u64).max(1);
         // The worker can be comparing a large stream while the child blocks.
-        let waiting =
-            ok && !comparing && super::ready::waiting(elapsed.as_micros(), command_ms, cost);
+        let waiting = ok
+            && !comparing
+            && super::ready::waiting_after(elapsed.as_micros(), command_ms, cost, delay);
         if waiting {
             self.waits.push(idx);
         }

@@ -1,5 +1,25 @@
 use super::*;
 
+fn waiting(group_us: u128, command_ms: u128, cost: Cost) -> bool {
+    waiting_after(group_us, command_ms, cost, || Some(0))
+}
+
+#[test]
+fn quota_pauses_are_not_evidence_of_a_wait() {
+    let cost = Cost {
+        cpu_ms: Some(7),
+        cpu_us: Some(7_000),
+        blocked: true,
+    };
+    assert!(waiting_after(82_100, 82, cost, || Some(47_000)));
+    assert!(!waiting_after(82_100, 82, cost, || Some(75_000)));
+    assert!(!waiting_after(82_100, 82, cost, || None));
+    assert!(waiting_after(995_000, 995, cost, || Some(75_000)));
+    assert!(!waiting_after(7_200, 7, cost, || panic!(
+        "CPU-bound group need not resample"
+    )));
+}
+
 #[test]
 fn short_predictions_need_precise_blocking_time_inside_the_command() {
     let cost = Cost {
@@ -145,6 +165,26 @@ fn known_waiters_can_overlap_each_other_without_spending_an_extra_copy() {
     assert_eq!(ready.eligible(), 1);
     ready.finish(other, true);
     assert_eq!(ready.take(0).unwrap().index, 1);
+}
+
+#[test]
+fn a_wait_phase_excludes_every_unknown_or_blocked_group_and_revokes_on_change() {
+    // Writers 1 and 2 have only one scratch slot between them.
+    let mut groups = Ready::new(vec![1, 0, 2, 3], &[0, 3], 1, 1, |i| i == 1 || i == 2);
+    assert!(!groups.only_waits(0));
+    let writer = groups.take(0).unwrap();
+    let wait = groups.take(1).unwrap();
+    assert_eq!((writer.index, wait.index), (1, 0));
+    assert!(!groups.only_waits(2));
+    groups.finish(writer, false);
+    assert!(!groups.only_waits(1));
+    let next = groups.take(1).unwrap();
+    assert_eq!(next.index, 2);
+    assert!(!groups.only_waits(2));
+    groups.finish(next, false);
+    assert!(groups.only_waits(1));
+    groups.finish(wait, false);
+    assert!(!groups.only_waits(0));
 }
 
 #[test]

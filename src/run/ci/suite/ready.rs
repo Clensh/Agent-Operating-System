@@ -5,20 +5,30 @@ use crate::command::Cost;
 
 /// Count only time inside the commands. A slow copy or teardown can also
 /// make a CPU-bound command look idle. Whole milliseconds round down.
-pub(super) fn waiting(group_us: u128, command_ms: u128, cost: Cost) -> bool {
+pub(super) fn waiting_after(
+    group_us: u128,
+    command_ms: u128,
+    cost: Cost,
+    delay: impl FnOnce() -> Option<u64>,
+) -> bool {
     if command_ms < 8 || group_us > command_ms * 1250 {
         return false;
     }
-    if let Some(us) = cost.cpu_us {
-        // Require a voluntary switch as well as a low CPU charge. A
-        // process preempted by a busy neighbour can appear to be a waiter.
-        return cost.blocked && us > 0 && u128::from(us) <= command_ms * 200;
-    }
-    // A sub-tick reading says little about a short command.
-    command_ms >= 100
-        && cost
-            .cpu_ms
-            .is_some_and(|used| u128::from(used) <= command_ms / 5)
+    let minimum_us = match cost.cpu_us {
+        // Require a voluntary switch as well as a low CPU charge.
+        Some(us) if cost.blocked && us > 0 => 8_000.max(u128::from(us) * 5),
+        Some(_) => return false,
+        // A sub-tick reading says little about a short command.
+        None => match cost.cpu_ms {
+            Some(ms) => 100_000.max(u128::from(ms) * 5000),
+            None => return false,
+        },
+    };
+    // Only resample a possible wait. Exclude time lost to the quota or a
+    // busy neighbour before requiring at most 20% CPU in what remains.
+    (command_ms * 1000)
+        .checked_sub(minimum_us)
+        .is_some_and(|margin| delay().is_some_and(|lost| u128::from(lost) <= margin))
 }
 
 /// Within a class, prefer the earliest runnable group. Keep two stacks so
@@ -119,6 +129,12 @@ impl Ready {
         // slot just once, even when both queues have pending writers.
         let extra = (running + self.eligible()).saturating_sub(self.width);
         self.width.min(waiting).min(extra)
+    }
+
+    // Include blocked writers. A free slot can make one runnable as soon
+    // as the current command finishes, before the next pressure sample.
+    pub fn only_waits(&self, running: usize) -> bool {
+        self.width > 0 && running == self.running_waits && self.normal.len() == 0
     }
 
     pub fn eligible(&self) -> usize {
