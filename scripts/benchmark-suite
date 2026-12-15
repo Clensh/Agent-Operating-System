@@ -51,6 +51,31 @@ def case(group, logs, threads=1):
     return {"id": name, "argv": argv}
 
 
+def tail(log):
+    # A test may write megabytes before failing. Keep only the diagnostic end.
+    try:
+        with log.open("rb") as stream:
+            size = stream.seek(0, os.SEEK_END)
+            stream.seek(max(0, size - 2400))
+            return stream.read(2400).decode(errors="replace")
+    except OSError:
+        return ""
+
+
+def failure(proc, commands, logs):
+    # The first failure can be thousands of bytes before the last passing
+    # group in stdout. The native report only lives until this trial exits.
+    try:
+        step = json.loads(proc.stdout)["steps"][0]
+        group = step["suite"]["first_failure"]
+    except (ValueError, KeyError, TypeError, IndexError):
+        group = None
+    if group and any(group == spec["id"] for spec in commands):
+        report = tail(logs / group) or step.get("stderr") or step.get("reason")
+        return f"Group {group} failed\n{report}"
+    return (proc.stderr or proc.stdout)[-1400:].decode(errors="replace")
+
+
 def direct(commands, pool, env):
     def one(spec):
         start = time.monotonic_ns()
@@ -58,8 +83,8 @@ def direct(commands, pool, env):
         # backoff. Block on the actual exit so short groups pay no such tax.
         proc = subprocess.run(spec["argv"], check=False, env=env)
         if proc.returncode:
-            log = Path(spec["argv"][5]).read_text()
-            raise RuntimeError(f"{spec['id']} exited {proc.returncode}\n{log[-1000:]}")
+            report = tail(Path(spec["argv"][5]))
+            raise RuntimeError(f"{spec['id']} exited {proc.returncode}\n{report}")
         return spec["id"], (time.monotonic_ns() - start) // 1000
 
     if pool == 1:
@@ -101,6 +126,8 @@ def compare(work, args):
             test["suite"] = step["suite"] | {"spread_cpus": True}
         config.write_text(json.dumps({"version": 1, "steps": [test]}))
 
+    stage = "initial plan"
+
     def ci(command, previous=False):
         proc = subprocess.run(
             [args.previous if previous else args.binary, "ci", command],
@@ -111,9 +138,8 @@ def compare(work, args):
             check=False,
         )
         if proc.returncode:
-            raise RuntimeError(
-                (proc.stderr + proc.stdout)[-1400:].decode(errors="replace")
-            )
+            detail = failure(proc, commands, logs)
+            raise RuntimeError(f"{stage} · ci {command}\n{detail}")
         return json.loads(proc.stdout)
 
     write(False)
@@ -136,6 +162,7 @@ def compare(work, args):
         if (trial // len(variants)) % 2:
             order.reverse()
         for name in order:
+            stage = f"trial {trial + 1} · {name}"
             for group in groups:
                 (logs / group["id"]).unlink(missing_ok=True)
             write(name.endswith("scratch"), name == "spread_scratch")
