@@ -1,20 +1,123 @@
 //! Resolve one release, even if the current version changes during a build.
 use anyhow::{Context, Result, bail, ensure};
 use serde_json::json;
-use std::{env, path::Path};
+use std::{
+    cell::Cell,
+    env,
+    ffi::OsStr,
+    path::{Path, PathBuf},
+};
+use tokio::process::Command;
 
 fn regular(file: &Path) -> bool {
     file.symlink_metadata()
         .is_ok_and(|f| f.is_file() && f.len() > 0)
 }
 
-pub(super) fn show(options: &[String]) -> Result<()> {
+fn directory() -> Result<PathBuf> {
     let exe = env::current_exe()?.canonicalize()?;
-    let sdk = exe
+    Ok(exe
         .parent()
         .and_then(|bin| bin.parent())
         .context("unable to locate release")?
-        .join("os/runtime/ci");
+        .join("os/runtime/ci"))
+}
+
+fn preload(dir: &Path) -> Option<PathBuf> {
+    ["preload.cjs", "byte-callback.cjs", "bytes.wasm"]
+        .iter()
+        .all(|file| regular(&dir.join(file)))
+        .then(|| dir.join("preload.cjs"))
+}
+
+fn uninstrumented(args: &[String]) -> bool {
+    ![
+        "NODE_OPTIONS",
+        "NODE_V8_COVERAGE",
+        "NYC_CONFIG",
+        "NODE_INSPECT_RESUME_ON_START",
+    ]
+    .iter()
+    .any(|k| env::var_os(k).is_some_and(|s| !s.is_empty()))
+        && !args.iter().any(|arg| {
+            let option = arg.split('=').next().unwrap_or_default();
+            option.starts_with("-r")
+                || option.starts_with("--inspect")
+                || matches!(
+                    option,
+                    "--require"
+                        | "--import"
+                        | "--loader"
+                        | "--experimental-loader"
+                        | "--env-file"
+                        | "--env-file-if-exists"
+                        | "--permission"
+                        | "--experimental-permission"
+                        | "--prof"
+                        | "--cpu-prof"
+                        | "--heap-prof"
+                        | "--test-coverage"
+                        | "--experimental-test-coverage"
+                        | "--jitless"
+                        | "--frozen-intrinsics"
+                )
+        })
+}
+
+/// Scoped to the step. Never modify NODE_OPTIONS, discovery or the fixture
+/// producer. A source build without an installed SDK still runs every test.
+pub(super) struct Bytes {
+    enabled: bool,
+    dir: Option<PathBuf>,
+    node: Option<PathBuf>,
+    preloads: Cell<usize>,
+}
+
+impl Bytes {
+    pub fn new(enabled: bool) -> Self {
+        let dir = enabled
+            .then(|| directory().ok())
+            .flatten()
+            .filter(|d| regular(&d.join("libaos_bytes.so.1")) && regular(&d.join("aos_bytes.h")));
+        let node = dir.as_deref().and_then(preload);
+        Self {
+            enabled,
+            dir,
+            node,
+            preloads: Cell::new(0),
+        }
+    }
+
+    pub fn program(&self, exe: impl AsRef<OsStr>, args: &[String]) -> Command {
+        let exe = exe.as_ref();
+        let mut cmd = Command::new(exe);
+        if let Some(loader) = &self.node
+            && (exe == "node" || exe == "nodejs")
+            && uninstrumented(args)
+        {
+            cmd.arg("--require").arg(loader);
+            self.preloads.set(self.preloads.get() + 1);
+        }
+        cmd
+    }
+
+    pub fn apply(&self, cmd: &mut Command) {
+        if let Some(dir) = &self.dir {
+            cmd.env("AOS_BYTES_SDK", dir);
+        }
+    }
+
+    pub fn report(&self, page: &mut serde_json::Value) {
+        if self.enabled {
+            // A preload is a request. Only the in-process adapter sees hits.
+            page["native_bytes"] =
+                json!({"sdk":self.dir.is_some(),"node_preloads":self.preloads.get()});
+        }
+    }
+}
+
+pub(super) fn show(options: &[String]) -> Result<()> {
+    let sdk = directory()?;
     let header = sdk.join("aos_bytes.h");
     let object = sdk.join("aos_bytes.o");
     let library = sdk.join("libaos_bytes.so.1");
@@ -29,6 +132,7 @@ pub(super) fn show(options: &[String]) -> Result<()> {
     let records_header = sdk.join("aos_records.h");
     let has_json = regular(&json_header) && regular(&json_library);
     let has_records = has_json && regular(&records_header);
+    let node = preload(&sdk);
     let path = match options {
         [] => {
             let mut info = json!({"abi":1,"symbol":"aos_compare_bytes_v1",
@@ -38,6 +142,13 @@ pub(super) fn show(options: &[String]) -> Result<()> {
             }
             if has_records {
                 info["records"] = json!({"abi":1,"header":records_header,"library":json_library});
+            }
+            let python = sdk.join("aos_bytes.py");
+            if regular(&python) {
+                info["reduce"] = json!({"abi":1,"symbol":"aos_reduce_bytes_v1","python":python});
+            }
+            if let Some(file) = node {
+                info["node_preload"] = json!(file);
             }
             println!("{info}");
             return Ok(());
@@ -50,11 +161,12 @@ pub(super) fn show(options: &[String]) -> Result<()> {
             ensure!(has_records, "missing record comparison SDK");
             json_library
         }
+        [flag] if flag == "--node-preload" => node.context("missing Node byte adapter")?,
         [flag] if flag == "--library" => library,
         [flag] if flag == "--object" => object,
         [flag] if flag == "--include" => sdk,
         _ => bail!(
-            "expected aos ci sdk [--include | --object | --library | --json-library | --records-library]"
+            "expected aos ci sdk [--include | --object | --library | --json-library | --records-library | --node-preload]"
         ),
     };
     println!("{}", path.to_str().context("SDK requires a UTF-8 path")?);

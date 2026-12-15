@@ -58,6 +58,8 @@ This example uses built-in runners and a separate tool. Each argument is one arr
 - Use `threads: "auto"` for a scalable command. Most native build runners do this by default. Interpreter checks start with one thread. The scheduler sets `AOS_THREADS` and common tool variables while respecting smaller configured limits. For a fixed request use a positive integer `threads`. For a mostly waiting single-threaded task use `cpu_millicores` from 1 to 1000. `memory_mib` is an estimate. These declarations guide scheduling. The kernel enforces the service limits.
 - Inspect `budget`, `waves`, `thread_plan`, `memory_plan_mib` and `priority` in `aos ci plan`. Waves assume equal duration. The real scheduler launches work as soon as dependencies and capacity permit. It checks memory, process headroom and CPU quotas, and reduces concurrency under storage or memory pressure. With no fixed CPU claims, another task can use a fractional core above one full core.
 
+For a step that spends time scanning byte buffers, [`native_bytes`](native-bytes.md) exposes the Linux SDK to any runner and can accelerate selected JavaScript and TypeScript operations in direct Node tests. It defaults to false. Only use it with private, initialized data and no instrumentation.
+
 ### Wait for temporary capacity
 
 If an unrelated job briefly occupies most of a small worker, set `"capacity_wait_ms": 3000` at the top level. This allows up to three seconds for memory or process slots **before any step starts**. It applies to terminal, queued and preparation runs. The default is zero for an immediate decision. The maximum is 30,000 ms and the graph deadline still applies. Plan previews always check current capacity immediately.

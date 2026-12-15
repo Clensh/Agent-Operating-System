@@ -91,6 +91,13 @@ if sdk.is_dir():
     info=json.loads(c.run_agent("/usr/local/bin/aos","ci","sdk"))
     if info.get("abi")!=1 or info.get("include")!=str(sdk):
         sys.exit("Inconsistent test SDK")
+    if (sdk / "preload.cjs").exists():
+        if info.get("node_preload") != str(sdk / "preload.cjs") or not (sdk / "bytes.node").is_file():
+            sys.exit("Incomplete Node byte adapter")
+        if info.get("reduce") != {
+            "abi":1,"symbol":"aos_reduce_bytes_v1","python":str(sdk / "aos_bytes.py")
+        }:
+            sys.exit("Incomplete byte reductions")
     for kind in ("json","records"):
         header = sdk / f"aos_{kind}.h"
         if header.exists() and info.get(kind) != {

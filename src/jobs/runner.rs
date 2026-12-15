@@ -29,7 +29,7 @@ async fn execute_slots(job: &Job, paths: &Paths, store: &Store, slots: usize) ->
         Duration::from_secs(120)
     };
     let mut log = String::new();
-    let steps = commands::plan(job.task, &root, slots)?;
+    let steps = commands::plan(job.task, &root, slots, tokio::process::Command::new)?;
     let deadline = Instant::now() + limit;
     let testing = job.task.is_test();
     let before = testing.then(|| verification::observe(&root)).flatten();

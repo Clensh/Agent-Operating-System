@@ -15,4 +15,29 @@ rustc --extern cpufeatures=target/x86_64-unknown-linux-musl/release/libcpufeatur
     src/command/bytes/abi.rs -o "$dest/aos_bytes.o"
 "$linker" -flavor gnu -shared -z defs -z relro -z now -z noexecstack --strip-all \
     --soname=libaos_bytes.so.1 "$dest/aos_bytes.o" -o "$dest/libaos_bytes.so.1"
-chmod 0644 "$dest/aos_bytes.o" "$dest/libaos_bytes.so.1"
+# Use the stable C Node-API. Linux resolves only the Node entry points and
+# the stack protector at load time. Keep all byte symbols private to the add-on.
+include=${NODE_INCLUDE:-$(node -p 'require("path").resolve(process.execPath, "../../include/node")')}
+if [[ ! -r "$include/node_api.h" ]]; then
+    echo "Set NODE_INCLUDE to the directory containing node_api.h" >&2
+    exit 1
+fi
+cc=${CC:-cc}
+if [[ $(uname -sm) != 'Linux x86_64' ]]; then
+    if [[ -x .build/tooling/ziglang/zig ]]; then export ZIG="$PWD/.build/tooling/ziglang/zig"; fi
+    cc="$PWD/scripts/cross-cc"
+fi
+work=$(mktemp -d)
+trap 'rm -rf -- "$work"' EXIT
+"$cc" -c -std=c17 -O3 -fPIC -fvisibility=hidden -fstack-protector-strong \
+    -Wall -Wextra -Werror -I "$include" -I os/runtime/ci src/command/bytes/node.c -o "$work/node.o"
+echo '{ global: napi_register_module_v1; node_api_module_get_api_version_v1; local: *; };' >"$work/exports"
+"$linker" -flavor gnu -shared -z relro -z now -z noexecstack --strip-all \
+    --version-script="$work/exports" "$work/node.o" "$dest/aos_bytes.o" -o "$dest/bytes.node"
+
+# A bounded fallback for Node builds without native add-ons.
+rustc --edition 2024 --target wasm32-unknown-unknown --crate-type cdylib \
+    -C opt-level=3 -C panic=abort -C strip=symbols -C target-feature=+simd128 \
+    -C link-arg=-zstack-size=16384 -C link-arg=--max-memory=131072 -D warnings \
+    src/command/bytes/wasm.rs -o "$dest/bytes.wasm"
+chmod 0644 "$dest/bytes.node" "$dest/aos_bytes.o" "$dest/libaos_bytes.so.1" "$dest/bytes.wasm"

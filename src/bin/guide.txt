@@ -31,7 +31,12 @@ JSON
 
 CI in a trusted checkout. Inspect .aos/ci.json before executing project code.
 aos ci init [RUNNER ...]                Create the manifest without replacing an existing one
-aos ci sdk [--include|--object|--library|--json-library|--records-library]  Locate the Linux test SDK
+aos ci sdk [--include|--object|--library|--json-library|--records-library|--node-preload]  Locate the Linux test SDK
+aos ci reduce OP COUNT MAX_MIB        Read COUNT length-prefixed buffers and print ID RESULT for each
+Use sum, xor, or, and, count=BYTE, min or max. Prefix each frame with its 4-byte
+big-endian size. These results cannot establish equality. For byte-heavy tests
+opt in per step with native_bytes. This sets AOS_BYTES_SDK and preloads an
+adapter for direct Node runs. Use only on stable buffers without instrumentation.
 aos ci assert-json COUNT MAX_MIB [--sequence]  Check COUNT serialized responses on stdin
 aos ci assert-records COUNT MAX_MIB [--nul]   Check COUNT unordered collections on stdin
 aos ci plan [--base REF]                Preview scheduling and change coverage without running steps

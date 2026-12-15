@@ -1,14 +1,16 @@
 #!/bin/bash
 set -euo pipefail
 cd "$(dirname "$0")/.."
-# Parse each source as its own ES module in one process. Do not link,
+# Parse each script or module on its own in one process. Do not link,
 # import or evaluate project code, even when a module has top-level await.
-node --experimental-vm-modules --no-warnings --input-type=module - web/*.js os/runtime/*.mjs <<'JS'
+node --experimental-vm-modules --no-warnings --input-type=module - web/*.js os/runtime/*.mjs os/runtime/ci/*.cjs scripts/qa/*.cjs <<'JS'
 import { readFileSync } from 'node:fs'
-import { SourceTextModule } from 'node:vm'
+import { Script, SourceTextModule } from 'node:vm'
 for (const path of process.argv.slice(2)) {
     try {
-        new SourceTextModule(readFileSync(path, 'utf8'), { identifier: path })
+        const body = readFileSync(path, 'utf8')
+        if (path.endsWith('.cjs')) new Script(body, { filename: path })
+        else new SourceTextModule(body, { identifier: path })
     } catch (error) {
         console.error(path, error)
         process.exitCode = 1

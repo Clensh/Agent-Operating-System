@@ -36,6 +36,7 @@ use tokio::process::Command;
 
 pub(super) struct Execution<'r, 'a> {
     pub runner: &'r Runner<'a>,
+    pub bytes: &'r super::sdk::Bytes,
     pub cpus: Option<&'r affinity::Pool>,
     pub index: usize,
     pub memory_mib: u64,
@@ -91,11 +92,12 @@ impl Execution<'_, '_> {
     ) -> Result<command::Output> {
         let dir = under(self.dir, case.cwd.as_deref())?;
         let commands = if let Some(task) = case.runner {
-            commands::plan(task, &dir, 1)?
+            commands::plan(task, &dir, 1, |exe| self.bytes.program(exe, &[]))?
         } else {
-            vec![program(
-                case.argv.as_deref().context("missing case command")?,
-            )]
+            let argv = case.argv.as_deref().context("missing case command")?;
+            let mut cmd = self.bytes.program(&argv[0], &argv[1..]);
+            cmd.args(&argv[1..]);
+            vec![cmd]
         };
         let temp = scratch.map(Scratch::for_case).transpose()?;
         let deadline = case
@@ -117,6 +119,7 @@ impl Execution<'_, '_> {
             deadline,
             1,
             |cmd| {
+                self.bytes.apply(cmd);
                 if let Some(hint) = hint {
                     hint.apply(cmd);
                 }

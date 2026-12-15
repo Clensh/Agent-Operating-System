@@ -158,3 +158,39 @@ fn record_frames_preserve_binary_lines_and_reject_bad_framing() {
         assert!(!invoke(&frames, &args).status.success());
     }
 }
+
+#[test]
+fn byte_reductions_use_each_complete_frame_and_reject_invalid_requests() {
+    let a = frame(&[0, 0xff, 0, 0xff, 9]);
+    let b = frame(&[0xff, 0xf0, 0x11]);
+    let frames = [&a[..], &b, &frame(b"")].concat();
+    for (op, expected) in [
+        ("sum", [519, 512, 0]),
+        ("xor", [9, 30, 0]),
+        ("or", [255, 255, 0]),
+        ("and", [0, 16, 255]),
+        ("count=0", [2, 0, 0]),
+        ("count=255", [2, 1, 0]),
+        ("min", [0, 17, 255]),
+        ("max", [255, 255, 0]),
+    ] {
+        let got = invoke(&frames, &["reduce", op, "3", "1"]);
+        assert!(got.status.success(), "{op} {got:?}");
+        let [x, y, z] = expected;
+        assert_eq!(got.stdout, format!("1 {x}\n2 {y}\n3 {z}\n").as_bytes());
+    }
+    for (arg, count, limit) in [
+        ("count=256", "3", "1"),
+        ("count=", "3", "1"),
+        ("sum", "0", "1"),
+        ("sum", "2", "1"),
+        ("sum", "4", "1"),
+        ("sum", "3", "17"),
+    ] {
+        let got = invoke(&frames, &["reduce", arg, count, limit]);
+        assert!(!got.status.success());
+    }
+    let got = invoke(&[&a[..], &b[..5]].concat(), &["reduce", "sum", "2", "1"]);
+    assert!(!got.status.success());
+    assert_eq!(got.stdout, b"1 519\n");
+}

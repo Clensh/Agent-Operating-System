@@ -9,6 +9,7 @@ Start with `aos ci run` in a trusted checkout. Find the longest step and compare
 | A slow setup repeated by every integration test | Build one fresh fixture and give writers private copies | Include fixture creation, copying and cleanup in wall time. |
 | Several programs read the same large file | Set `fixture_access` to `read_only` for those groups, or `suite.fixture.read_only` for the whole suite | Check `shared`, `copies` and whole-run CPU time. |
 | Parsing JSON outputs repeatedly to compare a snapshot | [Check JSON against one reference](json-assertions.md) when field order can vary | Measure each assertion including the reply. Compare whole runs and check a deliberately changed value. |
+| Scanning private byte arrays inside tests | [Use the byte SDK](native-bytes.md) for exact integer reductions | Compare the existing implementation with the adapter, including small buffers, callbacks and failures. |
 | Sorting just to check the contents of a collection | [Check program output](#check-a-collection-without-sorting-it) or [compare buffers in process](record-assertions.md) with duplicate counts | Include the index build and process CPU alongside execution. |
 | Temporary files and database syncs | Opt into `scratch_mib` for disposable data | Check the actual backend and run persistence tests on real storage. |
 | A single CPU-bound function | Profile the function, choose a better algorithm or optimize the hot dependency | Measure CPU time for that named test and the extra build cost. |

@@ -34,6 +34,8 @@ struct Declaration {
     runner: Option<String>,
     prepare: Option<Preparation>,
     scratch_mib: Option<u64>,
+    #[serde(default)]
+    native_bytes: bool,
     inputs: Option<Vec<String>>,
     estimate_ms: Option<u64>,
     #[serde(flatten)]
@@ -53,6 +55,7 @@ pub(super) struct Recipe {
     pub suite: Option<Suite>,
     pub prepare: Option<Preparation>,
     pub scratch_mib: Option<u64>,
+    pub native_bytes: bool,
     pub runner: Option<Task>,
     pub elastic: bool,
     pub target: Target,
@@ -170,6 +173,7 @@ impl Pipeline {
                 );
             }
             if let Some(ref build) = decl.prepare {
+                ensure!(!decl.native_bytes, "native_bytes is only for test steps");
                 ensure!(
                     runner.is_none() && !elastic && step.cwd.is_none() && step.after.is_empty(),
                     "prepare expects an independent argv step at the project root with fixed thread count"
@@ -206,6 +210,7 @@ impl Pipeline {
                 target,
                 prepare: decl.prepare,
                 scratch_mib: decl.scratch_mib,
+                native_bytes: decl.native_bytes,
                 runner,
                 elastic,
                 inputs: decl.inputs.unwrap_or_default(),

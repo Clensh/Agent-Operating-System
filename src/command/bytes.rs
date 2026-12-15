@@ -1,6 +1,9 @@
 //! Locate a byte-level difference without allocating or using a digest.
 //! Kept independent of std so native tests can link this same implementation.
 
+#[path = "bytes/reduce.rs"]
+pub(crate) mod reduce;
+
 // Only scan the first unequal block. Little endian puts the earliest
 // changed byte in the lowest bits, irrespective of the machine's byte order.
 #[inline(always)]

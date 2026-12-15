@@ -55,9 +55,11 @@ impl Runner<'_> {
                 .build(pipeline, i, prep, deadline, threads, output)
                 .await;
         }
+        let bytes = super::sdk::Bytes::new(pipeline.recipes[i].native_bytes);
         if let Some(suite) = &pipeline.recipes[i].suite {
             let group = super::suite::Execution {
                 runner: self,
+                bytes: &bytes,
                 cpus: suite.spread_cpus.then_some(&self.cpus),
                 index: i,
                 memory_mib: allocation.memory_mib,
@@ -66,20 +68,22 @@ impl Runner<'_> {
                 threads,
             };
             let mut page = group.run(suite).await?;
+            bytes.report(&mut page);
             page["elapsed_ms"] = json!(started.elapsed().as_millis());
             return Ok(page);
         }
         let scratch = self.scratch.open(pipeline.recipes[i].scratch_mib)?;
         let commands = if let Some(task) = runner {
-            commands::plan(task, &dir, threads)?
+            commands::plan(task, &dir, threads, |exe| bytes.program(exe, &[]))?
         } else {
             let cmd = if let Some(builds) = builds {
                 let mut args = spec.argv.iter().map(|a| builds.argument(pipeline, a));
-                let mut cmd = Command::new(args.next().context("missing program")?);
+                let mut cmd =
+                    bytes.program(args.next().context("missing program")?, &spec.argv[1..]);
                 cmd.args(args);
                 cmd
             } else {
-                let mut cmd = Command::new(&spec.argv[0]);
+                let mut cmd = bytes.program(&spec.argv[0], &spec.argv[1..]);
                 cmd.args(&spec.argv[1..]);
                 cmd
             };
@@ -92,6 +96,7 @@ impl Runner<'_> {
             deadline,
             threads,
             |cmd| {
+                bytes.apply(cmd);
                 if let Some(workspace) = &scratch {
                     workspace.apply(cmd);
                 }
@@ -100,6 +105,7 @@ impl Runner<'_> {
         )
         .await?;
         let mut page = json!(output);
+        bytes.report(&mut page);
         page["elapsed_ms"] = json!(started.elapsed().as_millis());
         if let Some(workspace) = scratch {
             page["scratch"] = json!(workspace.backend());
@@ -110,6 +116,7 @@ impl Runner<'_> {
 
 pub(super) fn configure(cmd: &mut Command, threads: usize) {
     cmd.env_remove("AOS_FIXTURE")
+        .env_remove("AOS_BYTES_SDK")
         .env("CI", "true")
         .env("AOS_THREADS", threads.to_string());
     Step::thread_env(cmd, threads);

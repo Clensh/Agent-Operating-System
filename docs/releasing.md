@@ -31,10 +31,10 @@ Review all three diffs. Copy approved provider, workspace and integrity records 
 
 1. Review the change, increment the package version and commit the updated lockfile. Use a fresh checkout of the exact reviewed commit. The assembler takes the runtime and web files from the Git tree and refuses uncommitted build inputs. Pick a sequence greater than every previously signed build on this channel, including private test builds.
 2. Keep the Ed25519 signing identity outside the checkout and off the workstation. The installed public trust file is pinned before the first release. Key rotation is a separate operator action.
-3. Build on Linux x86-64 with the Rust musl and GNU targets, musl development tools and the system C compiler. Use Zig when cross-compiling. The programs use musl. The optional JSON and record checks share one glibc library. Check all three native interfaces with `scripts/check-runners` on Linux. Use Python 3.12 or newer for packaging. Install `cargo-deny` on the signing machine. Packaging checks the locked dependency tree against RustSec and stops before signing if the audit fails. The offline test loop remains independent of this network check.
+3. Build on Linux x86-64 with the Rust musl and GNU targets, musl development tools and the system C compiler. Use Zig when cross-compiling. The Node adapter needs the C headers for Node-API and Rust’s WebAssembly target. If the headers are outside the Node installation prefix, set `NODE_INCLUDE` to the directory containing `node_api.h`. The programs use musl. The optional JSON and record checks share one glibc library. Check all three native interfaces with `scripts/check-runners` on Linux. Use Python 3.12 or newer for packaging. Install `cargo-deny` on the signing machine. Packaging checks the locked dependency tree against RustSec and stops before signing if the audit fails. The offline test loop remains independent of this network check.
 
 ```sh
-rustup target add x86_64-unknown-linux-musl x86_64-unknown-linux-gnu
+rustup target add x86_64-unknown-linux-musl x86_64-unknown-linux-gnu wasm32-unknown-unknown
 cargo fmt --check
 cargo clippy --locked --all-targets -- -D warnings
 ./scripts/test

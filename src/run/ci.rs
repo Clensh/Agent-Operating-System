@@ -97,7 +97,7 @@ pub(crate) fn preview(root: &Path, base: Option<&str>, worker: bool) -> Result<V
         .map(|(s,r)|json!({"id":s.id,"runner":r.runner.map(|t|t.name().trim_start_matches("test_")),
         "estimate_ms":r.estimate_ms,"observed_ms":r.observed_ms,
         "suite":r.suite.as_ref().map(|spec|spec.preview()),
-        "after":s.after,"prepare":r.prepare.is_some(),"scratch_mib":r.scratch_mib,"auto_threads":r.elastic,"inputs":r.inputs.len()})).collect::<Vec<_>>());
+        "after":s.after,"prepare":r.prepare.is_some(),"native_bytes":r.native_bytes,"scratch_mib":r.scratch_mib,"auto_threads":r.elastic,"inputs":r.inputs.len()})).collect::<Vec<_>>());
     Ok(request.describe(result))
 }
 
@@ -231,10 +231,10 @@ pub(crate) async fn run(root: &Path, paths: &Paths, options: Options<'_>) -> Res
 pub fn terminal(args: &[String]) -> Result<()> {
     let root = std::env::current_dir()?.canonicalize()?;
     let paths = Paths::from_env();
-    let (action, options) = args
-        .split_first()
-        .context("expected aos ci init, plan, prime, run, assert-json, assert-records or sdk")?;
-    if matches!(action.as_str(), "assert-json" | "assert-records") {
+    let (action, options) = args.split_first().context(
+        "expected aos ci init, plan, prime, run, assert-json, assert-records, reduce or sdk",
+    )?;
+    if matches!(action.as_str(), "assert-json" | "assert-records" | "reduce") {
         return crate::command::assertions::session(action, options);
     }
     if action == "sdk" {
@@ -290,7 +290,9 @@ pub fn terminal(args: &[String]) -> Result<()> {
             }
             ensure!(value["ok"] == true, "CI failed");
         }
-        _ => bail!("expected aos ci init, plan, prime, run, assert-json, assert-records or sdk"),
+        _ => bail!(
+            "expected aos ci init, plan, prime, run, assert-json, assert-records, reduce or sdk"
+        ),
     }
     Ok(())
 }

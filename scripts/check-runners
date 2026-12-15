@@ -9,7 +9,7 @@ import tempfile
 from pathlib import Path
 
 from qa.check_assertions import check as check_assertions
-from qa.check_bytes import check as check_bytes
+from qa.check_bytes import check as check_bytes, node_adapter
 from qa.programs import FIXTURES
 from qa.worker import isolated_worker
 
@@ -20,7 +20,13 @@ def check(home, binary, names):
         info = json.loads(subprocess.check_output([binary, "ci", "sdk"], timeout=5))
         assert info["symbol"] == "aos_compare_bytes_v1" and info["abi"] == 1
         assert info["include"] == str(sdk)
+        assert info["reduce"] == {
+            "abi": 1, "symbol": "aos_reduce_bytes_v1", "python": str(sdk / "aos_bytes.py")
+        }
         check_bytes(sdk)
+        assert info["node_preload"] == str(sdk / "preload.cjs")
+        if "node" in names:
+            node_adapter(binary, sdk, home)
         for kind in ("json", "records"):
             library = subprocess.check_output(
                 [binary, "ci", "sdk", f"--{kind}-library"], timeout=5, text=True
@@ -110,6 +116,7 @@ def check(home, binary, names):
                 "id": "test",
                 "memory_mib": 512,
                 "scratch_mib": 32,
+                "native_bytes": True,
                 "suite": {
                     "case_memory_mib": 320,
                     "cases": [{"id": name, "runner": name}],
@@ -126,6 +133,10 @@ def check(home, binary, names):
                 config.write_bytes(original)
             assert page["checked_sha256"] == digest
             step = page["steps"][0]
+            assert step["native_bytes"] == {
+                "sdk": sdk.is_dir(),
+                "node_preloads": int(sdk.is_dir() and name == "node"),
+            }
             assert step["suite"]["passed"] == 1
             assert step["suite"]["results"][0]["id"] == name
             assert step["scratch"] in {"tmpfs", "system"}

@@ -82,6 +82,26 @@ fn locate_the_exact_installed_test_sdk_from_any_workspace() {
             .get("json")
             .is_none()
     );
+    let python = sdk.join("aos_bytes.py");
+    assert!(info.get("reduce").is_none());
+    fs::write(&python, "example").unwrap();
+    let pre = sdk.join("preload.cjs");
+    let kernel = sdk.join("bytes.wasm");
+    assert!(run(&["--node-preload"], false).is_empty());
+    fs::write(&pre, "example").unwrap();
+    fs::write(sdk.join("byte-callback.cjs"), "example").unwrap();
+    assert!(run(&["--node-preload"], false).is_empty());
+    fs::write(&kernel, "example").unwrap();
+    assert_eq!(Path::new(&run(&["--node-preload"], true)), pre);
+    let loaded = serde_json::from_str::<Value>(&run(&[], true)).unwrap();
+    assert_eq!(loaded["node_preload"], pre.to_str().unwrap());
+    assert_eq!(
+        loaded["reduce"],
+        json!({"abi":1,"symbol":"aos_reduce_bytes_v1","python":python})
+    );
+    fs::remove_file(&kernel).unwrap();
+    symlink(&object, &kernel).unwrap();
+    assert!(run(&["--node-preload"], false).is_empty());
     fs::remove_file(&library).unwrap();
     assert!(run(&[], false).is_empty());
     symlink(&object, library).unwrap();

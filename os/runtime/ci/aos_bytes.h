@@ -16,6 +16,18 @@ extern "C" {
 size_t aos_compare_bytes_v1(const void *expected, size_t expected_len,
                             const void *actual, size_t actual_len);
 
+/* The result is exact. MIN, MAX, AND and OR may finish reading early
+ * when no later byte can change the answer. SUM keeps the full integer.
+ * Empty inputs return 0 for SUM, XOR, OR, COUNT and MAX and 255
+ * for AND and MIN. Pass a byte value for COUNT and 0 for the other ops.
+ * Invalid op/arg, NULL with nonzero length or length above UINT32_MAX
+ * or PTRDIFF_MAX returns UINT64_MAX. Same ownership rules as above. */
+enum aos_reduction {
+    AOS_SUM = 0, AOS_XOR = 1, AOS_OR = 2, AOS_AND = 3,
+    AOS_COUNT = 4, AOS_MIN = 5, AOS_MAX = 6
+};
+uint64_t aos_reduce_bytes_v1(const void *data, size_t len, uint32_t op, uint32_t arg);
+
 #ifdef __cplusplus
 }
 #endif

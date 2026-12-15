@@ -5,7 +5,12 @@ use anyhow::{Context, Result, bail, ensure};
 use std::path::Path;
 use tokio::process::Command;
 
-pub(crate) fn plan(task: Task, root: &Path, slots: usize) -> Result<Vec<Command>> {
+pub(crate) fn plan(
+    task: Task,
+    root: &Path,
+    slots: usize,
+    check_program: impl Fn(&'static str) -> Command,
+) -> Result<Vec<Command>> {
     let git = |args: &[&str]| {
         let mut cmd = Command::from(crate::project::inspection(root));
         cmd.args(args);
@@ -20,7 +25,7 @@ pub(crate) fn plan(task: Task, root: &Path, slots: usize) -> Result<Vec<Command>
             "No matching project files for {}",
             spec.label
         );
-        let mut cmd = Command::new(spec.command);
+        let mut cmd = check_program(spec.command);
         cmd.args(args).env("CI", "true");
         Ok::<_, anyhow::Error>(cmd)
     };
