@@ -49,7 +49,7 @@ impl Request {
         let end = started + Duration::from_millis(ms);
         // Never launch with this theoretical budget. It only rules out
         // requests which cannot fit even without competing work.
-        if Pool::new(plan, Budget::ci_ceiling()).is_err() {
+        if Pool::new(plan, Budget::ci_ceiling(false)).is_err() {
             return Err(failure).context("CI request exceeds the host or service limit");
         }
         let mut delay = Duration::from_millis(20.min(ms.div_ceil(2)));

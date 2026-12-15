@@ -32,6 +32,7 @@ pub(super) enum Field {
     HunkLimit,
     Scope,
     Base,
+    Preflight,
     Tip,
     FirstLine,
     JobId,
@@ -154,6 +155,7 @@ impl Field {
                 "scope",
                 json!({"default":"unstaged","enum":["staged","unstaged"],"type":"string"}),
             ),
+            Self::Preflight => ("preflight", json!({"type":"boolean","default":false})),
             Self::Base => ("base", json!({"maxLength":256,"type":"string"})),
             Self::Tip => (
                 "tip",

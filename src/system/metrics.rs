@@ -146,7 +146,7 @@ impl Sampler {
                 .next()
                 .and_then(|v| v.parse().ok())
                 .unwrap_or(0),
-            ..self.admission(workspace, Limits::worker())
+            ..self.admission(workspace, Limits::worker(false))
         };
         // Aggregate only non-loopback interfaces visible to this workspace.
         let (rx, tx) = read("/proc/net/dev")

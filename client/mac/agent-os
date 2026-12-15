@@ -10,6 +10,7 @@ import socket
 import subprocess
 import sys
 import tempfile
+import time
 import uuid
 from pathlib import Path
 
@@ -85,12 +86,50 @@ def request(client, key, path, data=None):
 def api(client, key, path, data=None):
     response = request(client, key, path, data)
     if response.status != 200:
-        if path == "tool":
-            sys.exit("Check the VPS project name, Git checkout and .aos/ci.json.")
         if response.status == 409:
             sys.exit("Could not queue CI. Check the operating mode, maintenance and queue.")
         sys.exit(f"Agent OS returned HTTP {response.status}.")
     return json.loads(response.read(256 * 1024))
+
+
+def preflight(client, key, project):
+    def read(name, args):
+        body = {"tool": name, "args": args, "project": project}
+        # Only these two read-only requests can be retried. Never replay
+        # a grant or a submission, even if its response was lost.
+        for delay in (0, 0.1, 0.25, 0.5, 1, 1):
+            if delay:
+                time.sleep(delay)
+            response = request(client, key, "tool", body)
+            payload = response.read(256 * 1024)
+            if response.status == 200:
+                data = json.loads(payload)
+                if not isinstance(data, dict):
+                    sys.exit("Unexpected VPS preflight response. No job was queued.")
+                if data.get("preflight") != "busy":
+                    return data
+                error = "Insufficient capacity on the VPS."
+            else:
+                error = f"VPS {name} returned HTTP {response.status}."
+                if response.status not in (429, 503):
+                    break
+        sys.exit(f"{error} No job was queued.")
+
+    plan = read("ci_plan", {"preflight": True})
+    if "preflight" not in plan and "manifest_sha256" in plan and "steps" in plan:
+        # Hosts before 0.9.12 return a full plan and need a second read.
+        return read("git_fingerprint", {})
+    if plan.get("preflight") == "ready" and isinstance(plan.get("source"), dict):
+        return plan["source"]
+    error = {
+        "invalid_manifest": "Missing or invalid .aos/ci.json on the VPS.",
+        "manifest_changed": "The CI manifest changed during preflight.",
+        "manifest_excluded": "The CI manifest is excluded from Git inputs.",
+        "git_unavailable": "Could not read the VPS Git checkout.",
+        "unverified_inputs": "VPS Git inputs cannot be verified.",
+        "exceeds_limits": "A CI step exceeds the VPS resource limits.",
+    }.get(str(plan.get("preflight")), "Unexpected VPS preflight response.")
+    sys.exit(f"{error} No job was queued.")
 
 
 def report_steps(steps, previous):
@@ -210,14 +249,12 @@ def ci(client, grant, args):
     if session.get("roles", {}).get("ci") is False:
         sys.exit("CI is disabled on the VPS. An administrator can enable it with sudo agent-mode both.")
     key = session["key"]
-    def tool(name):
-        return api(client, key, "tool", {"tool": name, "args": {}, "project": project})
-    tool("ci_plan")
-    source = tool("git_fingerprint")
+    source = preflight(client, key, project)
     digest = source.get("sha256")
-    if not digest:
+    if (not isinstance(digest, str) or not re.fullmatch(r"[a-f0-9]{64}", digest)
+            or type(source.get("changes")) is not int or source["changes"] < 0):
         sys.exit("VPS Git inputs cannot be verified. Inspect the project's working tree.")
-    if commit and (source["revision"] != commit or source["changes"]):
+    if commit and (source.get("revision") != commit or source["changes"]):
         sys.exit("The VPS checkout does not match that clean commit. No job was queued.")
     job = str(uuid.uuid4())
     row = api(client, key, "jobs", {"project": project, "task": "ci", "id": job,

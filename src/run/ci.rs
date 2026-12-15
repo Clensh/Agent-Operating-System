@@ -8,6 +8,7 @@ mod init;
 mod inputs;
 mod log;
 mod manifest;
+mod preflight;
 mod prepare;
 mod priority;
 pub(crate) mod progress;
@@ -25,6 +26,7 @@ use crate::{
 };
 use anyhow::{Context, Result, bail, ensure};
 use manifest::Pipeline;
+pub(crate) use preflight::preflight;
 use select::Scope;
 use serde_json::{Value, json};
 use std::{io::Read, path::Path, time::Instant};
@@ -101,6 +103,10 @@ pub(crate) fn preview(root: &Path, base: Option<&str>, worker: bool) -> Result<V
     Ok(request.describe(result))
 }
 
+fn verified_manifest(root: &Path) -> Result<bool> {
+    Ok(Index::for_files(root, &[manifest::FILE])?.contains(manifest::FILE))
+}
+
 fn matches(root: &Path, expected: &str) -> bool {
     Git.fingerprint(root)
         .ok()
@@ -154,7 +160,7 @@ pub(crate) async fn run(root: &Path, paths: &Paths, options: Options<'_>) -> Res
     let guard = request.scope.fingerprint.as_deref();
     if expected.is_some() || guard.is_some() {
         ensure!(
-            Index::for_files(root, &[manifest::FILE])?.contains(manifest::FILE),
+            verified_manifest(root)?,
             "the CI manifest must be part of the verified Git inputs"
         );
     }

@@ -48,14 +48,21 @@ pub(super) fn query<'a, R: Output>(
             .transpose()
     };
     R::ready(match name {
-        "ci_plan" => crate::run::ci::preview(
-            root,
-            optional("base")?,
-            crate::system::Paths::from_env()
+        "ci_plan" => {
+            let base = optional("base")?;
+            let worker = crate::system::Paths::from_env()
                 .run
                 .join("wakeup.sock")
-                .exists(),
-        )?,
+                .exists();
+            match args.get("preflight") {
+                None | Some(Value::Bool(false)) => crate::run::ci::preview(root, base, worker)?,
+                Some(Value::Bool(true)) if base.is_none() => {
+                    crate::run::ci::preflight(root, worker)
+                }
+                Some(Value::Bool(true)) => bail!("preflight only supports a full pipeline"),
+                _ => bail!("preflight must be a boolean"),
+            }
+        }
         "plan_commands" => crate::run::preview(root, args.clone())?,
         "preview_edits" => crate::project::patch(root, args.clone(), false)?,
         "workspace_capabilities" => crate::system::capabilities(root),

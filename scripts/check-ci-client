@@ -108,6 +108,11 @@ def check(home, binary):
                         raise RuntimeError("unexpected verification outcome")
                     return out.getvalue()
 
+            original = file.read_bytes()
+            file.write_text('{"private":true}')
+            if run(None, "invalid .aos/ci.json"):
+                raise RuntimeError("submitted an invalid pipeline")
+            file.write_bytes(original)
             passed = run(commit)
             if (
                 len(re.findall(r"^passed +check +[0-9]+ ms$", passed, re.MULTILINE))

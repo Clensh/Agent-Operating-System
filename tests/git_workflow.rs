@@ -176,3 +176,54 @@ fn branch_review_uses_common_ancestor_and_reports_overlap_without_disclosing_fil
     assert_eq!(by_name, report);
     assert_eq!(by_id, report);
 }
+
+#[test]
+fn ci_preflight_requires_a_visible_manifest_and_never_starts_its_commands() {
+    use agent_os::tools::Toolset;
+    use serde_json::json;
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let mut tools = Toolset::once(root.to_path_buf());
+    let args = json!({"preflight":true});
+    let file = root.join(".aos/ci.json");
+    fs::create_dir(root.join(".aos")).unwrap();
+    fs::write(&file, "{malformed").unwrap();
+    let invalid = tools.call("ci_plan", &args).unwrap();
+    assert_eq!(invalid["preflight"], "invalid_manifest");
+    assert!(invalid.get("source").is_none());
+    fs::write(
+        &file,
+        r#"{"version":1,"steps":[{"id":"test","argv":["touch","started"]}]}"#,
+    )
+    .unwrap();
+    assert_eq!(
+        tools.call("ci_plan", &args).unwrap()["preflight"],
+        "git_unavailable"
+    );
+    git(root, &["init", "-q"]);
+    fs::write(root.join(".gitignore"), ".aos/\n").unwrap();
+    assert_eq!(
+        tools.call("ci_plan", &args).unwrap()["preflight"],
+        "manifest_excluded"
+    );
+    git(root, &["add", "-f", ".aos/ci.json"]);
+    let ready = tools.call("ci_plan", &args).unwrap();
+    assert_eq!(ready["preflight"], "ready");
+    assert_eq!(
+        ready["source"],
+        tools.call("git_fingerprint", &json!({})).unwrap()
+    );
+    assert_eq!(
+        ready["manifest_sha256"],
+        tools.call("ci_plan", &json!({})).unwrap()["manifest_sha256"]
+    );
+    assert!(ready.get("steps").is_none());
+    assert!(!ready.to_string().contains("touch"));
+    assert!(
+        tools
+            .call("ci_plan", &json!({"preflight":true, "base":"HEAD"}))
+            .is_err()
+    );
+    assert!(tools.call("ci_plan", &json!({"preflight":"yes"})).is_err());
+    assert!(!root.join("started").exists());
+}

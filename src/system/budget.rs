@@ -67,14 +67,18 @@ impl Budget {
     }
 
     pub fn worker() -> Self {
-        Self::sample(64, Limits::worker(), true)
+        Self::sample(64, Limits::worker(false), true)
     }
 
     // Only for ruling out waits which cannot succeed. Never admit work
     // using total memory or process ceilings.
-    pub fn ci_ceiling() -> Self {
+    pub fn ci_ceiling(worker: bool) -> Self {
         Self::with_ceiling(
-            Limits::maximum(),
+            if worker {
+                Limits::worker(true)
+            } else {
+                Limits::maximum()
+            },
             Self::host_memory("MemTotal:"),
             affinity(),
             64,

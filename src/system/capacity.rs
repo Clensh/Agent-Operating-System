@@ -136,11 +136,7 @@ impl Limits {
     }
 
     fn for_process(maximum: bool) -> Self {
-        let mut limits = if maximum {
-            Self::default()
-        } else {
-            Self::host()
-        };
+        let mut limits = Self::base(maximum);
         let Ok(group) = counters::report("/proc/self/cgroup") else {
             return limits;
         };
@@ -151,9 +147,17 @@ impl Limits {
         limits
     }
 
-    pub(super) fn worker() -> Self {
-        let mut limits = Self::host();
-        limits.hierarchy(Path::new(SLICE), Path::new("agent-worker.service"), false);
+    fn base(maximum: bool) -> Self {
+        if maximum {
+            Self::default()
+        } else {
+            Self::host()
+        }
+    }
+
+    pub(super) fn worker(maximum: bool) -> Self {
+        let mut limits = Self::base(maximum);
+        limits.hierarchy(Path::new(SLICE), Path::new("agent-worker.service"), maximum);
         limits
     }
 }
