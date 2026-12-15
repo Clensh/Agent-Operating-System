@@ -307,3 +307,60 @@ fn ci_uses_the_fractional_tail_without_changing_explicit_reservations() {
     assert_eq!(pool.threads(0), 2);
     assert!(!pool.fits(&plan.steps[4]));
 }
+
+#[test]
+fn idle_time_can_only_be_shared_by_unreserved_independent_commands() {
+    let plan: Plan = serde_json::from_value(json!({"parallelism":4,"steps":[
+        {"id":"a","argv":["a"],"exclusive":"db"},
+        {"id":"b","argv":["b"]},
+        {"id":"small","argv":["c"],"memory_mib":39},
+        {"id":"large","argv":["d"],"memory_mib":40},
+        {"id":"edit","argv":["e"],"memory_mib":1,"exclusive":"db"},
+        {"id":"thread","argv":["f"],"memory_mib":1,"threads":1},
+        {"id":"cpu","argv":["g"],"memory_mib":1,"cpu_millicores":50},
+        {"id":"prepare","argv":["h"],"memory_mib":1}
+    ]}))
+    .unwrap();
+    let budget = Budget {
+        cpu_millicores: 2000,
+        command_parallelism: 2,
+        hinted_parallelism: 6,
+        command_memory_mib: Some(295),
+        task_slots: Some(6),
+        memory_pressure_10s: 0.,
+        io_pressure_10s: 0.,
+        ..Budget::local()
+    };
+    let mut pool = Pool::new(&plan, budget).unwrap();
+    let mut targets = vec![Target::command(); plan.steps.len()];
+    targets[7] = Target::build(1);
+    pool.active.extend([0, 1]);
+    assert!(!pool.fits(&plan.steps[2]));
+    assert_eq!(pool.idle_quota(&targets), Some(2000));
+    assert!(pool.can_overlap(2, &targets));
+    for i in 3..8 {
+        assert!(!pool.can_overlap(i, &targets), "step {i}");
+    }
+    pool.refresh(Budget {
+        command_memory_mib: Some(38),
+        ..budget
+    });
+    assert!(!pool.can_overlap(2, &targets));
+    pool.refresh(Budget {
+        task_slots: Some(0),
+        ..budget
+    });
+    assert!(!pool.can_overlap(2, &targets));
+    pool.refresh(Budget {
+        io_pressure_10s: 6.,
+        ..budget
+    });
+    assert_eq!(pool.idle_quota(&targets), None);
+    pool.refresh(budget);
+    for i in [5, 6, 7] {
+        pool.active[0] = i;
+        assert_eq!(pool.idle_quota(&targets), None);
+    }
+    pool.active[0] = 0;
+    assert_eq!(pool.idle_quota(&[]), None);
+}

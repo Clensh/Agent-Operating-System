@@ -47,6 +47,9 @@ pub(crate) fn summary(page: &Value) -> String {
         };
         let id = step["id"].as_str().unwrap_or("?");
         let _ = write!(log, "{state}  {id}  {} ms", get(step, "elapsed_ms"));
+        if let Some(percent) = step["overlap_cpu_percent"].as_u64() {
+            let _ = write!(log, "  overlap at {percent}% CPU");
+        }
         if let Some(cache) = step["artifact"]["status"].as_str() {
             let _ = write!(log, "  artifact {cache}");
         }

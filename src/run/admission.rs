@@ -198,8 +198,17 @@ impl<'a> Pool<'a> {
     }
 
     pub fn fits(&self, next: &Step) -> bool {
+        self.fits_with(next, false)
+    }
+
+    fn fits_with(&self, next: &Step, overlap: bool) -> bool {
         let now = self.current;
-        if self.active.len() >= self.limit.min(self.plan.concurrency(now)) {
+        let limit = if overlap {
+            self.initial.hinted_parallelism.min(now.hinted_parallelism)
+        } else {
+            self.limit.min(self.plan.concurrency(now))
+        };
+        if self.active.len() >= limit {
             return false;
         }
         let available = self.capacity(false);
@@ -230,10 +239,35 @@ impl<'a> Pool<'a> {
                 fresh.add(cost);
             }
         }
-        cpu <= self.capacity(automatic)
+        (cpu <= self.capacity(automatic) || (overlap && automatic))
             && total.commands <= self.command_limit()
             && total.fits(self.initial)
             && fresh.fits(now)
+    }
+
+    // A measurement may lend CPU time, never an explicit reservation,
+    // a compiler thread, a command permit or memory held by a waiter.
+    pub fn idle_quota(&self, targets: &[Target]) -> Option<usize> {
+        let cpu = self.capacity(false);
+        let width = (self.capacity(true) / 1000).max(1);
+        let limit = if cpu < 1000 { 2 } else { width * 4 };
+        (cpu >= 250
+            && self.active.len() >= width
+            && self.active.len() < limit.min(self.command_limit())
+            && self.initial.command_memory_mib.is_some()
+            && self.current.command_memory_mib.is_some()
+            && self.current.io_pressure_10s <= 5.
+            && self.current.memory_pressure_10s <= 2.
+            && self.active.iter().all(|&i| {
+                targets.get(i).is_some_and(|t| t.command) && self.plan.steps[i].automatic_cpu()
+            }))
+        .then_some(cpu)
+    }
+
+    pub fn can_overlap(&self, i: usize, targets: &[Target]) -> bool {
+        targets[i].command
+            && self.plan.steps[i].automatic_cpu()
+            && self.fits_with(&self.plan.steps[i], true)
     }
 
     fn cost(&self, i: usize) -> Reservation {

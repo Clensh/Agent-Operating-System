@@ -128,6 +128,15 @@ impl CpuSample {
         })
     }
 
+    // A first run has no history to distinguish waits from lost CPU time.
+    // Extra graph steps require observable CPU pressure and throttle time.
+    pub fn for_commands() -> Option<Self> {
+        let sample = Self::start()?;
+        sample.previous.runnable_stall_us?;
+        sample.previous.blocked_us?;
+        Some(sample)
+    }
+
     pub fn lost_us(self) -> Option<u64> {
         Reading::at(&self.path)?.lost_us(self.previous)
     }

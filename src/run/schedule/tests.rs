@@ -75,6 +75,12 @@ async fn a_suite_can_return_a_slot_without_finishing_or_releasing_its_lock() {
     assert_eq!(steps[0]["threads"], 2);
     assert_eq!(steps[0]["reserved_mib"], 128);
     assert_eq!(steps[3]["ok"], true);
+    for step in &steps.as_array().unwrap()[..4] {
+        assert!(step["start_offset_us"].is_u64());
+        assert!(step.get("overlap_cpu_percent").is_none());
+    }
+    assert!(steps[3]["start_offset_us"].as_u64() >= steps[0]["start_offset_us"].as_u64());
+    assert!(steps[4].get("start_offset_us").is_none());
     assert_eq!(steps[4]["blocked_by"], "suite");
     assert_eq!(result["ok"], false);
 }
@@ -134,4 +140,76 @@ async fn independent_checks_overlap_without_taking_a_thread_from_the_next_build(
         .unwrap()
         .unwrap();
     assert_eq!(result["ok"], true);
+}
+
+#[test]
+fn only_ready_work_can_use_a_fresh_one_shot_grant() {
+    use super::idle::{Grant, Waiting};
+    let plan: Plan = serde_json::from_value(json!({"parallelism":3,"steps":[
+        {"id":"running","argv":["a"],"memory_mib":40},
+        {"id":"failed","argv":["b"],"memory_mib":40},
+        {"id":"blocked","argv":["c"],"memory_mib":40},
+        {"id":"later","argv":["d"],"memory_mib":40},
+        {"id":"first","argv":["e"],"memory_mib":40},
+        {"id":"second","argv":["f"],"memory_mib":40}
+    ]}))
+    .unwrap();
+    let budget = Budget {
+        cpu_millicores: 1000,
+        command_parallelism: 1,
+        hinted_parallelism: 4,
+        task_slots: Some(10),
+        io_pressure_10s: 0.,
+        memory_pressure_10s: 0.,
+        ..two_slots()
+    };
+    let mut pool = super::Pool::new(&plan, budget).unwrap();
+    pool.active.push(0);
+    let mut started = [true, true, false, false, false, false];
+    let mut pending = Vec::new();
+    let mut waiting = Waiting {
+        targets: &vec![Target::command(); 6],
+        order: &[0, 1, 2, 3, 4, 5],
+        deps: &[vec![], vec![], vec![1], vec![0], vec![], vec![]],
+        results: &[json!(null), json!({"ok":false})],
+        deadline: std::time::Instant::now() + Duration::from_secs(30),
+    };
+    assert_eq!(waiting.watch(&pool, &started), Some(1000));
+    // The sample becomes stale if the quota changes before admission.
+    let offer = Some(Grant {
+        quota: 1000,
+        count: 1,
+        percent: 9,
+    });
+    pool.refresh(Budget {
+        cpu_millicores: 500,
+        ..budget
+    });
+    assert_eq!(
+        waiting.apply(offer, &mut pool, &mut started, &mut pending),
+        None
+    );
+    pool.refresh(budget);
+    assert_eq!(
+        waiting.apply(offer, &mut pool, &mut started, &mut pending),
+        Some(9)
+    );
+    assert_eq!(pending, [4]);
+    assert_eq!(pool.active, [0, 4]);
+    assert_eq!(
+        waiting.apply(offer, &mut pool, &mut started, &mut pending),
+        None
+    );
+    pending.clear();
+    assert_eq!(
+        waiting.apply(None, &mut pool, &mut started, &mut pending),
+        None
+    );
+    waiting.deadline = std::time::Instant::now();
+    assert_eq!(waiting.watch(&pool, &started), None);
+    assert_eq!(
+        waiting.apply(offer, &mut pool, &mut started, &mut pending),
+        None
+    );
+    assert_eq!(pool.active, [0, 4]);
 }

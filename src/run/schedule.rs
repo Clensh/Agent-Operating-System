@@ -13,6 +13,8 @@ use std::{
     time::{Duration, Instant},
 };
 
+mod idle;
+
 #[cfg(test)]
 mod tests;
 
@@ -71,9 +73,12 @@ impl<'a> Scheduler<'a> {
         let mut started = vec![false; out.len()];
         let mut running = FuturesUnordered::new();
         let mut peak = 0;
+        let mut grant = None;
         let mut pending = Vec::with_capacity(pool.limit);
         loop {
-            if last_sample.elapsed() >= Duration::from_millis(100) && started.contains(&false) {
+            if grant.is_some()
+                || (last_sample.elapsed() >= Duration::from_millis(100) && started.contains(&false))
+            {
                 pool.refresh(sample());
                 last_sample = Instant::now();
             }
@@ -110,8 +115,17 @@ impl<'a> Scheduler<'a> {
                 started[i] = true;
             }
             pool.distribute(&pending, &threads.targets);
+            let waiting = idle::Waiting {
+                targets: &threads.targets,
+                order: &order,
+                deps: &deps,
+                results: &out,
+                deadline,
+            };
+            let overlap = waiting.apply(grant.take(), &mut pool, &mut started, &mut pending);
             for i in pending.drain(..) {
-                let allocation = pool.allocation(i);
+                let mut allocation = pool.allocation(i);
+                allocation.overlap_cpu_percent = overlap;
                 let ci = !threads.targets.is_empty();
                 let future = start(i, deadline, allocation);
                 running.push(async move {
@@ -125,7 +139,11 @@ impl<'a> Scheduler<'a> {
                     }
                     page["id"] = json!(plan.steps[i].id);
                     page["threads"] = json!(allocation.threads);
+                    if let Some(percent) = allocation.overlap_cpu_percent {
+                        page["overlap_cpu_percent"] = json!(percent);
+                    }
                     if ci {
+                        page["start_offset_us"] = json!(start.duration_since(begin).as_micros());
                         page["reserved_mib"] = json!(allocation.memory_mib);
                     }
                     (i, page)
@@ -136,10 +154,11 @@ impl<'a> Scheduler<'a> {
                 break;
             }
             observe(&out, running.len());
-            // These futures run on this task. A suite can report unused slots
-            // during a poll without a timer, channel or extra wakeup. Drain
-            // them even when a different step finishes in the same poll.
-            let finished = poll_fn(|cx| {
+            let watch = waiting.watch(&pool, &started);
+            // A suite can report extra slots during a poll without a
+            // timer, channel or wakeup. Drain those reports even when
+            // another command finishes in the same poll.
+            let next = poll_fn(|cx| {
                 let next = running.poll_next_unpin(cx);
                 let mut changed = false;
                 while let Some((i, remaining)) = released() {
@@ -150,8 +169,9 @@ impl<'a> Scheduler<'a> {
                 } else {
                     next
                 }
-            })
-            .await;
+            });
+            let (finished, measured) = idle::wait(next, watch).await;
+            grant = measured;
             if let Some((index, page)) = finished {
                 pool.active.retain(|&i| i != index);
                 out[index] = page;
@@ -163,7 +183,7 @@ impl<'a> Scheduler<'a> {
         );
         Ok(
             json!({"ok":out.iter().all(|item|item["ok"]==true), "steps":out,
-        "parallelism":pool.limit,"peak_parallelism":peak,"elapsed_ms":begin.elapsed().as_millis()}),
+        "parallelism":pool.limit.max(peak),"peak_parallelism":peak,"elapsed_ms":begin.elapsed().as_millis()}),
         )
     }
 }

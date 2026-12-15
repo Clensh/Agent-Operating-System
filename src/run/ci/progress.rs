@@ -5,7 +5,10 @@ use super::{
     manifest::Pipeline,
     records,
 };
-use crate::system::{Paths, WorkerMeter, now};
+use crate::{
+    run::admission::Allocation,
+    system::{Paths, WorkerMeter, now},
+};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{
@@ -16,7 +19,10 @@ use std::{
 };
 
 const FILE: &str = "pipeline.json";
-const MAX_BYTES: u64 = 64 * 1024;
+// Long step and group IDs, per-group failures and timing fields can
+// exceed 64 KiB across a full 128-step graph. Keep logs bounded separately.
+const MAX_PROGRESS_BYTES: u64 = super::manifest::MAX_STEPS as u64 * 1024;
+const MAX_LOG_BYTES: u64 = 64 * 1024;
 
 #[derive(Serialize, Deserialize)]
 pub(crate) struct Snapshot {
@@ -87,12 +93,16 @@ struct Row {
     #[serde(skip_serializing_if = "Option::is_none")]
     started: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    start_offset_us: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    overlap_cpu_percent: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     threads: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     blocked_by: Option<String>,
 }
 
-fn row(name: &str, item: &Value, active: Option<(u64, u64)>) -> Row {
+fn row(name: &str, item: &Value, active: Option<(u64, Allocation)>) -> Row {
     let state = if item.is_null() {
         if active.is_some() {
             "running"
@@ -114,7 +124,13 @@ fn row(name: &str, item: &Value, active: Option<(u64, u64)>) -> Row {
         artifact: item["artifact"]["status"].as_str().map(str::to_owned),
         scratch: item["scratch"].as_str().map(str::to_owned),
         started: active.map(|(at, _)| at),
-        threads: active.map(|(_, n)| n).or_else(|| item["threads"].as_u64()),
+        start_offset_us: item["start_offset_us"].as_u64(),
+        overlap_cpu_percent: active
+            .and_then(|(_, a)| a.overlap_cpu_percent.map(u64::from))
+            .or_else(|| item["overlap_cpu_percent"].as_u64()),
+        threads: active
+            .map(|(_, a)| a.threads as u64)
+            .or_else(|| item["threads"].as_u64()),
         blocked_by: item["blocked_by"].as_str().map(str::to_owned),
     }
 }
@@ -124,7 +140,7 @@ pub(crate) struct Progress<'a> {
     id: &'a str,
     latest: RefCell<Option<Snapshot>>,
     changed: Cell<bool>,
-    started: RefCell<Vec<Option<(u64, u64)>>>,
+    started: RefCell<Vec<Option<(u64, Allocation)>>>,
     pub(super) log: Log,
     pub(crate) meter: Option<WorkerMeter>,
 }
@@ -142,12 +158,12 @@ impl<'a> Progress<'a> {
         }
     }
 
-    pub(super) fn start(&self, index: usize, threads: usize) {
+    pub(super) fn start(&self, index: usize, allocation: Allocation) {
         let mut starts = self.started.borrow_mut();
         if index >= starts.len() {
             starts.resize(index + 1, None);
         }
-        starts[index] = Some((now(), threads as u64));
+        starts[index] = Some((now(), allocation));
     }
 
     pub(super) fn observe(&self, pipeline: &Pipeline, out: &[Value]) {
@@ -252,28 +268,17 @@ impl Drop for Progress<'_> {
 }
 
 pub(crate) fn read(paths: &Paths) -> Option<Snapshot> {
-    records::read(&paths.run, FILE, MAX_BYTES).ok()
+    records::read(&paths.run, FILE, MAX_PROGRESS_BYTES).ok()
 }
 
 pub(crate) fn tail(paths: &Paths, id: &str) -> Option<Value> {
-    let tail: log::Tail = records::read(&paths.run, log::FILE, MAX_BYTES).ok()?;
+    let tail: log::Tail = records::read(&paths.run, log::FILE, MAX_LOG_BYTES).ok()?;
     if tail.id != id {
         return None;
     }
     serde_json::to_value(tail).ok()
 }
 
-#[test]
-fn the_slowest_group_keeps_peak_memory_when_detailed_rows_are_removed() {
-    let report = serde_json::json!({"steps":[{"id":"test","ok":true,"elapsed_ms":10,"suite":{
-        "groups":2,"finished":2,"passed":2,"peak_group_mib":90,
-        "slowest":{"id":"compile","elapsed_us":6200,"cpu_us":5130,"peak_rss_kib":2049},
-        "results":[{"id":"compile","stdout":"private"}]
-    }}]});
-    let view = Progress::finished(&report).unwrap();
-    let suite = &view[0]["suite"];
-    assert_eq!(suite["slowest"]["peak_rss_kib"], 2049);
-    assert_eq!(suite["peak_group_mib"], 90);
-    assert!(suite.get("results").is_none());
-    assert!(super::summary::summary(&report).contains("3 MiB peak RSS"));
-}
+#[cfg(test)]
+#[path = "progress_tests.rs"]
+mod tests;

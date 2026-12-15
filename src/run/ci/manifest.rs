@@ -204,7 +204,11 @@ impl Pipeline {
                 }
             }
             if !elastic {
-                target = Target::build(1);
+                target = if decl.prepare.is_none() && decl.suite.is_none() {
+                    Target::command()
+                } else {
+                    Target::build(1)
+                };
             }
             steps.push(step);
             recipes.push(Recipe {

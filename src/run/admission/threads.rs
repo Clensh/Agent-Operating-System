@@ -8,6 +8,7 @@ const COMPILER_MIB: u64 = 384;
 pub(in crate::run) struct Allocation {
     pub threads: usize,
     pub memory_mib: u64,
+    pub overlap_cpu_percent: Option<u32>,
 }
 
 #[derive(Default)]
@@ -19,6 +20,7 @@ pub(in crate::run) struct ThreadPlan {
 #[derive(Clone)]
 pub(in crate::run) struct Target {
     pub max: usize,
+    pub(super) command: bool,
     groups: Option<Groups>,
 }
 
@@ -37,12 +39,25 @@ enum Cost {
 
 impl Target {
     pub fn build(max: usize) -> Self {
-        Self { max, groups: None }
+        Self {
+            max,
+            command: false,
+            groups: None,
+        }
+    }
+
+    pub fn command() -> Self {
+        Self {
+            max: 1,
+            command: true,
+            groups: None,
+        }
     }
 
     pub fn suite(max: usize, paid_mib: u64, per_group_mib: u64, adaptive: bool) -> Self {
         Self {
             max,
+            command: false,
             groups: Some(Groups {
                 paid_mib,
                 cost: Cost::Same(per_group_mib),
@@ -73,6 +88,7 @@ impl Target {
             .collect();
         Self {
             max,
+            command: false,
             groups: Some(Groups {
                 paid_mib,
                 cost: Cost::Mixed(rows),
@@ -291,6 +307,7 @@ impl Pool<'_> {
         Allocation {
             threads: self.threads(i),
             memory_mib: self.cost(i).memory_mib,
+            overlap_cpu_percent: None,
         }
     }
 }

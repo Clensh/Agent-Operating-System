@@ -118,7 +118,8 @@ def report_steps(steps, previous):
             continue
         ms = step.get("elapsed_ms")
         elapsed = f"  {ms} ms" if type(ms) is int and state in ("passed", "failed") else ""
-        metrics = ""
+        percent = step.get("overlap_cpu_percent")
+        metrics = f" · overlap at {percent}% CPU" if type(percent) is int and 0 <= percent <= 100 else ""
         if state in ("passed", "failed") and type(suite.get("execution_ms")) is int:
             metrics = f" · {suite['execution_ms']} ms execution"
             if type(suite.get("reported_tests")) is int:
@@ -158,7 +159,7 @@ def follow(client, key, job, previous):
             sys.exit("Live updates unavailable. Open Jobs to follow this run.")
         revision = object()
         last_hold = None
-        while line := events.readline(128 * 1024):
+        while line := events.readline(256 * 1024):
             if not line.startswith(b"data:"):
                 continue
             sample = json.loads(line[5:])

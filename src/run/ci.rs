@@ -192,7 +192,7 @@ pub(crate) async fn run(root: &Path, paths: &Paths, options: Options<'_>) -> Res
             waiting_since,
             |index, deadline, allocation| {
                 if let Some(live) = observer {
-                    live.start(index, allocation.threads);
+                    live.start(index, allocation);
                 }
                 runner.step(index, deadline, allocation)
             },

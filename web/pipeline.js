@@ -18,7 +18,7 @@ export function preview(form, call) {
         `<li><span>Wave ${i+1}</span><b>${group.map(label).join(', ')}</b></li>`);
       body.innerHTML = `<ol class="ci-waves">${stages.join('')}</ol>
         <small>${plan.steps.length} ${plan.steps.length===1?'step':'steps'} · up to ${Math.max(...plan.waves.map(group=>group.length))} in a wave.
-        Ready steps can start as soon as their dependencies pass.</small>`;
+        Independent steps can start earlier when CPU time is available.</small>`;
     } catch {
       body.textContent = 'Preview unavailable. Check .aos/ci.json and available resources with aos ci plan.';
     }
@@ -98,6 +98,7 @@ export function showSteps(node, steps, elapsed) {
     const timing=step.elapsed_ms==null?'':elapsed(step);
     const running=step.state==='running' && step.started;
     const hint=step.blocked_by ? `Needs ${step.blocked_by}` : groupSummary(step,elapsed) || [
+      Number.isInteger(step.overlap_cpu_percent) && `Started at ${step.overlap_cpu_percent}% CPU use`,
       step.threads>1 && `${step.threads} threads`,
       step.scratch==='tmpfs' && 'RAM scratch'
     ].filter(Boolean).join(' · ');
