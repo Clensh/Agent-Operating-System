@@ -25,7 +25,15 @@ pub(super) fn order(pipeline: &Pipeline) -> Vec<usize> {
 /// check beside a large compile can strand a core when the check exits. Only
 /// defer a suffix of costed leaf checks with no CPU, dependency or lock claims.
 pub(super) fn threads(p: &Pipeline, order: &[usize]) -> ThreadPlan {
-    let targets = p.recipes.iter().map(|r| r.target.clone()).collect();
+    let targets = p
+        .recipes
+        .iter()
+        .map(|r| {
+            let mut target = r.target.clone();
+            target.expected_ms = r.estimate_ms.or(r.observed_ms);
+            target
+        })
+        .collect();
     let mut policy = ThreadPlan {
         targets,
         early: None,

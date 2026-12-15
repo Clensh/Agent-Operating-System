@@ -20,7 +20,32 @@ pub(super) struct Grant {
     pub percent: u32,
 }
 
+const MIN_WAIT_MS: u64 = 64;
+
+// A quiet window can end with every child waking at once. Widen only
+// after an extra command finishes using at most 10% of one CPU. Reset
+// the evidence when a phase drains.
+#[derive(Clone, Copy, Default)]
+pub(super) struct Evidence(bool);
+
+impl Evidence {
+    pub fn finish(&mut self, page: &Value, drained: bool) {
+        if drained {
+            self.0 = false;
+        } else if page["overlap_cpu_percent"].is_number()
+            && page["ok"] == true
+            && let (Some(ms), Some(us)) = (page["elapsed_ms"].as_u64(), page["cpu_us"].as_u64())
+            && ms >= MIN_WAIT_MS
+            && us > 0
+            && us <= ms.saturating_mul(100)
+        {
+            self.0 = true;
+        }
+    }
+}
+
 pub(super) struct Waiting<'a> {
+    pub evidence: Evidence,
     pub targets: &'a [Target],
     pub order: &'a [usize],
     pub deps: &'a [Vec<usize>],
@@ -29,6 +54,44 @@ pub(super) struct Waiting<'a> {
 }
 
 impl Waiting<'_> {
+    // Each extra step must still fit all the non-CPU reservations.
+    fn pick(&self, pool: &Pool<'_>, started: &[bool]) -> Option<(usize, usize)> {
+        let cpu = pool.idle_quota(self.targets)?;
+        let mut ready = self
+            .order
+            .iter()
+            .copied()
+            .filter(|&i| self.eligible(pool, started, i));
+        let width = cpu.div_ceil(1000);
+        if pool.active.len() <= width || self.evidence.0 {
+            return ready.next().map(|i| (cpu, i));
+        }
+        // Try one short check while the longer jobs wait. It must take at
+        // most half the shortest active estimate. A missing estimate gives
+        // a zero budget, so unknown commands keep the narrower limit.
+        if pool.active.len() != width + 1 {
+            return None;
+        }
+        let brief = pool
+            .active
+            .iter()
+            .map(|&i| self.targets[i].expected_ms.unwrap_or_default())
+            .min()?
+            / 2;
+        if brief < MIN_WAIT_MS {
+            return None;
+        }
+        ready
+            .filter_map(|i| {
+                self.targets[i]
+                    .expected_ms
+                    .filter(|t| (MIN_WAIT_MS..=brief).contains(t))
+                    .map(|t| (t, i))
+            })
+            .min_by_key(|&(t, _)| t)
+            .map(|(_, i)| (cpu, i))
+    }
+
     fn eligible(&self, pool: &Pool<'_>, started: &[bool], i: usize) -> bool {
         !started[i]
             && self.deps[i].iter().all(|&p| self.results[p]["ok"] == true)
@@ -36,10 +99,10 @@ impl Waiting<'_> {
     }
 
     pub fn watch(&self, pool: &Pool<'_>, started: &[bool]) -> Option<usize> {
-        let quota = pool.idle_quota(self.targets)?;
-        (Instant::now() < self.deadline
-            && self.order.iter().any(|&i| self.eligible(pool, started, i)))
-        .then_some(quota)
+        if Instant::now() >= self.deadline {
+            return None;
+        }
+        self.pick(pool, started).map(|(cpu, _)| cpu)
     }
 
     // Only the same active set at the same quota can spend a sample.
@@ -52,22 +115,16 @@ impl Waiting<'_> {
         pending: &mut Vec<usize>,
     ) -> Option<u32> {
         let grant = grant.filter(|_| pending.is_empty())?;
-        if pool.idle_quota(self.targets) != Some(grant.quota) {
-            return None;
-        }
-        for &i in self.order {
-            if !self.eligible(pool, started, i) {
-                continue;
-            }
-            if Instant::now() >= self.deadline {
+        while pending.len() < grant.count {
+            let Some((quota, i)) = self.pick(pool, started) else {
+                break;
+            };
+            if quota != grant.quota || Instant::now() >= self.deadline {
                 break;
             }
             started[i] = true;
             pool.active.push(i);
             pending.push(i);
-            if pending.len() == grant.count || pool.idle_quota(self.targets).is_none() {
-                break;
-            }
         }
         (!pending.is_empty()).then_some(grant.percent)
     }

@@ -21,6 +21,7 @@ pub(in crate::run) struct ThreadPlan {
 pub(in crate::run) struct Target {
     pub max: usize,
     pub(super) command: bool,
+    pub expected_ms: Option<u64>,
     groups: Option<Groups>,
 }
 
@@ -42,6 +43,7 @@ impl Target {
         Self {
             max,
             command: false,
+            expected_ms: None,
             groups: None,
         }
     }
@@ -50,6 +52,7 @@ impl Target {
         Self {
             max: 1,
             command: true,
+            expected_ms: None,
             groups: None,
         }
     }
@@ -58,6 +61,7 @@ impl Target {
         Self {
             max,
             command: false,
+            expected_ms: None,
             groups: Some(Groups {
                 paid_mib,
                 cost: Cost::Same(per_group_mib),
@@ -89,6 +93,7 @@ impl Target {
         Self {
             max,
             command: false,
+            expected_ms: None,
             groups: Some(Groups {
                 paid_mib,
                 cost: Cost::Mixed(rows),

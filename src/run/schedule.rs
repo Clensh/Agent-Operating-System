@@ -74,6 +74,7 @@ impl<'a> Scheduler<'a> {
         let mut running = FuturesUnordered::new();
         let mut peak = 0;
         let mut grant = None;
+        let mut evidence = idle::Evidence::default();
         let mut pending = Vec::with_capacity(pool.limit);
         loop {
             if grant.is_some()
@@ -116,6 +117,7 @@ impl<'a> Scheduler<'a> {
             }
             pool.distribute(&pending, &threads.targets);
             let waiting = idle::Waiting {
+                evidence,
                 targets: &threads.targets,
                 order: &order,
                 deps: &deps,
@@ -174,6 +176,7 @@ impl<'a> Scheduler<'a> {
             grant = measured;
             if let Some((index, page)) = finished {
                 pool.active.retain(|&i| i != index);
+                evidence.finish(&page, pool.active.is_empty());
                 out[index] = page;
             }
         }

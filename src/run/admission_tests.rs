@@ -364,3 +364,42 @@ fn idle_time_can_only_be_shared_by_unreserved_independent_commands() {
     pool.active[0] = 0;
     assert_eq!(pool.idle_quota(&[]), None);
 }
+
+#[test]
+fn repeated_waits_can_fill_a_small_host_without_unbounded_fanout() {
+    let count = 12;
+    let steps: Vec<_> = (0..count)
+        .map(|i| json!({"id":i.to_string(),"argv":["cmd"],"memory_mib":16}))
+        .collect();
+    let plan: Plan = serde_json::from_value(json!({"parallelism":count,"steps":steps})).unwrap();
+    let targets = vec![Target::command(); count];
+    for (cpu, max) in [
+        (249, 0),
+        (250, 4),
+        (500, 8),
+        (1000, 8),
+        (2000, 8),
+        (3000, 12),
+    ] {
+        let b = Budget {
+            cpu_millicores: cpu,
+            command_memory_mib: Some(1024),
+            task_slots: Some(100),
+            hinted_parallelism: 16,
+            memory_pressure_10s: 0.,
+            io_pressure_10s: 0.,
+            ..Budget::local()
+        };
+        let mut pool = Pool::new(&plan, b).unwrap();
+        for n in 0..=count {
+            assert_eq!(
+                pool.idle_quota(&targets).is_some(),
+                n >= (cpu / 1000).max(1) && n < max,
+                "{n} active at {cpu}m"
+            );
+            if n < count {
+                pool.active.push(n);
+            }
+        }
+    }
+}

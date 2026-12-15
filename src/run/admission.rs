@@ -250,7 +250,9 @@ impl<'a> Pool<'a> {
     pub fn idle_quota(&self, targets: &[Target]) -> Option<usize> {
         let cpu = self.capacity(false);
         let width = (self.capacity(true) / 1000).max(1);
-        let limit = if cpu < 1000 { 2 } else { width * 4 };
+        // Even confirmed waits can wake together. Keep the ceiling lower
+        // below half a core. The graph and live resource limits also apply.
+        let limit = if cpu < 500 { 4 } else { (width * 4).max(8) };
         (cpu >= 250
             && self.active.len() >= width
             && self.active.len() < limit.min(self.command_limit())
