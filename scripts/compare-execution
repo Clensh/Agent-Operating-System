@@ -29,13 +29,15 @@ def compare(root, options):
     manifest = project / ".aos/ci.json"
     manifest.parent.mkdir(parents=True)
     env = {**os.environ, "CI": "true"}
-    learn = options.workload == "go"
+    timers = options.workload == "go-timers"
+    learn = timers or options.workload == "go"
     split = options.workload == "go-split"
     go = learn or split
     readers = records.readers_for(options.workload)
     sibling = []
     if go:
-        group = go_mix.compile_groups(root, env, timers=learn)
+        group = go_mix.compile_groups(root, env, options.workload)
+        slots = group["suite"].get("max_parallelism", 2)
         if split:
             # Run the template package as a separate graph step. The suite
             # initially shares the CPUs, then keeps running after it exits.
@@ -43,6 +45,7 @@ def compare(root, options):
             sibling = [cases.pop(go_mix.PACKAGES.index("text/template"))]
         variants = {options.workload: group}
     else:
+        slots = 1
         subprocess.run(
             [
                 "cc",
@@ -73,7 +76,6 @@ def compare(root, options):
             versions["workspace-shared"] = options.binary
     samples = []
     reference = None
-    slots = 2 if go else 1
     # Only the timer mix needs a full execution to learn timings.
     for trial in range(-int(learn), options.trials):
         for name in reversed(variants) if trial % 2 else variants:
@@ -126,6 +128,12 @@ def compare(root, options):
                         raise RuntimeError("Go test identities changed")
                     reference = identity
                     details = {"paired": suite.get("paired", 0)}
+                    if timers:
+                        details["initial_threads"] = job["threads"]
+                        details["groups"] = {
+                            row["id"]: [row["elapsed_us"], row.get("cpu_us")]
+                            for row in suite["results"]
+                        }
                     if split:
                         details.update(
                             initial_threads=job["threads"],
@@ -160,7 +168,9 @@ def main():
     parser.add_argument("binary", nargs="?", type=executable, default="aos")
     parser.add_argument("--previous", type=executable)
     parser.add_argument(
-        "--workload", choices=["records", "readers", "mixed", "go", "go-split", "inputs"], required=True
+        "--workload",
+        choices=["records", "readers", "mixed", "go", "go-timers", "go-split", "inputs"],
+        required=True,
     )
     parser.add_argument("--trials", type=int, default=8)
     parser.add_argument(

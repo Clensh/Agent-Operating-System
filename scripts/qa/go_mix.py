@@ -26,7 +26,9 @@ TIMERS = [
 ]
 
 
-def compile_groups(root, env, timers=True):
+def compile_groups(root, env, workload):
+    timers = workload != "go-split"
+    packages = [] if workload == "go-timers" else PACKAGES
     env.update(
         GOMAXPROCS="1",
         CGO_ENABLED="0",
@@ -49,7 +51,7 @@ def compile_groups(root, env, timers=True):
             "-p=1",
             "-o",
             str(binaries) + "/",
-            *PACKAGES,
+            *packages,
             *(["time"] if timers else []),
         ],
         cwd=root,
@@ -78,9 +80,16 @@ def compile_groups(root, env, timers=True):
         return {"id": name, "argv": argv}
 
     (root / "logs").mkdir()
-    cases = [case(Path(pkg).name, pkg) for pkg in PACKAGES]
+    cases = [case(Path(pkg).name, pkg) for pkg in packages]
     if timers:
         cases += [case(name, "time", "^Test" + name + "$") for name in TIMERS]
+    if not packages:
+        return {
+            "id": "go",
+            "threads": "auto",
+            "memory_mib": 260,
+            "suite": {"case_memory_mib": 40, "max_parallelism": 4, "cases": cases},
+        }
     return {
         "id": "go",
         "memory_mib": 400,
@@ -97,6 +106,7 @@ def verify(root, cases):
         names = sorted(re.findall(r"^[ \t]*--- PASS: (\S+) ", text, re.MULTILINE))
         if (
             not names
+            or (case["id"] in TIMERS and "Test" + case["id"] not in names)
             or not text.endswith("PASS\n")
             or re.search(r"--- (SKIP|FAIL):", text)
         ):
