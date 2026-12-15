@@ -26,7 +26,13 @@ fn scan(mut left: &[u8], mut right: &[u8]) -> Option<usize> {
 // A fixed-size XOR reduction vectorizes without requiring aligned inputs.
 #[inline(always)]
 fn differ<const N: usize>(x: &[u8; N], y: &[u8; N]) -> bool {
-    x.iter().zip(y).fold(0_u8, |bits, (&a, &b)| bits | (a ^ b)) != 0
+    // Checked builds can use the compiler's array comparison directly.
+    // The freestanding release SDK has no libc to supply bcmp.
+    if cfg!(debug_assertions) {
+        x != y
+    } else {
+        x.iter().zip(y).fold(0_u8, |bits, (&a, &b)| bits | (a ^ b)) != 0
+    }
 }
 
 #[inline(always)]
