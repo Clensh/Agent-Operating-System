@@ -95,8 +95,10 @@ def compare(work, args):
         "suite": {"cases": commands, "case_memory_mib": 144},
     }
 
-    def write(scratch):
+    def write(scratch, spread=False):
         test = step | ({"scratch_mib": 64} if scratch else {})
+        if spread:
+            test["suite"] = step["suite"] | {"spread_cpus": True}
         config.write_text(json.dumps({"version": 1, "steps": [test]}))
 
     def ci(command, previous=False):
@@ -123,6 +125,8 @@ def compare(work, args):
     conventional = [case(group, logs, slots) for group in groups]
     reference = None
     samples = {k: [] for k in ("conventional", "fixed_pool", "adaptive", "scratch")}
+    if args.spread:
+        samples["spread_scratch"] = []
     if args.previous:
         samples.update(previous_adaptive=[], previous_scratch=[])
     variants = list(samples)
@@ -134,7 +138,7 @@ def compare(work, args):
         for name in order:
             for group in groups:
                 (logs / group["id"]).unlink(missing_ok=True)
-            write(name.endswith("scratch"))
+            write(name.endswith("scratch"), name == "spread_scratch")
             # Keep diagnostics outside the measured interval for every strategy.
             budget = ci("plan")["budget"]
             sample = {
@@ -165,6 +169,7 @@ def compare(work, args):
                     increases=suite["adaptive_increases"],
                     recoveries=suite.get("io_recoveries", 0),
                     learned=suite["learned"],
+                    cpu_hints=suite.get("cpu_hints", 0),
                     backend=job.get("scratch", "default"),
                 )
             sample.update(
@@ -203,6 +208,11 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("binary", nargs="?", type=executable, default="aos")
     parser.add_argument("--trials", type=int, default=8)
+    parser.add_argument(
+        "--spread",
+        action="store_true",
+        help="also try spreading single-threaded scratch groups across CPUs",
+    )
     parser.add_argument(
         "--previous",
         type=executable,

@@ -5,6 +5,7 @@ Start with `aos ci run` in a trusted checkout. Find the longest step and compare
 | What takes time | What to try | How to check it |
 | --- | --- | --- |
 | Independent binaries waiting behind each other | Put them in a `suite` | Compare time to the last result with a fixed worker pool. |
+| Single-threaded groups slow down when they run together | Compare [CPU placement](#spread-independent-groups-across-cpus) with ordinary scheduling | Keep the group limit fixed. Compare CPU, elapsed time and the longest group. |
 | A slow setup repeated by every integration test | Build one fresh fixture and give writers private copies | Include fixture creation, copying and cleanup in wall time. |
 | Several programs read the same large file | Set `fixture_access` to `read_only` for those groups, or `suite.fixture.read_only` for the whole suite | Check `shared`, `copies` and whole-run CPU time. |
 | Temporary files and database syncs | Opt into `scratch_mib` for disposable data | Check the actual backend and run persistence tests on real storage. |
@@ -80,6 +81,14 @@ A busy process can spend most of its time paused under a small quota. Before lea
 Graph, memory, process and suite limits always apply. `--fresh` ignores history. An explicit thread count or `adaptive: false` disables extra concurrency.
 
 The JSON result includes `suite.discovery_ms`, `execution_ms`, `peak_parallelism`, `adaptive_increases`, `paired`, `io_recoveries`, `slowest`, `first_failure` and a `results` array in declaration order. Group `elapsed_us` includes process time, private copies and teardown. Summing overlapping durations overstates wall time. `--summary` prints the major intervals. For a queued job, **Jobs** shows running groups, elapsed time, available worker metrics and a bounded private log. Running output is transient. Final diagnostics give failed groups priority. If a group fails, the console and Mac client show the first failure observed even while other groups are running. The shared progress feed carries the group ID. Command output is available separately in the selected job.
+
+### Spread independent groups across CPUs
+
+Try `"spread_cpus": true` **inside the suite** for single-threaded groups. On Linux, Agent OS can ask the kernel to [restrict a child to one allowed logical CPU](https://man7.org/linux/man-pages/man2/sched_setaffinity.2.html) before the program runs. This works with native runners and arbitrary commands. Descendants inherit that restriction, so a tool can see fewer processors. Keep the default for internally parallel groups, tools that adjust their own CPU masks and tests of machine topology.
+
+Suites that opt in share a pool within one pipeline. Each group gets a different available CPU while it runs, including across successive commands. Extra groups start with their usual mask. A single allowed CPU, an unsupported platform, a missing mask or a denied request leaves ordinary placement in effect. The worker, discovery command, fixture creation and other steps keep their original masks. This does not grant exclusive use of hardware or change CPU, concurrency or memory limits.
+
+`suite.cpu_hints` counts groups assigned a preference, even if a command fails to start or the kernel rejects it. A smaller mask can reduce migration or leave a group waiting behind other work. Compare repeated runs with the same storage, group count and CPU allocation. Use `scripts/benchmark-suite ./target/release/aos --spread --trials 12` to include a second scratch run with CPU placement enabled.
 
 ### Commands with heavy output
 

@@ -8,6 +8,7 @@ mod slots;
 mod spec;
 
 use super::{
+    affinity,
     execute::{self, Runner},
     scratch::Scratch,
 };
@@ -35,6 +36,7 @@ use tokio::process::Command;
 
 pub(super) struct Execution<'r, 'a> {
     pub runner: &'r Runner<'a>,
+    pub cpus: Option<&'r affinity::Pool>,
     pub index: usize,
     pub dir: &'r Path,
     pub deadline: Instant,
@@ -84,6 +86,7 @@ impl Execution<'_, '_> {
         case: &Case,
         scratch: Option<&Scratch<'_>>,
         seed: Option<&Seed<'_>>,
+        hint: Option<&affinity::Hint<'_>>,
     ) -> Result<command::Output> {
         let dir = under(self.dir, case.cwd.as_deref())?;
         let commands = if let Some(task) = case.runner {
@@ -113,6 +116,9 @@ impl Execution<'_, '_> {
             deadline,
             1,
             |cmd| {
+                if let Some(hint) = hint {
+                    hint.apply(cmd);
+                }
                 if let Some(file) = &file {
                     cmd.env("AOS_FIXTURE", file.path());
                 } else if seed.is_some() {
@@ -217,7 +223,11 @@ impl Execution<'_, '_> {
                 std::mem::take(&mut outcomes.waits),
             );
         }
+        let hints = outcomes.cpu_hints;
         let mut page = outcomes.finish(&cases, setup, elapsed, lanes.increases, learned);
+        if suite.spread_cpus {
+            page["suite"]["cpu_hints"] = json!(hints);
+        }
         page["suite"]["io_recoveries"] = json!(lanes.recoveries);
         page["suite"]["paired"] = json!(ready.paired);
         if let Some(fixture) = fixture {
@@ -270,10 +280,14 @@ impl Execution<'_, '_> {
                         break;
                     }
                     let ticket = ready.take(active.len()).context("no eligible test group")?;
+                    let hint = self.cpus.and_then(affinity::Pool::take);
+                    results.cpu_hints += usize::from(hint.is_some());
                     active.push(async move {
                         let meter = guard.then(crate::system::CpuSample::start).flatten();
                         let start = Instant::now();
-                        let result = self.one(&cases[ticket.index], scratch, seed).await;
+                        let result = self
+                            .one(&cases[ticket.index], scratch, seed, hint.as_ref())
+                            .await;
                         (ticket, start.elapsed(), result, meter)
                     });
                 }

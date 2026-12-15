@@ -19,6 +19,7 @@ pub(super) struct Runner<'a> {
     pub builds: Option<&'a Builds>,
     pub observer: Option<&'a Progress<'a>>,
     pub scratch: scratch::Pool,
+    pub cpus: super::affinity::Pool,
     pub commands: tokio::sync::Semaphore,
     pub history: Option<&'a super::history::History>,
     pub case_count: std::cell::Cell<usize>,
@@ -56,6 +57,7 @@ impl Runner<'_> {
         if let Some(suite) = &pipeline.recipes[i].suite {
             let group = super::suite::Execution {
                 runner: self,
+                cpus: suite.spread_cpus.then_some(&self.cpus),
                 index: i,
                 dir: &dir,
                 deadline,

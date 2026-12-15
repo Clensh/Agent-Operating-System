@@ -39,6 +39,7 @@ pub(super) struct Outcomes {
     bad_log: String,
     clipped: bool,
     pub peak: usize,
+    pub cpu_hints: usize,
 }
 
 fn append(log: &mut String, text: &str) -> bool {
@@ -65,6 +66,7 @@ impl Outcomes {
             bad_log: String::new(),
             clipped: false,
             peak: 0,
+            cpu_hints: 0,
         }
     }
 

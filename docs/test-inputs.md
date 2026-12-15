@@ -44,7 +44,7 @@ class DamagedZip(unittest.TestCase):
 
 On Linux the corresponding [`mmap` operation](https://man7.org/linux/man-pages/man2/mmap.2.html) uses a read-only descriptor, `PROT_READ | PROT_WRITE` and `MAP_PRIVATE`. Use the real file length, handle failures, and unmap only after the last user has closed the image. Never truncate or replace the backing object while a mapping is active. Avoid shared writable mappings. The worker’s filesystem watches cannot validate every memory-mapped change.
 
-For a fixed-size SQLite test database, [`sqlite3_deserialize`](https://www.sqlite.org/c3ref/deserialize.html) can use a caller-owned view. Use a completed, non-WAL image, flags zero and equal image and buffer sizes. Check return values and close the database before releasing the view. Leave growth and persistence tests on ordinary databases.
+For a fixed-size SQLite test database, [`sqlite3_deserialize`](https://www.sqlite.org/c3ref/deserialize.html) can use a caller-owned view. Use only a trusted, valid, complete non-WAL image with flags zero and equal image and buffer sizes. Keep malformed database tests out of this example. SQLite may read beyond the end of a corrupt image and requires extra readable space for that case. Check return values and close the database before releasing the view. Leave growth and persistence tests on ordinary databases.
 
 ## Restore a small set of changes
 

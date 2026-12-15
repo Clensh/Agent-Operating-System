@@ -21,6 +21,8 @@ pub(in crate::run::ci) struct Suite {
     pub(super) case_memory_mib: u64,
     pub(in crate::run::ci) max_parallelism: Option<usize>,
     pub(super) adaptive: Option<bool>,
+    #[serde(default)]
+    pub(in crate::run::ci) spread_cpus: bool,
     pub(super) fixture: Option<Fixture>,
 }
 
@@ -128,6 +130,9 @@ impl Suite {
             "cases":self.len(),"dynamic":self.cases.is_none(),
             "fixture":self.fixture.is_some(),"read_only":self.fixture.as_ref().is_some_and(|f|f.read_only)
         });
+        if self.spread_cpus {
+            plan["spread_cpus"] = json!(true);
+        }
         if let (Some(fixture), Some(cases)) = (&self.fixture, &self.cases) {
             let (readers, writers, checks) = fixture.counts(cases);
             plan["stdout_checks"] = json!(checks);

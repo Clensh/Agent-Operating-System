@@ -1,5 +1,6 @@
 //! The CI executor is shared by the terminal and durable worker. Planning
 //! is a separate read-only entry point with no switch that can start a task.
+mod affinity;
 mod cache;
 mod execute;
 mod history;
@@ -169,6 +170,7 @@ pub(crate) async fn run(root: &Path, paths: &Paths, options: Options<'_>) -> Res
         builds: builds.as_ref(),
         observer,
         scratch: scratch::Pool::default(),
+        cpus: affinity::Pool::default(),
         commands: tokio::sync::Semaphore::new(
             pipeline.plan.parallelism.unwrap_or(manifest::MAX_LANES),
         ),

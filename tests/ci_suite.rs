@@ -166,3 +166,75 @@ fn native_groups_honor_nested_directories_and_empty_suite_checks() {
     invoke(root, &["run"], false);
     assert!(!services.join("shell/ran").exists());
 }
+
+#[test]
+fn spreading_groups_is_explicit_and_never_changes_the_parent_mask() {
+    let owner = tempfile::tempdir().unwrap();
+    let root = owner.path();
+    // Read the mask from the program itself. A plan or a counter cannot
+    // show whether the command started on the requested CPU.
+    let probe = if cfg!(target_os = "linux") {
+        "awk '/^Cpus_allowed_list:/{print $2}' /proc/self/status > mask"
+    } else {
+        "printf ordinary > mask"
+    };
+    let mut recipe = json!({"version":1,"steps":[{"id":"local","suite":{
+        "case_memory_mib":16,"cases":[{"id":"probe","argv":["sh","-c",probe]}]
+    }},{"id":"after","after":["local"],"argv":["sh","-c",probe.replace("> mask","> inherited")]}]});
+    let mask = || {
+        fs::read_to_string(root.join("mask"))
+            .unwrap()
+            .trim()
+            .to_owned()
+    };
+    write(root, recipe.clone());
+    invoke(root, &["run"], true);
+    let inherited = mask();
+    assert!(!inherited.is_empty());
+    recipe["steps"][0]["suite"]["spread_cpus"] = json!(true);
+    fs::remove_file(root.join("inherited")).unwrap();
+    write(root, recipe.clone());
+    let preview = invoke(root, &["plan"], true);
+    assert_eq!(preview["steps"][0]["suite"]["spread_cpus"], true);
+    let page = invoke(root, &["run"], true);
+    assert_eq!(
+        fs::read_to_string(root.join("inherited")).unwrap().trim(),
+        inherited
+    );
+    let attempts = &page["steps"][0]["suite"]["cpu_hints"];
+    #[cfg(target_os = "linux")]
+    let allowed = rustix::thread::sched_getaffinity(None)
+        .ok()
+        .filter(|set| set.count() > 1);
+    #[cfg(not(target_os = "linux"))]
+    let allowed: Option<()> = None;
+    assert_eq!(attempts, usize::from(allowed.is_some()));
+    if allowed.is_none() {
+        assert_eq!(mask(), inherited);
+    }
+    #[cfg(target_os = "linux")]
+    if let Some(allowed) = allowed {
+        let observed = mask();
+        if observed == inherited {
+            // A sandbox may permit reading masks but deny narrowing them.
+            // Check in a disposable thread so no other test inherits it.
+            assert!(
+                std::thread::spawn(move || {
+                    use rustix::thread::{CpuSet, sched_setaffinity};
+                    let id = (0..CpuSet::MAX_CPU).find(|&n| allowed.is_set(n)).unwrap();
+                    let mut one = CpuSet::new();
+                    one.set(id);
+                    sched_setaffinity(None, &one).is_err()
+                })
+                .join()
+                .unwrap(),
+                "the request was silently ignored on a capable host"
+            );
+        } else {
+            assert!(allowed.is_set(observed.parse().unwrap()));
+        }
+    }
+    recipe["steps"][0]["suite"]["spread_cpus"] = json!("true");
+    write(root, recipe);
+    invoke(root, &["plan"], false);
+}
