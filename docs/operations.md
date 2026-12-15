@@ -157,6 +157,10 @@ For an emergency boot without Agent OS, use the provider console to select `syst
 
 `/home/agent` is a Btrfs subvolume in a bounded 12 GiB sparse image under `/var/lib/agent-os-host`. This keeps local project data compressed and limits growth. Monitor **both** free-space values on System. SQLite job records live at `/var/lib/agent-os`. The worker retains the last 200 results with bounded output and keeps request IDs to prevent duplicate work. Releases live under `/opt/agent-os/releases`. The updater retains the active release, rollback release and in-use slots.
 
+The updater checks for 3 GiB free on the host, release and update filesystems before and after staging a newer verified release. Deleting files inside the sparse image can leave its host allocation high. When the reserve is low on the image's filesystem, the updater can [discard unused extents](https://man7.org/linux/man-pages/man8/fstrim.8.html) of at least 1 MiB. It verifies the original root-owned 12 GiB image, the exact [mount](https://man7.org/linux/man-pages/man8/findmnt.8.html) and the [loop device's backing file](https://www.kernel.org/doc/Documentation/ABI/testing/sysfs-block-loop). A different layout, including an expanded image, is ineligible.
+
+The updater records the attempt before running the operation, limits it to 15 seconds and waits at least 24 hours before another attempt. The update still requires the measured free space to recover. It never removes project files, snapshots or caches to reach that threshold.
+
 At a project root, run `aos storage` to count common build outputs. Try `aos storage . target` to narrow a partial Rust scan. The result includes logical size and allocated blocks. Snapshots and shared extents can retain those blocks after deletion. The tool leaves all data in place.
 
 To grow the initial workspace, back it up first. Check the physical filesystem, loop device and mount with `df -h / /home/agent`, `findmnt /home/agent` and `sudo btrfs filesystem usage /home/agent`. Never shrink or replace the live image. A snapshot on this disk cannot protect against loss of the VPS.

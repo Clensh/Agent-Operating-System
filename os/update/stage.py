@@ -11,15 +11,21 @@ from pathlib import Path
 
 import artifact
 import channel
+import reserve
 import slots
 import toolchain
 from common import CURRENT, DATA, PENDING, RELEASES, load, report, save, sync_dir
 
 LEDGER = DATA / "highest.json"
+MIN_FREE = 3 << 30
 
 
 def space() -> None:
-    if min(shutil.disk_usage(path).free for path in ["/", RELEASES, DATA]) < 3 * 1024**3:
+    def short() -> list[Path]:
+        return [p for p in (Path("/"), RELEASES, DATA) if shutil.disk_usage(p).free < MIN_FREE]
+
+    low = short()
+    if low and (not reserve.reclaim(low, DATA / "last-reclaim.json") or short()):
         raise OSError("insufficient free disk reserve")
 
 
