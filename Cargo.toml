@@ -6,6 +6,10 @@ rust-version = "1.91"
 default-run = "aos"
 publish = false
 
+# The JSON C entry points are built only for the optional shared library.
+[features]
+json-sdk = []
+
 [dependencies]
 anyhow = "1"
 axum = { version = "0.8", features = ["ws"] }

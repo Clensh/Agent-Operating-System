@@ -165,7 +165,7 @@ impl Execution<'_, '_> {
         let scratch = self.runner.scratch.open(recipe.scratch_mib)?;
         let setup = began.elapsed();
         let seed = if let Some(spec) = &suite.fixture {
-            Some(Seed::prepare(self, spec, &cases, scratch.as_ref(), budget.records).await?)
+            Some(Seed::prepare(self, spec, &cases, scratch.as_ref(), budget.index).await?)
         } else {
             None
         };

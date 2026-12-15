@@ -107,35 +107,45 @@ def verify(binary, limits, tmp):
     assert not serial["learned"] and serial["peak_parallelism"] == 1
     assert (tmp / "trace").read_text().splitlines() == ["run"] * 4
     stats["suite"] = {"peak": warm["peak_parallelism"], "paired": warm["paired"]}
-    # A pre-existing input needs no setup command. Two streams fit in the
-    # declared 51 MiB including the index and both private counter sets.
-    (tmp / "gold").write_bytes(b"x\0xx\0x\0")
-    (tmp / "names").write_bytes(b"x\0x\0xx\0")
-    check = {
-        "id": "records",
-        "memory_mib": 51,
-        "suite": {
-            "fixture": {"path": "gold", "max_mib": 1},
-            "adaptive": False,
-            "case_memory_mib": 8,
-            "cases": [
-                {"id": name, "argv": ["cat", name], "fixture_access": "expect_nul"}
-                for name in ("gold", "names")
-            ],
-        },
-    }
-    manifest.write_text(json.dumps({"version": 1, "steps": [check]}))
-    planned = call("ci plan")
-    assert planned["memory_plan_mib"]["records"] == 51
-    slots = planned["budget"]["task_slots"]
-    parallel = planned["budget"]["command_parallelism"]
-    want = min(2, parallel, 2 if slots is None else slots)
-    assert planned["thread_plan"]["records"] == want
-    run = call("ci run --fresh")["steps"][0]
-    assert run["reserved_mib"] == 51
-    assert run["suite"]["passed"] == 2 and run["suite"]["fixture"]["copies"] == 0
-    assert all(r["stdout_check"]["records"]["matched"] == 3 for r in run["suite"]["results"])
-    stats["records"] = {"reserved_mib": run["reserved_mib"], "threads": run["threads"]}
+
+    # Two groups must fit in the planned memory, even on a single CPU.
+    def verify_index(step_id, mode, mib, reference, output):
+        (tmp / "gold").write_bytes(reference)
+        (tmp / "names").write_bytes(output)
+        check = {
+            "id": step_id,
+            "memory_mib": mib,
+            "suite": {
+                "fixture": {"path": "gold", "max_mib": 1},
+                "adaptive": False,
+                "case_memory_mib": 8,
+                "cases": [
+                    {"id": name, "argv": ["cat", name], "fixture_access": mode}
+                    for name in ("gold", "names")
+                ],
+            },
+        }
+        manifest.write_text(json.dumps({"version": 1, "steps": [check]}))
+        planned = call("ci plan")
+        assert planned["memory_plan_mib"][step_id] == mib
+        slots = planned["budget"]["task_slots"]
+        parallel = planned["budget"]["command_parallelism"]
+        want = min(2, parallel, 2 if slots is None else slots)
+        assert planned["thread_plan"][step_id] == want
+        run = call("ci run --fresh")["steps"][0]
+        assert run["reserved_mib"] == mib
+        assert run["suite"]["passed"] == 2 and run["suite"]["fixture"]["copies"] == 0
+        stats[step_id] = {"reserved_mib": run["reserved_mib"], "threads": run["threads"]}
+        return run["suite"]
+
+    records = verify_index("records", "expect_nul", 51, b"x\0xx\0x\0", b"x\0x\0xx\0")
+    assert all(r["stdout_check"]["records"]["matched"] == 3 for r in records["results"])
+    # The 1 MiB JSON fixture needs a 22 MiB index and two (8 + 8) MiB groups.
+    doc = verify_index(
+        "document", "expect_json", 54, b'{"a":1,"b":[true]}', b'{ "b": [true], "a":1 }'
+    )
+    assert doc["fixture"]["json_index"]["values"] == 4
+    assert all(r["stdout_check"]["first_difference"] is None for r in doc["results"])
     # A bad last reservation must fail before even the first command runs.
     invalid = {
         "steps": [

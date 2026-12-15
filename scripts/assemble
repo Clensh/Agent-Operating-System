@@ -8,6 +8,7 @@ if [[ -n $(git status --porcelain -- Cargo.toml Cargo.lock .cargo src scripts os
     exit 1
 fi
 ./scripts/build-linux
+./scripts/build-linux --json-sdk --target-dir target
 dest=.build/release
 rm -rf -- "$dest"
 mkdir -p "$dest/bin" "$dest/os/host" "$dest/web"
@@ -17,6 +18,8 @@ done
 git archive --format=tar HEAD -- os/runtime os/native os/update os/trust \
     os/host/create-volume os/host/volume.mount os/providers.json web | tar -xf - -C "$dest"
 ./scripts/build-bytes "$dest/os/runtime/ci"
+install -m 0644 target/x86_64-unknown-linux-gnu/release/libagent_os.so \
+    "$dest/os/runtime/ci/libaos_json.so.1"
 chmod -R u+rwX,go+rX,go-w "$dest"
 git rev-parse HEAD >.build/release.commit
 du -sh "$dest"

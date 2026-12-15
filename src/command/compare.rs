@@ -1,13 +1,50 @@
 //! Compare binary stdout to the pinned reference, independently of the log
 //! limit. Stderr still goes to the ordinary live log. Never publish payloads.
-use super::{bytes, records};
+use super::{bytes, document, records};
 use serde::Serialize;
-use std::{fs::File, io, os::unix::fs::FileExt, sync::Arc};
+use std::{fs::File, io, os::unix::fs::FileExt, sync::Arc, time::Instant};
 use tokio::io::{AsyncRead, AsyncReadExt};
 
+// The document parser runs after EOF. Keep it outside the short post-exit
+// timeout for abandoned pipes, while enforcing the original case deadline.
+pub(super) enum Receipt {
+    Ready(Comparison),
+    Document(Arc<document::Plan>, Vec<u8>),
+}
+
+impl Receipt {
+    pub(super) async fn finish(self, deadline: Instant) -> io::Result<Option<Comparison>> {
+        match self {
+            Self::Ready(result) => Ok(Some(result)),
+            Self::Document(_, _) if Instant::now() >= deadline => Ok(None),
+            // Join even on expiry so a new case cannot reuse the memory
+            // reservation while this check still owns its output buffer.
+            Self::Document(plan, data) => {
+                tokio::task::spawn_blocking(move || plan.check(&data, deadline))
+                    .await
+                    .map_err(io::Error::other)
+            }
+        }
+    }
+}
+
+pub(super) fn reference(file: &File, bytes: u64, deadline: Instant) -> anyhow::Result<Vec<u8>> {
+    let size = u32::try_from(bytes)? as usize;
+    let mut text = Vec::new();
+    text.try_reserve_exact(size)?;
+    text.resize(size, 0);
+    for (i, buf) in text.chunks_mut(1 << 20).enumerate() {
+        anyhow::ensure!(Instant::now() < deadline, "reference read timed out");
+        file.read_exact_at(buf, (i as u64) << 20)?;
+    }
+    Ok(text)
+}
+
+#[derive(Clone)]
 pub(crate) enum Expected {
     Bytes { file: Arc<File>, bytes: u64 },
     Records(Arc<records::Index>),
+    Document(Arc<document::Plan>),
 }
 
 #[derive(Serialize)]
@@ -24,7 +61,7 @@ impl Expected {
         Self::Bytes { file, bytes }
     }
 
-    pub(super) async fn check(self, pipe: tokio::process::ChildStdout) -> io::Result<Comparison> {
+    pub(super) async fn check(self, pipe: tokio::process::ChildStdout) -> io::Result<Receipt> {
         match self {
             Self::Bytes { file, bytes } => {
                 // A short burst can fit in one ring, while a longer export
@@ -33,15 +70,16 @@ impl Expected {
                 if bytes > 64 << 10 {
                     super::pipe::enlarge(&pipe, bytes.min(512 << 10) as usize);
                 }
-                exact(file, bytes, pipe).await
+                exact(file, bytes, pipe).await.map(Receipt::Ready)
             }
             Self::Records(index) => {
                 #[cfg(target_os = "linux")]
                 if index.len() >= 4 << 20 {
                     super::pipe::enlarge(&pipe, 256 << 10);
                 }
-                index.check(pipe).await
+                index.check(pipe).await.map(Receipt::Ready)
             }
+            Self::Document(plan) => plan.collect(pipe).await,
         }
     }
 }

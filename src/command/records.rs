@@ -4,7 +4,7 @@ mod stream;
 use anyhow::{Result, ensure};
 use memchr::memchr_iter;
 use serde::Serialize;
-use std::{fs::File, hash::BuildHasher, os::unix::fs::FileExt, time::Instant};
+use std::{fs::File, hash::BuildHasher, time::Instant};
 
 const MAX_COUNT: usize = 1 << 20;
 // Id 0 is vacant. The high 11 bits store a hash tag, saving a random
@@ -98,13 +98,7 @@ impl Index {
         separator: Separator,
         deadline: Instant,
     ) -> Result<Self> {
-        let size = u32::try_from(bytes)? as usize;
-        let mut text = reserved(size)?;
-        text.resize(size, 0);
-        for (i, buf) in text.chunks_mut(1 << 20).enumerate() {
-            ensure!(Instant::now() < deadline, "record setup timed out");
-            file.read_exact_at(buf, (i as u64) << 20)?;
-        }
+        let text = super::compare::reference(file, bytes, deadline)?;
         let delimiter = separator.byte();
         ensure!(
             text.last() == Some(&delimiter),

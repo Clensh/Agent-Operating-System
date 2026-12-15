@@ -1,7 +1,9 @@
-//! The reference is shared by the suite. Only the remaining counts and
-//! pipe buffers belong to each output comparison.
+//! Charge the reference and index once, plus private memory for each stream.
 use super::{Case, provided, valid_argv};
-use crate::command::records::{self, Separator};
+use crate::command::{
+    document,
+    records::{self, Separator},
+};
 use anyhow::{Result, ensure};
 use serde::{Deserialize, Serialize};
 
@@ -27,7 +29,29 @@ pub(in crate::run::ci::suite) enum Access {
     ExpectStdout,
     ExpectLines,
     ExpectNul,
+    ExpectJson,
     None,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+pub(in crate::run::ci::suite) enum IndexKind {
+    Records(Separator),
+    Json,
+}
+
+impl Access {
+    pub fn index(self) -> Option<IndexKind> {
+        match self {
+            Self::ExpectLines => Some(IndexKind::Records(Separator::Lf)),
+            Self::ExpectNul => Some(IndexKind::Records(Separator::Nul)),
+            Self::ExpectJson => Some(IndexKind::Json),
+            _ => None,
+        }
+    }
+
+    pub fn compares(self) -> bool {
+        self == Self::ExpectStdout || self.index().is_some()
+    }
 }
 
 impl Fixture {
@@ -58,8 +82,8 @@ impl Fixture {
             match self.access(case) {
                 Access::ReadOnly => readers += 1,
                 Access::Private => writers += 1,
-                Access::ExpectStdout | Access::ExpectLines | Access::ExpectNul => checks += 1,
-                Access::None => (),
+                access if access.compares() => checks += 1,
+                _ => (),
             }
         }
         (readers, writers, checks)
@@ -73,30 +97,28 @@ impl Fixture {
         })
     }
 
-    pub(super) fn record_check(&self, cases: &[Case]) -> Result<Option<RecordCheck>> {
-        let mut separator = None;
-        for case in cases {
-            let next = match self.access(case) {
-                Access::ExpectLines => Separator::Lf,
-                Access::ExpectNul => Separator::Nul,
-                _ => continue,
-            };
+    pub(super) fn index(&self, cases: &[Case]) -> Result<Option<IndexKind>> {
+        let mut kind = None;
+        for next in cases.iter().filter_map(|c| self.access(c).index()) {
             ensure!(
-                separator.replace(next).is_none_or(|old| old == next),
-                "one fixture cannot mix LF and NUL record separators"
+                kind.replace(next).is_none_or(|old| old == next),
+                "one fixture cannot mix LF, NUL and JSON indexes"
             );
         }
-        Ok(separator.map(|separator| RecordCheck {
-            separator,
-            shared_mib: self.max_mib + records::TABLE_MIB,
-            stream_mib: records::STREAM_MIB,
-        }))
+        ensure!(
+            kind != Some(IndexKind::Json) || self.max_mib <= document::MAX_MIB,
+            "expect_json requires max_mib at most {}",
+            document::MAX_MIB
+        );
+        Ok(kind)
     }
 }
 
-#[derive(Serialize)]
-pub(super) struct RecordCheck {
-    pub separator: Separator,
-    pub shared_mib: u64,
-    pub stream_mib: u64,
+impl IndexKind {
+    pub fn memory(self, max_mib: u64) -> (u64, u64) {
+        match self {
+            Self::Records(_) => (max_mib + records::TABLE_MIB, records::STREAM_MIB),
+            Self::Json => document::memory(max_mib),
+        }
+    }
 }

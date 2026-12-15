@@ -49,6 +49,26 @@ fn locate_the_exact_installed_test_sdk_from_any_workspace() {
     for flags in [&["--object", "--library"][..], &["--include=."], &["../"]] {
         assert!(run(flags, false).is_empty());
     }
+    let json_header = sdk.join("aos_json.h");
+    let json_lib = sdk.join("libaos_json.so.1");
+    assert!(run(&["--json-library"], false).is_empty());
+    fs::write(&json_header, "example").unwrap();
+    fs::write(&json_lib, "example").unwrap();
+    let both = serde_json::from_str::<Value>(&run(&[], true)).unwrap();
+    assert_eq!(
+        both["json"],
+        json!({"abi":1,"header":json_header,"library":json_lib})
+    );
+    assert_eq!(Path::new(&run(&["--json-library"], true)), json_lib);
+    fs::remove_file(&json_lib).unwrap();
+    symlink(&object, &json_lib).unwrap();
+    assert!(run(&["--json-library"], false).is_empty());
+    assert!(
+        serde_json::from_str::<Value>(&run(&[], true))
+            .unwrap()
+            .get("json")
+            .is_none()
+    );
     fs::remove_file(&library).unwrap();
     assert!(run(&[], false).is_empty());
     symlink(&object, library).unwrap();

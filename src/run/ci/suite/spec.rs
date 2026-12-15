@@ -2,14 +2,13 @@
 //! share validation. No globbing, shell interpolation or inferred independence.
 mod fixture;
 use super::super::{MAX_TEST_MS, manifest::MAX_LANES};
-use crate::command::records::Separator;
 use crate::jobs::Task;
 use crate::run::{
     admission::{Target, label},
     valid_argv,
 };
 use anyhow::{Result, ensure};
-pub(super) use fixture::{Access, Fixture};
+pub(super) use fixture::{Access, Fixture, IndexKind};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
@@ -78,7 +77,7 @@ pub(super) enum Reporter {
 pub(super) struct Reservation {
     pub shared: u64,
     pub group: u64,
-    pub records: Option<Separator>,
+    pub index: Option<IndexKind>,
 }
 
 impl Suite {
@@ -86,17 +85,18 @@ impl Suite {
         let mut budget = Reservation {
             shared: scratch,
             group: self.case_memory_mib,
-            records: None,
+            index: None,
         };
         if let Some(fixture) = &self.fixture
-            && let Some(check) = fixture.record_check(cases)?
+            && let Some(kind) = fixture.index(cases)?
         {
-            budget.records = Some(check.separator);
-            budget.shared += check.shared_mib;
-            budget.group += check.stream_mib;
+            budget.index = Some(kind);
+            let (shared, stream) = kind.memory(fixture.max_mib);
+            budget.shared += shared;
+            budget.group += stream;
             ensure!(
                 budget.shared + budget.group <= memory,
-                "memory_mib must cover the record index, scratch_mib and one case"
+                "memory_mib must cover the fixture index, scratch_mib and one case"
             );
         }
         Ok(budget)
@@ -118,8 +118,16 @@ impl Suite {
             plan["stdout_checks"] = json!(checks);
             plan["readers"] = json!(readers);
             plan["writers"] = json!(writers);
-            if let Ok(Some(check)) = fixture.record_check(cases) {
-                plan["record_check"] = json!(check);
+            if let Ok(Some(kind)) = fixture.index(cases) {
+                let (shared, stream) = kind.memory(fixture.max_mib);
+                let mut check = json!({"shared_mib":shared,"stream_mib":stream});
+                match kind {
+                    IndexKind::Records(separator) => {
+                        check["separator"] = json!(separator);
+                        plan["record_check"] = check;
+                    }
+                    IndexKind::Json => plan["json_check"] = check,
+                }
             }
         }
         plan
@@ -205,10 +213,7 @@ impl Suite {
                     anyhow::bail!("fixture_access requires a suite fixture for {}", c.id);
                 };
                 ensure!(
-                    !matches!(
-                        access,
-                        Access::ExpectStdout | Access::ExpectLines | Access::ExpectNul
-                    ) || (c.argv.is_some() && c.report.is_none()),
+                    !access.compares() || (c.argv.is_some() && c.report.is_none()),
                     "stdout comparison requires one argv without a reporter for {}",
                     c.id
                 );

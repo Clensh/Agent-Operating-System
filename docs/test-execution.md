@@ -8,6 +8,7 @@ Start with `aos ci run` in a trusted checkout. Find the longest step and compare
 | Single-threaded groups slow down when they run together | Compare [CPU placement](#spread-independent-groups-across-cpus) with ordinary scheduling | Keep the group limit fixed. Compare CPU, elapsed time and the longest group. |
 | A slow setup repeated by every integration test | Build one fresh fixture and give writers private copies | Include fixture creation, copying and cleanup in wall time. |
 | Several programs read the same large file | Set `fixture_access` to `read_only` for those groups, or `suite.fixture.read_only` for the whole suite | Check `shared`, `copies` and whole-run CPU time. |
+| Parsing JSON outputs repeatedly to compare a snapshot | [Check JSON against one reference](json-assertions.md) when field order can vary | Measure each assertion including the reply. Compare whole runs and check a deliberately changed value. |
 | Sorting just to check the contents of a collection | [Check unordered records](#check-a-collection-without-sorting-it) with duplicate counts | Include the index build and process CPU alongside execution. |
 | Temporary files and database syncs | Opt into `scratch_mib` for disposable data | Check the actual backend and run persistence tests on real storage. |
 | A single CPU-bound function | Profile the function, choose a better algorithm or optimize the hot dependency | Measure CPU time for that named test and the extra build cost. |
@@ -103,7 +104,7 @@ On Linux the reader can check the running command's [write counters](https://man
 
 Small lines and bulk output can have the same backlog. Growing every busy pipe can slow a producer writing small blocks. Missing counters keep the compact reader, and a denied resize leaves the kernel limit in force. Both streams drain through EOF even when the final log is clipped.
 
-When a bulk log has at least 36 KiB [already queued](https://man7.org/linux/man-pages/man7/pipe.7.html), Linux can [move the interior directly](https://man7.org/linux/man-pages/man2/splice.2.html) to a verified [null device](https://man7.org/linux/man-pages/man4/null.4.html). The worker leaves at least 4 KiB in the pipe, reads an entire replacement window before updating the display and rechecks the backlog after at most 8 KiB of ordinary reads. A short transfer leaves more data for the reader. A missing operation falls back to ordinary reads. Neither discovery stdout nor an `expect_stdout` stream can take this path.
+When a bulk log has at least 36 KiB [already queued](https://man7.org/linux/man-pages/man7/pipe.7.html), Linux can [move the interior directly](https://man7.org/linux/man-pages/man2/splice.2.html) to a verified [null device](https://man7.org/linux/man-pages/man4/null.4.html). The worker leaves at least 4 KiB in the pipe, reads an entire replacement window before updating the display and rechecks the backlog after at most 8 KiB of ordinary reads. A short transfer leaves more data for the reader. A missing operation falls back to ordinary reads. Discovery stdout and all fixture comparisons bypass this path.
 
 ## Share an input without sharing writes
 
@@ -188,6 +189,7 @@ Use `fixture_access` on individual groups when only some of them write. For exam
 | `read_only` | A monitored shared file on supported hosts with two or more readers. Otherwise a private file with mode `0400`. |
 | `expect_stdout` | A binary comparison between the command’s stdout and the reference. No file path is passed. |
 | `expect_lines` or `expect_nul` | All LF or NUL terminated records, in any order, with duplicate counts. No file path is passed. |
+| `expect_json` | [One UTF-8 JSON document](json-assertions.md) with exact values, number spelling and array order. No file path is passed. |
 | `none` | No file and no `AOS_FIXTURE` environment variable. The group still runs. |
 
 A setting requires a suite fixture. Nulls and unknown values fail validation. Agent OS checks the whole list before running the producer, including groups from discovery. The configured producer always runs once, even if discovery returns only groups with `none`. For static lists, `aos ci plan` and the `ci_plan` tool report reader, writer and output check counts without running setup. Execution reports these counts for every fixture.

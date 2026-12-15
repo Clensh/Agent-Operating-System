@@ -2,6 +2,7 @@
 mod bytes;
 mod capture;
 mod compare;
+pub(crate) mod document;
 mod pipe;
 pub(crate) mod records;
 pub(crate) use compare::Expected;
@@ -187,6 +188,10 @@ async fn execute(
             (String::new(), true),
         ),
     };
+    let stdout_check = match stdout_check {
+        Some(receipt) => receipt.finish(start + limit).await?,
+        None => None,
+    };
     if comparing && ok {
         if let Some(check) = &stdout_check {
             if let Some(byte) = check.first_difference {
@@ -195,7 +200,12 @@ async fn execute(
             }
         } else {
             ok = false;
-            reason = "stdout comparison incomplete".into();
+            reason = if start.elapsed() >= limit {
+                "Time limit exceeded"
+            } else {
+                "stdout comparison incomplete"
+            }
+            .into();
         }
     }
     Ok(Output {

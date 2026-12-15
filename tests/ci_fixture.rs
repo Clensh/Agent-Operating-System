@@ -1,5 +1,7 @@
 #[path = "support/ci.rs"]
 mod ci;
+#[path = "support/document.rs"]
+mod document;
 #[path = "support/expected_output.rs"]
 mod expected;
 #[path = "support/mixed_fixture.rs"]

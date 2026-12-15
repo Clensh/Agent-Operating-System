@@ -7,13 +7,10 @@ mod source;
 mod zeros;
 use super::{
     Execution, Scratch, execute, program,
-    spec::{Access, Case, Fixture},
+    spec::{Access, Case, Fixture, IndexKind},
 };
 use crate::{
-    command::{
-        Expected,
-        records::{Index, Separator},
-    },
+    command::{Expected, document, records::Index},
     project::files,
     run::ci::cache::{self, Cache},
 };
@@ -41,7 +38,7 @@ pub(super) struct Seed<'a> {
     readers: usize,
     writers: usize,
     checks: usize,
-    records: Option<Arc<Index>>,
+    index: Option<Expected>,
     work: Option<Cache>,
     project: Option<source::Reference<'a>>,
     scratch_copies: Option<usize>,
@@ -68,7 +65,7 @@ impl<'a> Seed<'a> {
         spec: &'a Fixture,
         cases: &[Case],
         scratch: Option<&Scratch<'_>>,
-        records: Option<Separator>,
+        index: Option<IndexKind>,
     ) -> Result<Self> {
         let start = Instant::now();
         let runner = task.runner;
@@ -112,7 +109,7 @@ impl<'a> Seed<'a> {
             readers,
             writers,
             checks,
-            records: None,
+            index: None,
             #[cfg(target_os = "linux")]
             guard: None,
             source: Arc::new(SeedFile::new(
@@ -148,18 +145,31 @@ impl<'a> Seed<'a> {
             }
             seed.guard = Some(guard);
         }
-        if let Some(separator) = records {
+        if let Some(kind) = index {
+            let max_mib = spec.max_mib;
             let deadline = task.deadline;
             let source = seed.source.clone();
-            let index = tokio::task::spawn_blocking(move || -> Result<_> {
-                let index = Index::load(&source.file, bytes, separator, deadline)?;
-                source.check()?;
-                Ok(index)
-            })
-            .await??;
-            ensure!(Instant::now() < deadline, "record setup timed out");
+            let index =
+                tokio::task::spawn_blocking(move || -> Result<_> {
+                    let index =
+                        match kind {
+                            IndexKind::Records(separator) => Expected::Records(Arc::new(
+                                Index::load(&source.file, bytes, separator, deadline)?,
+                            )),
+                            IndexKind::Json => Expected::Document(Arc::new(document::Plan::load(
+                                &source.file,
+                                bytes,
+                                max_mib,
+                                deadline,
+                            )?)),
+                        };
+                    source.check()?;
+                    Ok(index)
+                })
+                .await??;
+            ensure!(Instant::now() < deadline, "fixture index setup timed out");
             seed.check()?;
-            seed.records = Some(Arc::new(index));
+            seed.index = Some(index);
         }
         seed.setup = start.elapsed();
         Ok(seed)
@@ -178,7 +188,7 @@ impl<'a> Seed<'a> {
         match self.spec.access(case) {
             Access::ReadOnly => !self.shared(),
             Access::Private => true,
-            Access::None | Access::ExpectStdout | Access::ExpectLines | Access::ExpectNul => false,
+            _ => false,
         }
     }
 
@@ -215,9 +225,9 @@ impl<'a> Seed<'a> {
             return Ok((None, runner));
         }
         self.check()?;
-        if matches!(access, Access::ExpectLines | Access::ExpectNul) {
-            let index = self.records.clone().context("missing record index")?;
-            return Ok((None, execute::Check::Stdout(Expected::Records(index))));
+        if access.index().is_some() {
+            let index = self.index.clone().context("missing fixture index")?;
+            return Ok((None, execute::Check::Stdout(index)));
         }
         if access == Access::ExpectStdout {
             let expected = Expected::new(self.source.file.clone(), self.bytes);
@@ -305,8 +315,10 @@ impl<'a> Seed<'a> {
                 "read-only fixture changed or monitoring was lost"
             );
         }
-        if let Some(index) = self.records {
-            report["record_index"] = index.report();
+        match self.index {
+            Some(Expected::Records(index)) => report["record_index"] = index.report(),
+            Some(Expected::Document(index)) => report["json_index"] = index.report(),
+            _ => {}
         }
         if self.project.is_some() {
             report["source"] = json!("project");

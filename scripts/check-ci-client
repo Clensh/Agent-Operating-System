@@ -182,8 +182,23 @@ def check(home, binary):
             if ("failed   tests/export" not in report or "output differs at byte 9" not in report
                     or "part-17" in report):
                 raise RuntimeError("bad duplicate diagnostic")
-            suite["cases"].pop()
-            for case in suite["cases"]:
+            # A different byte length can still encode the same JSON.
+            readers = suite["cases"][:-1]
+            suite["cases"] = [export]
+            (project / "reference.txt").write_text('{"label":"private-note", "n":1}')
+            export["fixture_access"] = "expect_json"
+            export["argv"][-1] = '{"n":1,"label":"private-note"}'
+            file.write_text(json.dumps(config))
+            if " · 1 output check" not in run(None):
+                raise RuntimeError("missing JSON output verification")
+            export["argv"][-1] = '{"n":2,"label":"private-note"}'
+            file.write_text(json.dumps(config))
+            report = run(None, "did not verify")
+            if ("failed   tests/export" not in report or "output differs at byte 6" not in report
+                    or "private-note" in report):
+                raise RuntimeError("bad JSON diagnostic")
+            suite["cases"] = readers
+            for case in readers:
                 case.pop("fixture_access")
             del suite["fixture"]
             suite["cases"][0] = {
