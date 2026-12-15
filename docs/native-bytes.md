@@ -156,6 +156,6 @@ printf '\000\000\000\003A\000B' | aos ci reduce first-out=32..126 1 1
 
 ## Check the benefit
 
-See the [timings for JavaScript, TypeScript and ten other languages](benchmarks/0.9.7.md), including 17 programs checked over a pipe.
+Compare [byte searches](benchmarks/0.9.9.md#inside-javascript-and-typescript-tests) and [reductions](benchmarks/0.9.7.md) for JavaScript, TypeScript and ten other languages. The trials also checked outputs from 17 programs over a pipe.
 
 Use the same runtime, test files, seeds, working set and CPU quota. Alternate the original and accelerated versions. Include a deliberately wrong expected result and an observable callback. Compare the time inside the operation, CPU time and whole-job time separately. Check the number of named tests and the failure identity in each run. Keep the ordinary path when it wins.
