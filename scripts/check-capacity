@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Exercise default and I/O-weighted scheduling under the caller's Linux caps."""
+"""Exercise default and I/O-weighted scheduling under the caller's resource caps."""
 
 import argparse
 import json
@@ -73,11 +73,20 @@ def verify(binary, limits, tmp):
         result = call("ci run --fresh")
         peak = result["peak_parallelism"]
         assert result["ok"] and len(result["steps"]) == len(steps)
+        assert 1 <= peak <= result["parallelism"] <= plan["parallelism"]
+        extra = [s for s in result["steps"] if "overlap_cpu_percent" in s]
         if name == "waiting":
-            assert peak * reservation["cpu_millicores"] <= cpu
+            assert not extra and peak * reservation["cpu_millicores"] <= cpu
         else:
-            assert peak <= max(1, (cpu + 999) // 1000)
-        stats["ci_" + name] = {"peak": peak, "elapsed_ms": result["elapsed_ms"]}
+            # An automatic check may use a measured wait. It must still
+            # account for every command and every extra launch.
+            assert peak <= max(1, (cpu + 999) // 1000) + len(extra)
+            for s in extra:
+                assert s["start_offset_us"] >= 30_000 and 0 <= s["overlap_cpu_percent"] <= 55
+                assert s["threads"] == 1 and s["reserved_mib"] == 128
+        stats["ci_" + name] = {
+            "peak": peak, "elapsed_ms": result["elapsed_ms"], "overlaps": len(extra)
+        }
     # A high wait fraction is a performance hint only. Check it under the
     # actual quota, including a change in behavior with unchanged commands.
     suite = {
@@ -92,7 +101,10 @@ def verify(binary, limits, tmp):
     manifest.write_text(json.dumps(plan))
     cold = call("ci run")["steps"][0]["suite"]
     assert not cold["learned"] and cold["paired"] == 0
-    assert cold["results"][0]["cpu_ms"] >= 0
+    if sys.platform == "linux":
+        assert cold["results"][0]["cpu_ms"] >= 0
+    else:
+        assert "cpu_ms" not in cold["results"][0] and not stats["ci_default"]["overlaps"]
     (tmp / "fast").touch()
     warm = call("ci run")["steps"][0]["suite"]
     assert warm["learned"] and warm["passed"] == 2

@@ -37,6 +37,18 @@ Use the private [SSH profile](operations.md). The following commands are indepen
 
 Clone is shallow, skips tags and submodules, and refuses an occupied name. It publishes only a successful checkout and stops if the workspace approaches its space reserve. Fetch additional history, LFS files or submodules explicitly as needed. The CI command never uploads local files, pulls a branch or resets a working tree. A mismatch stops the submission. The Mac prints each finished step with its duration, including checks that complete between live updates. Disconnecting leaves accepted jobs in the queue. A zero exit on a followed job requires a passing result and a matching verified fingerprint. With `--detach`, success only confirms acceptance.
 
+### Check a checkout before submitting
+
+The Mac uses one private read to check capacity, the manifest and the Git fingerprint. On earlier hosts it falls back to the full plan and a separate fingerprint. It retries only the read when the host reports temporary pressure or returns HTTP 429 or 503. Five retries add at most 2.85 seconds of deliberate delay. The client never resends a queue request after an ambiguous response. Check **Jobs** before submitting again if the connection drops during submission.
+
+Agents can request the same check in a checkout.
+
+```sh
+printf '%s\n' '{"preflight":true}' | aos call ci_plan
+```
+
+A `ready` reply includes `source`, `manifest_sha256` and `target`. Look for `queue` on a worker-backed request or `terminal` for local execution. `busy` means the step fits the host ceiling but lacks capacity right now. `exceeds_limits` means a step requires more than the configured ceiling. Other refusals identify an invalid, excluded or changing manifest, unavailable Git data or unverifiable inputs. Preflight starts no commands from the manifest, reserves no capacity and cannot predict a test outcome. The worker checks inputs and capacity again. Use `aos ci plan` for detailed dependencies, timing estimates and reservations.
+
 ## Define the work
 
 This example uses built-in runners and a separate tool. Each argument is one array item. Shell operators have no special meaning unless an explicit shell interprets them.
@@ -59,6 +71,17 @@ This example uses built-in runners and a separate tool. Each argument is one arr
 - Inspect `budget`, `waves`, `thread_plan`, `memory_plan_mib` and `priority` in `aos ci plan`. Waves assume equal duration. The real scheduler launches work as soon as dependencies and capacity permit. It checks memory, process headroom and CPU quotas, and reduces concurrency under storage or memory pressure. With no fixed CPU claims, another task can use a fractional core above one full core.
 
 For a step that spends time scanning byte buffers, [`native_bytes`](native-bytes.md) exposes the Linux SDK to any runner and can accelerate selected JavaScript and TypeScript reductions and [byte searches](native-bytes.md#find-the-first-or-last-matching-byte) in direct Node tests. It defaults to false. Only use it with private, initialized data and no instrumentation. For several checks on each input, [compile a batch](native-bytes.md#several-checks-on-one-buffer) or use `aos ci reduce sum,count=0,first-out=32..126 COUNT MAX_MIB` from any runner.
+
+### Run a ready check during a wait
+
+On Linux, ordinary single-threaded CI commands with no explicit CPU claim can run while other independent commands are waiting. This works across languages. It leaves the commands, test inputs, assertion order within each process and dependency rules intact. It does change the order in which independent processes can start. Protect shared writable resources with `exclusive` or `after`.
+
+- The scheduler samples the cgroup only when an independent command could run and there is no ordinary CPU slot. It waits through launch and reads the first interval after about 32 ms. Memory, task slots, graph parallelism, deadlines, dependencies, locks and the process limit still apply. Throttling and heavy CPU, memory or storage pressure suppress new overlaps.
+- At first it allows one extra command. If the running commands all have duration estimates, one further short check can run when it is expected to take at least 64 ms and at most half the shortest active estimate. A successful extra command that ran for at least 64 ms on at most 10% of one CPU allows more overlap during the same phase. The scheduler rechecks spare capacity each time and forgets this evidence once all active commands finish.
+- Use `threads: 1` to keep a command on ordinary CPU admission. For strict serialization use `parallelism: 1`. Builds with automatic thread counts, fixture preparation, suites and commands with explicit CPU claims do not participate. Adaptive suites have their [own scheduling rules](#independent-test-groups).
+- The live console and the Mac show the sampled CPU percentage when this happens. In JSON, `overlap_cpu_percent` records the sample, including zero, and `start_offset_us` records when the step began relative to the run. The sample describes the whole cgroup before dispatch. It does not measure the cost of the new command.
+
+Jobs with long waits can finish sooner. Many processes waking at once can increase CPU time and individual test latency. See the [paired jobs and synchronized wake-ups](benchmarks/0.9.12.md) before tuning a workload with coordinated bursts.
 
 ### Wait for temporary capacity
 

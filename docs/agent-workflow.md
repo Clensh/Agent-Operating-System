@@ -127,6 +127,8 @@ Optional reservations make plans more precise.
 - Set `memory_mib` from a measured peak with margin. These values guide admission. Child processes can exceed them, and kernel limits still apply.
 - Give steps that share a writable directory the same `exclusive` label. A label applies within one plan. Use separate worktrees to isolate independent agents.
 
+To check whether CI can accept a verified checkout, send `{"preflight":true}` to `ci_plan`. A `ready` response includes the input fingerprint and manifest digest. Retry temporary pressure with a bounded delay, and [handle other refusals](ci.md#check-a-checkout-before-submitting) before queuing work. If the submission loses its reply, look for the accepted job before trying again.
+
 For long tests use the [durable queue](checks.md). A file hash protects one edit. The repository fingerprint from `aos fingerprint` protects a queued test. Check `aos evidence` against the final Git inputs.
 
 ## Inspect a browser or desktop
