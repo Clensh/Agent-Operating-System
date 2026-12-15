@@ -29,7 +29,33 @@ pub(super) struct Reading {
     body: String,
 }
 
+type Database = std::sync::Mutex<crate::jobs::Store>;
+
+fn job_snapshot(sample: &mut Value, paths: &Paths, db: &Database) {
+    // Drop old progress independently from the durable queue revision.
+    if let Some(fields) = sample.as_object_mut() {
+        fields.remove("pipeline");
+    }
+    if sample["worker"] == true
+        && let Some(live) = crate::run::ci::progress::read(paths)
+    {
+        sample["pipeline"] = json!(live);
+    }
+    sample["jobRevision"] = json!(db.lock().ok().and_then(|store| store.revision().ok()));
+}
+
 impl Reading {
+    fn with_jobs(self, paths: &Paths, db: &Database) -> Option<Self> {
+        let mut sample: Value = serde_json::from_str(&self.body).ok()?;
+        let revision = sample["jobRevision"].as_u64();
+        job_snapshot(&mut sample, paths, db);
+        let current = sample["jobRevision"].as_u64()?;
+        (revision != Some(current)).then(|| Self {
+            at: self.at,
+            body: sample.to_string(),
+        })
+    }
+
     fn fresh(&self) -> bool {
         self.at
             .is_some_and(|at| at.elapsed() < Duration::from_secs(1))
@@ -92,10 +118,30 @@ pub(super) fn start(app: &App, tx: watch::Sender<Reading>) {
         let mut workloads = Workloads::default();
         let mut tick = time::interval(Duration::from_secs(1));
         tick.set_missed_tick_behavior(time::MissedTickBehavior::Skip);
+        let mut jobs = crate::jobs::change::Feed::default();
         let mut online = false;
         let mut last_check: Option<Instant> = None;
         loop {
             tokio::select! {
+                _ = jobs.changed() => {
+                    // A completion can arrive between ticks. Keep the original
+                    // metric timestamp and rate, including in the history chart.
+                    if tx.receiver_count() == 1 || !tx.borrow().fresh() {
+                        continue;
+                    }
+                    let last = tx.borrow().clone();
+                    let paths = paths.clone();
+                    let db = database.clone();
+                    let Ok(Some(new)) = tokio::task::spawn_blocking(move || {
+                        last.with_jobs(&paths, &db)
+                    }).await else {
+                        continue;
+                    };
+                    if tx.send(new).is_err() {
+                        break;
+                    }
+                    continue;
+                }
                 _ = tick.tick() => {}
                 _ = refresh.notified() => {
                     if tx.borrow().fresh() { continue; }
@@ -106,11 +152,20 @@ pub(super) fn start(app: &App, tx: watch::Sender<Reading>) {
                 break;
             }
             let idle = tx.receiver_count() == 1;
+            // Retiring a kernel watch can block during teardown. Do it
+            // alongside the ordinary sample, outside the async runtime.
+            let retired = if idle {
+                Some(std::mem::take(&mut jobs))
+            } else {
+                jobs.connect(&paths.run);
+                None
+            };
             let paths = paths.clone();
             let rows = history.clone();
             let db = database.clone();
             let cache = workspaces.clone();
             let Ok((s, w, mut data)) = tokio::task::spawn_blocking(move || {
+                drop(retired);
                 cache.release_expired();
                 let m = if idle {
                     sampler.vitals()
@@ -142,13 +197,7 @@ pub(super) fn start(app: &App, tx: watch::Sender<Reading>) {
                     } else {
                         0
                     });
-                    if sample["worker"] == true
-                        && let Some(live) = crate::run::ci::progress::read(&paths)
-                    {
-                        sample["pipeline"] = json!(live);
-                    }
-                    sample["jobRevision"] =
-                        json!(db.lock().ok().and_then(|store| store.revision().ok()));
+                    job_snapshot(&mut sample, &paths, &db);
                     sample
                 };
                 (sampler, workloads, sample)
@@ -208,4 +257,38 @@ pub(super) async fn events(
         .take_while(move |_| ready(now() < exp.0))
         .map(|s| Ok(Event::default().data(s.body)));
     Sse::new(stream).keep_alive(KeepAlive::default())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_queue_refresh_keeps_the_sample_time_and_drops_completed_progress() {
+        let tmp = tempfile::tempdir().unwrap();
+        let base = tmp.path().to_owned();
+        let paths = Paths {
+            home: base.clone(),
+            config: base.clone(),
+            data: base.clone(),
+            projects: base.clone(),
+            run: base,
+        };
+        let db = std::sync::Mutex::new(crate::jobs::Store::open(&paths.database()).unwrap());
+        let before = json!({"worker":true,"jobRevision":0,"pipeline":{"id":"done"},
+                            "metrics":{"cpu":0.5},"at":42});
+        let when = Some(Instant::now());
+        let last = Reading {
+            at: when,
+            body: before.to_string(),
+        };
+        let refreshed = last.with_jobs(&paths, &db).unwrap();
+        let value: Value = serde_json::from_str(&refreshed.body).unwrap();
+        assert_eq!(refreshed.at, when);
+        assert_eq!(value["at"], 42);
+        assert_eq!(value["metrics"], before["metrics"]);
+        assert!(value.get("pipeline").is_none());
+        assert_eq!(value["jobRevision"], db.lock().unwrap().revision().unwrap());
+        assert!(refreshed.with_jobs(&paths, &db).is_none());
+    }
 }

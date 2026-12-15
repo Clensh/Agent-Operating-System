@@ -20,6 +20,16 @@ pub(crate) use metrics::disk;
 pub use metrics::{Metrics, Sampler};
 use std::path::PathBuf;
 
+/// Register a kernel descriptor for read readiness on the current runtime.
+pub(crate) fn readable(
+    fd: std::os::fd::OwnedFd,
+) -> Option<tokio::io::unix::AsyncFd<std::os::fd::OwnedFd>> {
+    use tokio::io::{Interest, unix::AsyncFd};
+    // SAFETY: Ownership moves into AsyncFd. OwnedFd always reports the
+    // same descriptor and keeps it open until it is unregistered.
+    unsafe { AsyncFd::register_with_interest(fd, Interest::READABLE) }.ok()
+}
+
 /// Absolute paths are configured at service start, never supplied by a client.
 #[derive(Clone, Debug)]
 pub struct Paths {

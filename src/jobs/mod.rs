@@ -1,5 +1,6 @@
 //! Small durable queue for explicit, named work. The worker is independent
 //! of the interactive service so reconnecting or replacing the UI is safe.
+pub(crate) mod change;
 pub mod cli;
 pub(crate) mod commands;
 mod evidence;

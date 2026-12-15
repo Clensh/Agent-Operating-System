@@ -3,7 +3,7 @@
 use super::{Job, Store, Submit, Task};
 use crate::system::Paths;
 use anyhow::{Context, Result, bail, ensure};
-use std::{thread, time::Duration};
+use std::time::Duration;
 
 pub const HELP: &str = "  aos check <ci|map|diff|git|RUNNER> [--id UUID] [--expect SHA256]
   aos jobs
@@ -90,13 +90,21 @@ pub fn run(action: &str, args: &[String]) -> Result<()> {
                 "wait time must be 1–10800 seconds"
             );
             let deadline = std::time::Instant::now() + Duration::from_secs(seconds);
+            let mut watch = None;
+            if action == "wait" && job.ended.is_none() {
+                watch = super::change::listen(&paths.run);
+                // A commit could land between the first lookup and subscription.
+                if watch.is_some() {
+                    job = lookup(&store, &name, id)?;
+                }
+            }
             let mut pause = Duration::from_millis(25);
             while action == "wait" && job.ended.is_none() {
                 let Some(remaining) = deadline.checked_duration_since(std::time::Instant::now())
                 else {
                     break;
                 };
-                thread::sleep(pause.min(remaining));
+                super::change::pause(&mut watch, pause.min(remaining));
                 pause = (pause * 2).min(Duration::from_secs(1));
                 job = lookup(&store, &name, id)?;
             }

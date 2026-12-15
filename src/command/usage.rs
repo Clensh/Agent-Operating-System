@@ -75,13 +75,9 @@ pub(super) async fn wait(
 #[cfg(target_os = "linux")]
 async fn before_reap(child: &Child) -> Option<u64> {
     use rustix::process::{Pid, PidfdFlags, pidfd_open};
-    use tokio::io::{Interest, unix::AsyncFd};
     let id = child.id()?;
     let fd = pidfd_open(Pid::from_raw(id as i32)?, PidfdFlags::empty()).ok()?;
-    // SAFETY: pidfd_open returned a new OwnedFd. Move it into AsyncFd
-    // without leaking, replacing or closing its descriptor. No other owner
-    // can change the fd during registration or the readiness wait.
-    let exit = unsafe { AsyncFd::register_with_interest(fd, Interest::READABLE) }.ok()?;
+    let exit = crate::system::readable(fd)?;
     // The ordinary child wait below is the sole reaper. On missing procfs,
     // descriptors or counters the exit status remains authoritative.
     let _ready = exit.readable().await.ok()?;

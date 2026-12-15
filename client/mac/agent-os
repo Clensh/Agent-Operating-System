@@ -154,6 +154,7 @@ def follow(client, key, job, previous):
         if events.status != 200:
             sys.exit("Live updates unavailable. Open Jobs to follow this run.")
         revision = object()
+        last_hold = None
         while line := events.readline(128 * 1024):
             if not line.startswith(b"data:"):
                 continue
@@ -163,6 +164,17 @@ def follow(client, key, job, previous):
                 row = api(client, key, "jobs/" + job)
                 if row["ended"] is not None:
                     return row
+            # Limits can change while a job stays queued at the same revision.
+            if row["state"] == "queued":
+                hold = sample.get("restriction")
+                if sample.get("drain"):
+                    hold = "Maintenance pending"
+                elif sample.get("worker") is False:
+                    hold = "Worker unavailable"
+                if (hold != last_hold and isinstance(hold, str)
+                        and re.fullmatch(r"[A-Za-z][A-Za-z ]{0,79}", hold)):
+                    print(f"queued   {hold} · waiting for the worker", flush=True)
+                last_hold = hold
             status = sample.get("pipeline") or {}
             if status.get("id") == job:
                 report_steps(status["steps"], previous)

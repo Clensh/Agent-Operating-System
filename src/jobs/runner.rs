@@ -155,14 +155,15 @@ fn claim(store: &mut Store, m: &Metrics, active: usize, free: usize) -> Result<V
 }
 
 pub async fn run_worker(paths: Paths) -> Result<()> {
-    let lease = fs::File::create(paths.run.join("worker.lock"))?;
-    lease.try_lock().context("another worker is active")?;
+    let lease = super::change::acquire(&paths.run)?;
     let socket = paths.run.join("wakeup.sock");
     if socket.try_exists()? {
         fs::remove_file(&socket)?
     }
     let mut store = Store::open(&paths.database())?;
-    store.recover()?;
+    if store.recover()? > 0 {
+        super::change::signal(&lease);
+    }
     let status = Store::attach(&paths.database(), false)?;
     let wake = UnixDatagram::bind(socket)?;
     let mut sampler = Sampler::default();
@@ -179,7 +180,11 @@ pub async fn run_worker(paths: Paths) -> Result<()> {
                 .parallelism()
                 .min(crate::system::build_cap())
                 .saturating_sub(used);
-            for (job, slots) in claim(&mut store, &metrics, running.len(), room)? {
+            let ready = claim(&mut store, &metrics, running.len(), room)?;
+            if !ready.is_empty() {
+                super::change::signal(&lease);
+            }
+            for (job, slots) in ready {
                 running.push(timed(job, &paths, &status, slots));
                 used += slots;
             }
@@ -199,12 +204,14 @@ pub async fn run_worker(paths: Paths) -> Result<()> {
             Some((id,result,slots))=running.next(),if !running.is_empty()=>{
                 used-=slots;
                 store.finish(&id,&result)?;
+                super::change::signal(&lease);
                 store.compact()?;
             }
             received=wake.recv(&mut buf)=> {
                 if received?==1 && buf[0]==super::CANCEL {
                     // A datagram only prompts a read. SQLite owns the decision.
                     status.cancellations.notify_waiters();
+                    super::change::signal(&lease);
                 }
             }
             _=time::sleep(recheck)=>{}

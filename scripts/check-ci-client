@@ -11,6 +11,7 @@ import re
 import runpy
 import secrets
 import select
+import signal
 import subprocess
 import sys
 import tempfile
@@ -280,5 +281,14 @@ def check(home, binary):
 
 
 if __name__ == "__main__":
-    with tempfile.TemporaryDirectory(prefix="ci-client-") as tmp:
-        check(Path(tmp), Path(sys.argv[1]).resolve())
+    def expired(_signum, _frame):
+        raise TimeoutError("CI client exceeded 90 seconds. Check worker resources and TMPDIR space.")
+
+    # Keepalives on a resource hold can otherwise keep the socket open indefinitely.
+    signal.signal(signal.SIGALRM, expired)
+    signal.alarm(90)
+    try:
+        with tempfile.TemporaryDirectory(prefix="ci-client-") as tmp:
+            check(Path(tmp), Path(sys.argv[1]).resolve())
+    finally:
+        signal.alarm(0)
