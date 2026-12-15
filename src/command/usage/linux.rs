@@ -97,8 +97,18 @@ mod tests {
         let again = peek(id);
         assert_eq!(child.wait().unwrap().code(), Some(19));
         assert_eq!(observed.unwrap().unwrap().exit_status(), Some(19));
-        let cost = first.unwrap().unwrap();
-        assert_eq!(cost.cpu_us, again.unwrap().unwrap().cpu_us);
-        assert_eq!(cost.cpu_ms, Some(cost.cpu_us.unwrap() / 1000));
+        // Linux can notify the parent before the exiting task finishes
+        // accounting. WNOWAIT preserves the status while CPU totals can grow.
+        let micros = |cost: Cost| {
+            let us = cost.cpu_us.unwrap();
+            assert_eq!(cost.cpu_ms, Some(us / 1000));
+            us
+        };
+        let before = micros(first.unwrap().unwrap());
+        let after = micros(again.unwrap().unwrap());
+        assert!(
+            after >= before,
+            "CPU time decreased from {before} to {after} µs"
+        );
     }
 }
