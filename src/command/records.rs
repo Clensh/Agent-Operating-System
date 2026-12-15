@@ -1,0 +1,207 @@
+//! Match unordered, delimiter-terminated byte records. Only the reference
+//! and its index are shared. Every command consumes its own copy of counts.
+mod stream;
+use anyhow::{Result, ensure};
+use memchr::memchr_iter;
+use serde::Serialize;
+use std::{fs::File, hash::BuildHasher, os::unix::fs::FileExt, time::Instant};
+
+const MAX_COUNT: usize = 1 << 20;
+// Id 0 is vacant. The high 11 bits store a hash tag, saving a random
+// read of the reference on most collisions without increasing the budget.
+const ID_MASK: u32 = ((MAX_COUNT as u32) << 1) - 1;
+const MAX_LENGTH: usize = 64 << 10;
+// At MAX_COUNT the table uses 16 MiB of buckets, 4 MiB of
+// offsets and 4 MiB of counts. The fixture bytes are separate.
+pub(crate) const TABLE_MIB: u64 = 24;
+// Each stream holds at most 4 MiB of counters plus its bounded buffers.
+pub(crate) const STREAM_MIB: u64 = 5;
+
+#[derive(Clone, Copy, PartialEq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum Separator {
+    Lf,
+    Nul,
+}
+impl Separator {
+    fn byte(self) -> u8 {
+        match self {
+            Self::Lf => b'\n',
+            Self::Nul => 0,
+        }
+    }
+}
+
+#[derive(Serialize)]
+pub(super) struct Summary {
+    separator: Separator,
+    expected: usize,
+    matched: usize,
+}
+
+#[derive(Clone, Copy, Default)]
+struct Entry {
+    begin: u32,
+    tagged_id: u32,
+}
+pub(crate) struct Index {
+    text: Vec<u8>,
+    separator: Separator,
+    hash: foldhash::fast::RandomState,
+    buckets: Vec<Entry>,
+    unique: Vec<u32>,
+    counts: Vec<u32>,
+    total: usize,
+}
+
+fn reserved<T>(count: usize) -> Result<Vec<T>> {
+    let mut list = Vec::new();
+    list.try_reserve_exact(count)?;
+    Ok(list)
+}
+
+impl Index {
+    pub(crate) fn load(
+        file: &File,
+        bytes: u64,
+        separator: Separator,
+        deadline: Instant,
+    ) -> Result<Self> {
+        let size = u32::try_from(bytes)? as usize;
+        let mut text = reserved(size)?;
+        text.resize(size, 0);
+        for (i, buf) in text.chunks_mut(1 << 20).enumerate() {
+            ensure!(Instant::now() < deadline, "record setup timed out");
+            file.read_exact_at(buf, (i as u64) << 20)?;
+        }
+        let delimiter = separator.byte();
+        ensure!(
+            text.last() == Some(&delimiter),
+            "unterminated fixture record"
+        );
+        let total = memchr_iter(delimiter, &text).count();
+        ensure!(
+            total <= MAX_COUNT,
+            "expected at most {MAX_COUNT} fixture records"
+        );
+        let capacity = (total * 2).next_power_of_two();
+        let mut buckets = reserved(capacity)?;
+        buckets.resize(
+            capacity,
+            Entry {
+                begin: 0,
+                tagged_id: 0,
+            },
+        );
+        let mut index = Self {
+            text,
+            separator,
+            hash: foldhash::fast::RandomState::default(),
+            buckets,
+            unique: reserved(total)?,
+            counts: reserved(total)?,
+            total,
+        };
+        let mut begin = 0;
+        for (i, end) in memchr_iter(delimiter, &index.text).enumerate() {
+            if i % 4096 == 0 {
+                ensure!(Instant::now() < deadline, "record setup timed out");
+            }
+            ensure!(
+                end - begin <= MAX_LENGTH,
+                "fixture record exceeds {MAX_LENGTH} bytes"
+            );
+            let piece = &index.text[begin..end];
+            if let Some(id) = index.unique.len().checked_sub(1)
+                && index.matches(index.unique[id], piece)
+            {
+                index.counts[id] += 1;
+                begin = end + 1;
+                continue;
+            }
+            match index.find(piece) {
+                Slot::Match(id) => index.counts[id] += 1,
+                Slot::Open(slot, tag) => {
+                    index.unique.push(begin as u32);
+                    index.counts.push(1);
+                    index.buckets[slot] = Entry {
+                        begin: begin as u32,
+                        tagged_id: tag | index.unique.len() as u32,
+                    };
+                }
+                Slot::Full => anyhow::bail!("fixture record index too crowded"),
+            }
+            begin = end + 1;
+        }
+        if index.total == index.unique.len() {
+            // Every group can start with one byte per item. Once built, a
+            // distinct inventory needs no shared count table either.
+            index.counts = Vec::new();
+        }
+        Ok(index)
+    }
+    pub(crate) fn report(&self) -> serde_json::Value {
+        serde_json::json!({
+            "separator": self.separator, "records": self.total, "distinct": self.unique.len()
+        })
+    }
+
+    pub(super) fn len(&self) -> u64 {
+        self.text.len() as u64
+    }
+
+    fn matches(&self, start: u32, piece: &[u8]) -> bool {
+        // Callers supply delimiter-free pieces. An earlier separator in
+        // this slice would itself be a mismatch.
+        let start = start as usize;
+        let end = start + piece.len();
+        self.text.get(end) == Some(&self.separator.byte())
+            && super::bytes::difference(&self.text[start..end], piece).is_none()
+    }
+    fn find(&self, piece: &[u8]) -> Slot {
+        self.resolve(piece, self.lookup(piece))
+    }
+    fn lookup(&self, piece: &[u8]) -> Probe {
+        let hash = self.hash.hash_one(piece);
+        let tag = (hash >> 32) as u32 & !ID_MASK;
+        let slot = hash as usize & (self.buckets.len() - 1);
+        Probe {
+            slot,
+            tag,
+            entry: self.buckets[slot],
+        }
+    }
+
+    fn resolve(&self, piece: &[u8], probe: Probe) -> Slot {
+        let mask = self.buckets.len() - 1;
+        let Probe {
+            mut slot,
+            tag,
+            mut entry,
+        } = probe;
+        for step in 1..=64 {
+            if entry.tagged_id == 0 {
+                return Slot::Open(slot, tag);
+            }
+            if entry.tagged_id & !ID_MASK == tag && self.matches(entry.begin, piece) {
+                return Slot::Match(((entry.tagged_id & ID_MASK) - 1) as usize);
+            }
+            slot = (slot + step) & mask;
+            entry = self.buckets[slot];
+        }
+        Slot::Full
+    }
+}
+
+#[derive(Clone, Copy, Default)]
+struct Probe {
+    slot: usize,
+    tag: u32,
+    entry: Entry,
+}
+
+enum Slot {
+    Match(usize),
+    Open(usize, u32),
+    Full,
+}

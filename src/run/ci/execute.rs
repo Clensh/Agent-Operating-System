@@ -2,7 +2,7 @@ use super::{manifest::Pipeline, prepare::Builds, progress::Progress, scratch};
 use crate::{
     command,
     jobs::{Task, commands, no_tests},
-    run::{Step, under},
+    run::{Step, admission::Allocation, under},
 };
 use anyhow::{Context, Result};
 use serde_json::{Value, json};
@@ -27,7 +27,8 @@ pub(super) struct Runner<'a> {
 }
 
 impl Runner<'_> {
-    pub async fn step(&self, i: usize, deadline: Instant, threads: usize) -> Result<Value> {
+    pub async fn step(&self, i: usize, deadline: Instant, allocation: Allocation) -> Result<Value> {
+        let threads = allocation.threads;
         let (root, pipeline, builds, observer) =
             (self.root, self.pipeline, self.builds, self.observer);
         let started = Instant::now();
@@ -59,6 +60,7 @@ impl Runner<'_> {
                 runner: self,
                 cpus: suite.spread_cpus.then_some(&self.cpus),
                 index: i,
+                memory_mib: allocation.memory_mib,
                 dir: &dir,
                 deadline,
                 threads,

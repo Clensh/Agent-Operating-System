@@ -180,11 +180,11 @@ pub(crate) async fn run(root: &Path, paths: &Paths, options: Options<'_>) -> Res
     };
     let mut result = schedule
         .run_observed(
-            |index, deadline, threads| {
+            |index, deadline, allocation| {
                 if let Some(live) = observer {
-                    live.start(index, threads);
+                    live.start(index, allocation.threads);
                 }
-                runner.step(index, deadline, threads)
+                runner.step(index, deadline, allocation)
             },
             |out, active| {
                 let solo = active == 1;

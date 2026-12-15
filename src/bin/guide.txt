@@ -39,12 +39,13 @@ aos ci run --summary [--base REF]       Read step results, logs and any omitted 
 aos check ci                            Queue a full pipeline pinned to current Git inputs
 Use suite.cases or suite.discover with case_memory_mib for independent groups.
 Each case takes an id and one runner or argv. Compare elapsed_us and optional
-cpu_us in suite.results. Set suite.fixture.argv and max_mib for fresh writable
-copies via AOS_FIXTURE. Use suite.fixture.read_only for readers only. For
-mixed groups set fixture_access to read_only, private, none or expect_stdout.
-The last option checks one command's binary stdout without a temporary output
-file or copies. Supply argv without a reporter. Read stderr and stdout_check
-for diagnostics. Byte positions start at 1.
+cpu_us in suite.results. Set suite.fixture.max_mib and either argv to generate
+an input or path for an existing file relative to the step. Writable copies
+are private. A group can set fixture_access to read_only, private or none.
+Use expect_stdout to compare output byte for byte. Only when order is irrelevant,
+use expect_lines (LF) or expect_nul (NUL) for records. End every record with its
+separator. Duplicate counts must match. Each check takes one argv without a
+reporter. Read stderr and stdout_check. Byte positions start at 1.
 Use scratch_mib only for disposable tests.
 For single-threaded groups on Linux, try suite.spread_cpus. It can restrict
 a command and its children to one CPU. Check suite.cpu_hints and elapsed_us.

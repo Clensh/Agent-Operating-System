@@ -1,9 +1,6 @@
 //! Longest downstream chain first. A positive duration keeps this order
 //! topological, including when a prerequisite fails before it can launch.
-use super::{
-    super::admission::ThreadPlan,
-    manifest::{MAX_LANES, Pipeline},
-};
+use super::{super::admission::ThreadPlan, manifest::Pipeline};
 use std::cmp::Reverse;
 
 pub(super) fn order(pipeline: &Pipeline) -> Vec<usize> {
@@ -28,20 +25,7 @@ pub(super) fn order(pipeline: &Pipeline) -> Vec<usize> {
 /// check beside a large compile can strand a core when the check exits. Only
 /// defer a suffix of costed leaf checks with no CPU, dependency or lock claims.
 pub(super) fn threads(p: &Pipeline, order: &[usize]) -> ThreadPlan {
-    let targets: Vec<_> = p
-        .recipes
-        .iter()
-        .map(|r| {
-            if r.elastic {
-                r.suite
-                    .as_ref()
-                    .and_then(|s| s.max_parallelism)
-                    .unwrap_or(MAX_LANES)
-            } else {
-                1
-            }
-        })
-        .collect();
+    let targets = p.recipes.iter().map(|r| r.target).collect();
     let mut policy = ThreadPlan {
         targets,
         early: None,
@@ -80,17 +64,20 @@ pub(super) fn threads(p: &Pipeline, order: &[usize]) -> ThreadPlan {
             .iter()
             .map(|r| {
                 let cost = r.estimate_ms.or(r.observed_ms).unwrap_or_default();
+                let mut target = r.target;
                 if !r.elastic || cost == 0 {
-                    return 1;
+                    target.max = 1;
+                    return target;
                 }
                 // Ideal gain from n to n+1 threads is cost / (n * (n+1)).
                 // Require twice the time of the entire tail to allow for overhead.
-                (1..MAX_LANES)
+                target.max = (1..target.max)
                     .find(|&n| cost <= 2 * total * (n * (n + 1)) as u64)
-                    .unwrap_or(MAX_LANES)
+                    .unwrap_or(target.max);
+                target
             })
             .collect();
-        if early.iter().any(|n| *n > 1) {
+        if early.iter().any(|t| t.max > 1) {
             policy.early = Some((at, early));
         }
     }
@@ -104,30 +91,98 @@ mod tests {
     use serde_json::json;
     use std::fs;
 
-    #[test]
-    fn small_known_tail_can_wait_but_memory_and_explicit_claims_take_priority() {
+    fn allocation(
+        steps: serde_json::Value,
+        memory: u64,
+        cpus: usize,
+        tasks: u64,
+    ) -> serde_json::Value {
         let project = tempfile::tempdir().unwrap();
         fs::create_dir(project.path().join(".aos")).unwrap();
+        let data = json!({"version":1,"steps":steps});
+        fs::write(project.path().join(".aos/ci.json"), data.to_string()).unwrap();
+        let p = Pipeline::load(project.path()).unwrap();
+        let order = order(&p);
+        let budget = Budget {
+            cpu_millicores: cpus * 1000,
+            command_parallelism: cpus,
+            hinted_parallelism: cpus,
+            task_slots: Some(tasks),
+            command_memory_mib: Some(memory),
+            ..Budget::local()
+        };
+        Pool::new(&p.plan, budget)
+            .unwrap()
+            .ordered_preview(&p.deps, &order, &threads(&p, &order))
+            .unwrap()
+    }
+
+    #[test]
+    fn known_groups_use_their_own_memory_estimate_and_respect_all_three_limits() {
+        let mut step = json!({"id":"verify","threads":"auto","memory_mib":260,"scratch_mib":32,
+            "suite":{"case_memory_mib":64,"adaptive":false,"fixture":{"path":"gold","max_mib":5},
+                "cases":(0..6).map(|i|json!({"id":format!("s{i}"),"argv":["emit"],
+                  "fixture_access":"expect_nul"})).collect::<Vec<_>>()}});
+        // 32 scratch + 29 shared + 69 per group. The first two already
+        // fit. An additional 8 MiB suffices to admit a third group.
+        for (m, cpu, tasks, lanes, charged) in [
+            (564, 2, 16, 2, 260),
+            (260, 8, 16, 2, 260),
+            (267, 3, 16, 2, 260),
+            (268, 3, 16, 3, 268),
+            (512, 8, 4, 4, 337),
+            (512, 8, 16, 6, 475),
+        ] {
+            let plan = allocation(json!([step]), m, cpu, tasks);
+            assert_eq!(plan["thread_plan"]["verify"], lanes);
+            assert_eq!(plan["memory_plan_mib"]["verify"], charged);
+        }
+        step["suite"]["fixture"] = json!({"argv":["build-reference"],"max_mib":5});
+        assert_eq!(
+            allocation(json!([step]), 564, 2, 16)["thread_plan"]["verify"],
+            1
+        );
+        step["suite"] = json!({"discover":["compile"],"case_memory_mib":1});
+        assert_eq!(
+            allocation(json!([step]), 564, 2, 16)["thread_plan"]["verify"],
+            1
+        );
+    }
+
+    #[test]
+    fn a_large_compiler_can_leave_room_for_a_smaller_test_and_early_targets_stay_bounded() {
+        let mut check = json!({"id":"test","suite":{"case_memory_mib":50,
+            "cases":[{"id":"a","argv":["a"]},{"id":"b","argv":["b"]}]},
+            "memory_mib":80,"estimate_ms":1000});
+        let compiler =
+            json!({"id":"cc","argv":["cc"],"threads":"auto","memory_mib":140,"estimate_ms":1600});
+        let preview = allocation(json!([compiler, check]), 240, 3, 3);
+        assert_eq!(preview["thread_plan"], json!({"cc":1,"test":2}));
+        assert_eq!(preview["memory_plan_mib"], json!({"cc":140,"test":100}));
+        let smaller = allocation(json!([compiler, check]), 239, 3, 3);
+        assert_eq!(smaller["thread_plan"]["test"], 1);
+        check["suite"]["max_parallelism"] = json!(1);
+        let pinned = allocation(
+            json!([check,{"id":"fmt","argv":["fmt"],"estimate_ms":1}]),
+            4000,
+            6,
+            8,
+        );
+        assert_eq!(pinned["thread_plan"]["test"], 1);
+        assert_eq!(pinned["waves"], json!([["test", "fmt"]]));
+    }
+
+    #[test]
+    fn small_known_tail_can_wait_but_memory_and_explicit_claims_take_priority() {
         let simulate = |check: serde_json::Value, memory| {
-            let pipeline = json!({"version":1,"steps":[
-                {"id":"compile","argv":["make"],"threads":"auto","estimate_ms":1000},
-                check
-            ]});
-            fs::write(project.path().join(".aos/ci.json"), pipeline.to_string()).unwrap();
-            let p = Pipeline::load(project.path()).unwrap();
-            let order = order(&p);
-            let budget = Budget {
-                cpu_millicores: 2000,
-                command_parallelism: 2,
-                hinted_parallelism: 2,
-                task_slots: Some(40),
-                command_memory_mib: Some(memory),
-                ..Budget::local()
-            };
-            Pool::new(&p.plan, budget)
-                .unwrap()
-                .ordered_preview(&p.deps, &order, &threads(&p, &order))
-                .unwrap()
+            allocation(
+                json!([
+                    {"id":"compile","argv":["make"],"threads":"auto","estimate_ms":1000}, check
+                ]),
+                memory,
+                2,
+                40,
+            )
         };
         let quick = json!({"id":"quick","argv":["true"],"estimate_ms":25});
         let fast = simulate(quick.clone(), 800);

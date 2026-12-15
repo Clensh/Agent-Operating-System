@@ -38,6 +38,7 @@ pub(super) struct Execution<'r, 'a> {
     pub runner: &'r Runner<'a>,
     pub cpus: Option<&'r affinity::Pool>,
     pub index: usize,
+    pub memory_mib: u64,
     pub dir: &'r Path,
     pub deadline: Instant,
     pub threads: usize,
@@ -146,6 +147,8 @@ impl Execution<'_, '_> {
         self.runner.case_count.set(total);
         let spec = &self.runner.pipeline.plan.steps[self.index];
         let recipe = &self.runner.pipeline.recipes[self.index];
+        let step_memory = spec.memory_mib.unwrap_or(DEFAULT_MIB);
+        let budget = suite.reserve(&cases, step_memory, recipe.scratch_mib.unwrap_or(0))?;
         let times = self.runner.history.and_then(|history| {
             let key = history.case_key(&spec.id, &cases).ok()?;
             let old = history.read(&key, count).unwrap_or_default();
@@ -162,7 +165,7 @@ impl Execution<'_, '_> {
         let scratch = self.runner.scratch.open(recipe.scratch_mib)?;
         let setup = began.elapsed();
         let seed = if let Some(spec) = &suite.fixture {
-            Some(Seed::prepare(self, spec, &cases, scratch.as_ref()).await?)
+            Some(Seed::prepare(self, spec, &cases, scratch.as_ref(), budget.records).await?)
         } else {
             None
         };
@@ -178,8 +181,8 @@ impl Execution<'_, '_> {
             waits.len() >= 2,
             self.threads,
             recipe.elastic,
-            spec.memory_mib.unwrap_or(DEFAULT_MIB),
-            recipe.scratch_mib.unwrap_or(0),
+            self.memory_mib,
+            budget,
             seed.as_ref()
                 .map_or(count, |seed| seed.capacity(count))
                 .min(limit),

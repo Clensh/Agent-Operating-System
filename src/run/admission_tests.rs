@@ -1,6 +1,64 @@
 use super::*;
 
 #[test]
+fn concurrent_static_suites_cannot_charge_the_same_command_permit_twice() {
+    let p: Plan = serde_json::from_value(json!({"parallelism":3,"steps":[
+        {"id":"left","argv":["suite"],"memory_mib":90},
+        {"id":"right","argv":["suite"],"memory_mib":90},
+    ]}))
+    .unwrap();
+    let limit = Budget {
+        cpu_millicores: 8000,
+        command_parallelism: 8,
+        hinted_parallelism: 8,
+        command_memory_mib: Some(1024),
+        task_slots: Some(10),
+        ..Budget::local()
+    };
+    let scale = Target::suite(5, 90, 90, false);
+    let mut pool = Pool::new(&p, limit).unwrap();
+    pool.active.extend([0, 1]);
+    pool.distribute(&[0, 1], &[scale, scale]);
+    assert_eq!((pool.threads(0), pool.threads(1)), (2, 1));
+    assert_eq!(pool.allocation(0).memory_mib, 180);
+
+    // Independent compiler threads do not consume additional permits.
+    let mut pool = Pool::new(&p, limit).unwrap();
+    pool.active.extend([0, 1]);
+    pool.distribute(&[0, 1], &[Target::build(2), scale]);
+    assert_eq!((pool.threads(0), pool.threads(1)), (2, 2));
+}
+
+#[test]
+fn reserve_whole_waiting_groups_only_after_paid_cpu_slots() {
+    let p: Plan = serde_json::from_value(json!({"parallelism":8,"steps":[
+        {"id":"suite","argv":["suite"],"memory_mib":100},
+        {"id":"cc","argv":["cc"],"memory_mib":100}
+    ]}))
+    .unwrap();
+    for (total, expected) in [(584, 100), (633, 100), (634, 150), (1000, 400)] {
+        let b = Budget {
+            cpu_millicores: 4000,
+            command_parallelism: 4,
+            hinted_parallelism: 8,
+            command_memory_mib: Some(total),
+            task_slots: Some(12),
+            ..Budget::local()
+        };
+        let mut pool = Pool::new(&p, b).unwrap();
+        pool.active.extend([0, 1]);
+        pool.distribute(
+            &[0, 1],
+            &[Target::suite(8, 100, 50, true), Target::build(2)],
+        );
+        assert_eq!(pool.threads(0), 2);
+        assert_eq!(pool.threads(1), 2);
+        assert_eq!(pool.allocation(0).memory_mib, expected);
+        assert_eq!(pool.allocation(1).memory_mib, 484);
+    }
+}
+
+#[test]
 fn new_work_recovers_after_a_stall_without_exceeding_the_initial_budget() {
     let plan: Plan = serde_json::from_value(json!({"parallelism":2,"steps":[
         {"id":"guard","argv":["check"]},
@@ -29,7 +87,7 @@ fn new_work_recovers_after_a_stall_without_exceeding_the_initial_budget() {
     };
     let mut pool = Pool::new(&plan, busy).unwrap();
     pool.active.push(0);
-    pool.distribute(&[0], &[4, 1, 4, 1]);
+    pool.distribute(&[0], &[4, 1, 4, 1].map(Target::build));
     assert_eq!(pool.threads(0), 1);
     assert!(!pool.fits(&plan.steps[1]));
     pool.active.clear();
@@ -42,7 +100,7 @@ fn new_work_recovers_after_a_stall_without_exceeding_the_initial_budget() {
     pool.active.clear();
     pool.refresh(clear);
     pool.active.push(2);
-    pool.distribute(&[2], &[4, 1, 4, 1]);
+    pool.distribute(&[2], &[4, 1, 4, 1].map(Target::build));
     assert_eq!(pool.threads(2), 2);
     assert!(!pool.fits(&plan.steps[3]));
 }
@@ -174,7 +232,7 @@ fn ci_uses_the_fractional_tail_without_changing_explicit_reservations() {
     });
     assert!(!pool.fits(&plan.steps[1]));
     pool.refresh(limit);
-    pool.distribute(&[0], &[2; 5]);
+    pool.distribute(&[0], &[Target::build(2); 5]);
     assert_eq!(pool.threads(0), 2);
     assert!(!pool.fits(&plan.steps[4]));
 }

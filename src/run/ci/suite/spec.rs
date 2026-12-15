@@ -1,9 +1,15 @@
 //! Independent, trusted test commands. Static lists and process discovery
 //! share validation. No globbing, shell interpolation or inferred independence.
+mod fixture;
 use super::super::{MAX_TEST_MS, manifest::MAX_LANES};
+use crate::command::records::Separator;
 use crate::jobs::Task;
-use crate::run::{admission::label, valid_argv};
+use crate::run::{
+    admission::{Target, label},
+    valid_argv,
+};
 use anyhow::{Result, ensure};
+pub(super) use fixture::{Access, Fixture};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
@@ -39,72 +45,17 @@ pub(super) struct Case {
     pub report: Option<Reporter>,
     #[serde(
         default,
-        deserialize_with = "access",
+        deserialize_with = "provided",
         skip_serializing_if = "Option::is_none"
     )]
     pub fixture_access: Option<Access>,
 }
 
-#[derive(Clone, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(super) struct Fixture {
-    pub argv: Vec<String>,
-    pub max_mib: u64,
-    #[serde(default)]
-    pub scratch: bool,
-    #[serde(default)]
-    pub read_only: bool,
-}
-
-#[derive(Clone, Copy, PartialEq, Deserialize, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub(super) enum Access {
-    Private,
-    ReadOnly,
-    ExpectStdout,
-    None,
-}
-
-impl Fixture {
-    fn validate(&self, scratch_mib: u64) -> Result<()> {
-        ensure!(valid_argv(&self.argv), "invalid fixture command");
-        ensure!(
-            (1..=256).contains(&self.max_mib),
-            "fixture max_mib must be 1–256"
-        );
-        ensure!(
-            !self.scratch || scratch_mib >= self.max_mib,
-            "scratch_mib must cover the fixture"
-        );
-        Ok(())
-    }
-    pub fn counts(&self, cases: &[Case]) -> (usize, usize, usize) {
-        let mut readers = 0;
-        let mut writers = 0;
-        let mut checks = 0;
-        for case in cases {
-            match self.access(case) {
-                Access::ReadOnly => readers += 1,
-                Access::Private => writers += 1,
-                Access::ExpectStdout => checks += 1,
-                Access::None => (),
-            }
-        }
-        (readers, writers, checks)
-    }
-
-    pub fn access(&self, case: &Case) -> Access {
-        case.fixture_access.unwrap_or(if self.read_only {
-            Access::ReadOnly
-        } else {
-            Access::Private
-        })
-    }
-}
-
 // Omitting the field inherits the suite policy. Reject explicit nulls.
-fn access<'de, D: serde::Deserializer<'de>>(data: D) -> Result<Option<Access>, D::Error> {
-    Access::deserialize(data).map(Some)
+fn provided<'de, D: serde::Deserializer<'de>, T: Deserialize<'de>>(
+    data: D,
+) -> Result<Option<T>, D::Error> {
+    T::deserialize(data).map(Some)
 }
 
 fn runner<'de, D: serde::Deserializer<'de>>(
@@ -124,12 +75,41 @@ pub(super) enum Reporter {
     Tap,
 }
 
+pub(super) struct Reservation {
+    pub shared: u64,
+    pub group: u64,
+    pub records: Option<Separator>,
+}
+
 impl Suite {
+    pub(super) fn reserve(&self, cases: &[Case], memory: u64, scratch: u64) -> Result<Reservation> {
+        let mut budget = Reservation {
+            shared: scratch,
+            group: self.case_memory_mib,
+            records: None,
+        };
+        if let Some(fixture) = &self.fixture
+            && let Some(check) = fixture.record_check(cases)?
+        {
+            budget.records = Some(check.separator);
+            budget.shared += check.shared_mib;
+            budget.group += check.stream_mib;
+            ensure!(
+                budget.shared + budget.group <= memory,
+                "memory_mib must cover the record index, scratch_mib and one case"
+            );
+        }
+        Ok(budget)
+    }
+
     pub fn preview(&self) -> Value {
         let mut plan = json!({
             "cases":self.len(),"dynamic":self.cases.is_none(),
             "fixture":self.fixture.is_some(),"read_only":self.fixture.as_ref().is_some_and(|f|f.read_only)
         });
+        if self.fixture.as_ref().is_some_and(|f| f.path.is_some()) {
+            plan["fixture_path"] = json!(true);
+        }
         if self.spread_cpus {
             plan["spread_cpus"] = json!(true);
         }
@@ -138,6 +118,9 @@ impl Suite {
             plan["stdout_checks"] = json!(checks);
             plan["readers"] = json!(readers);
             plan["writers"] = json!(writers);
+            if let Ok(Some(check)) = fixture.record_check(cases) {
+                plan["record_check"] = json!(check);
+            }
         }
         plan
     }
@@ -146,7 +129,7 @@ impl Suite {
         self.cases.as_ref().map(Vec::len)
     }
 
-    pub fn validate(&self, root: &Path, memory_mib: u64, scratch_mib: u64) -> Result<()> {
+    pub fn validate(&self, root: &Path, memory_mib: u64, scratch_mib: u64) -> Result<Target> {
         ensure!(
             (1..=MAX_LANES).contains(&self.max_parallelism.unwrap_or(1)),
             "invalid suite parallelism"
@@ -158,9 +141,24 @@ impl Suite {
         if let Some(spec) = &self.fixture {
             spec.validate(scratch_mib)?;
         }
+        let max = self.max_parallelism.unwrap_or(MAX_LANES);
         match (&self.cases, &self.discover) {
-            (Some(cases), None) => self.validate_cases(root, cases, scratch_mib),
-            (None, Some(argv)) if valid_argv(argv) => Ok(()),
+            (Some(cases), None) => {
+                self.validate_cases(root, cases, scratch_mib)?;
+                let budget = self.reserve(cases, memory_mib, scratch_mib)?;
+                // Builders and discovery receive the full thread hint. A
+                // static list without a builder runs one thread per case.
+                if self.fixture.as_ref().is_some_and(|f| f.argv.is_some()) {
+                    return Ok(Target::build(max));
+                }
+                Ok(Target::suite(
+                    max.min(cases.len()),
+                    memory_mib - budget.shared,
+                    budget.group,
+                    self.adaptive.unwrap_or(true),
+                ))
+            }
+            (None, Some(argv)) if valid_argv(argv) => Ok(Target::build(max)),
             _ => anyhow::bail!("suite needs either cases or a discovery command"),
         }
     }
@@ -179,6 +177,7 @@ impl Suite {
         // path always needs room for a copy, even when it only reads.
         if let Some(fixture) = &self.fixture
             && fixture.scratch
+            && fixture.path.is_none()
             && cases
                 .iter()
                 .any(|c| matches!(fixture.access(c), Access::Private | Access::ReadOnly))
@@ -206,8 +205,11 @@ impl Suite {
                     anyhow::bail!("fixture_access requires a suite fixture for {}", c.id);
                 };
                 ensure!(
-                    access != Access::ExpectStdout || (c.argv.is_some() && c.report.is_none()),
-                    "expect_stdout requires one argv without a reporter for {}",
+                    !matches!(
+                        access,
+                        Access::ExpectStdout | Access::ExpectLines | Access::ExpectNul
+                    ) || (c.argv.is_some() && c.report.is_none()),
+                    "stdout comparison requires one argv without a reporter for {}",
                     c.id
                 );
                 ensure!(

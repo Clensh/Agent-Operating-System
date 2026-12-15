@@ -3,6 +3,7 @@ mod bytes;
 mod capture;
 mod compare;
 mod pipe;
+pub(crate) mod records;
 pub(crate) use compare::Expected;
 mod usage;
 use anyhow::{Context, Result, ensure};

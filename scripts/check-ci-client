@@ -165,6 +165,22 @@ def check(home, binary):
             if ("failed   tests/export" not in report or "output differs at byte 4" not in report
                     or "real-data" in report):
                 raise RuntimeError("bad output diagnostic")
+            # Keep both readers. A project reference also drives a streaming
+            # check. Reject a duplicate without exposing business data.
+            (project / "reference.txt").write_text("ready\npart-17\nready\n")
+            suite["fixture"] = {"path": "reference.txt", "max_mib": 1}
+            export = suite["cases"][-1]
+            export["fixture_access"] = "expect_lines"
+            export["argv"][-1] = "part-17\nready\nready\n"
+            file.write_text(json.dumps(config))
+            if " · 1 output check" not in run(None):
+                raise RuntimeError("missing unordered output verification")
+            export["argv"][-1] = "part-17\npart-17\nready\n"
+            file.write_text(json.dumps(config))
+            report = run(None, "did not verify")
+            if ("failed   tests/export" not in report or "output differs at byte 9" not in report
+                    or "part-17" in report):
+                raise RuntimeError("bad duplicate diagnostic")
             suite["cases"].pop()
             for case in suite["cases"]:
                 case.pop("fixture_access")

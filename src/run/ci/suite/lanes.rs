@@ -1,11 +1,8 @@
 //! Sample only while work is waiting. A slow or blocked test can lend its
 //! CPU time without giving up memory, process slots or its position on disk.
 mod sample;
-use super::spec::Suite;
-use crate::{
-    run::admission::EXTRA_MIB,
-    system::{Budget, IoWindow},
-};
+use super::spec::{Reservation, Suite};
+use crate::system::{Budget, IoWindow};
 use anyhow::{Result, ensure};
 use sample::Sample;
 use std::time::{Duration, Instant};
@@ -42,13 +39,13 @@ impl Lanes {
         threads: usize,
         elastic: bool,
         step_memory: u64,
-        scratch: u64,
+        reservation: Reservation,
         count: usize,
     ) -> Result<Self> {
         let mut stalls = IoWindow::default();
         let (budget, _) = Budget::tests(&mut stalls);
-        let cost = suite.case_memory_mib;
-        let reserved = step_memory + (threads as u64 - 1) * EXTRA_MIB - scratch;
+        let cost = reservation.group;
+        let reserved = step_memory - reservation.shared;
         let cap = suite
             .max_parallelism
             .unwrap_or(64)

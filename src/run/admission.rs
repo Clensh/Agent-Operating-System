@@ -1,13 +1,14 @@
 //! Validate all reservations before starting a command. Share a resource
 //! model between preview and execution, without pretending a hint is a limit.
+mod threads;
 use super::{Plan, Step};
 use crate::system::Budget;
 use anyhow::{Result, ensure};
 use serde_json::{Value, json};
+pub(super) use threads::{Allocation, Target, ThreadPlan};
 use tokio::process::Command;
 
 pub(super) const DEFAULT_MIB: u64 = 128;
-pub(super) const EXTRA_MIB: u64 = 384;
 
 pub(super) fn label(value: &str) -> bool {
     (1..=48).contains(&value.len())
@@ -103,14 +104,6 @@ impl Plan {
     }
 }
 
-/// An ordinary command graph has no scalable steps. CI may request a first
-/// allocation before a short tail of independent checks, then share leftovers.
-#[derive(Default)]
-pub(super) struct ThreadPlan {
-    pub targets: Vec<usize>,
-    pub early: Option<(usize, Vec<usize>)>,
-}
-
 pub(super) struct Pool<'a> {
     plan: &'a Plan,
     initial: Budget,
@@ -118,13 +111,14 @@ pub(super) struct Pool<'a> {
     active_at_sample: Vec<usize>,
     pub limit: usize,
     pub active: Vec<usize>,
-    extra: Vec<usize>,
+    extra: Vec<Reservation>,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Default)]
 struct Reservation {
     memory_mib: u64,
     tasks: u64,
+    commands: usize,
 }
 
 impl Reservation {
@@ -132,12 +126,14 @@ impl Reservation {
         Self {
             memory_mib: step.memory_mib.unwrap_or(default_mib),
             tasks: step.threads.unwrap_or(1) as u64,
+            commands: 1,
         }
     }
 
     fn add(&mut self, other: Self) {
         self.memory_mib += other.memory_mib;
         self.tasks += other.tasks;
+        self.commands += other.commands;
     }
 
     fn fits(self, budget: Budget) -> bool {
@@ -158,7 +154,7 @@ impl<'a> Pool<'a> {
             active_at_sample: vec![],
             limit,
             active: vec![],
-            extra: vec![0; plan.steps.len()],
+            extra: vec![Reservation::default(); plan.steps.len()],
         };
         for s in &plan.steps {
             ensure!(
@@ -197,6 +193,10 @@ impl<'a> Pool<'a> {
         }
     }
 
+    fn command_limit(&self) -> usize {
+        self.plan.parallelism.unwrap_or(2)
+    }
+
     pub fn fits(&self, next: &Step) -> bool {
         let now = self.current;
         if self.active.len() >= self.limit.min(self.plan.concurrency(now)) {
@@ -223,85 +223,22 @@ impl<'a> Pool<'a> {
                 return false;
             }
             automatic &= step.automatic_cpu();
-            cpu += step.cpu(available) + 1000 * self.extra[idx];
+            cpu += step.cpu(available) + 1000 * self.extra[idx].tasks as usize;
             let cost = self.cost(idx);
             total.add(cost);
             if !self.active_at_sample.contains(&idx) {
                 fresh.add(cost);
             }
         }
-        cpu <= self.capacity(automatic) && total.fits(self.initial) && fresh.fits(now)
-    }
-
-    pub fn before(&mut self, step: usize, pending: &[usize], policy: &ThreadPlan) {
-        if let Some((at, targets)) = &policy.early
-            && *at == step
-        {
-            self.distribute(pending, targets);
-        }
-    }
-
-    /// Charge every additional compiler thread until its step exits.
-    pub fn distribute(&mut self, pending: &[usize], targets: &[usize]) {
-        if targets.is_empty() || !pending.iter().any(|&i| targets[i] > self.threads(i)) {
-            return;
-        }
-        let budget = self.current;
-        let cpu = self.capacity(
-            self.active
-                .iter()
-                .all(|&i| self.plan.steps[i].automatic_cpu()),
-        );
-        let mut room = cpu;
-        let mut total = Reservation {
-            memory_mib: 0,
-            tasks: 0,
-        };
-        let mut fresh = total;
-        for &idx in &self.active {
-            room = room.saturating_sub(self.plan.steps[idx].cpu(cpu) + 1000 * self.extra[idx]);
-            let cost = self.cost(idx);
-            total.add(cost);
-            if !self.active_at_sample.contains(&idx) {
-                fresh.add(cost);
-            }
-        }
-        // CPU, memory and tasks above are still capped by the first
-        // sample. Only the pressure-based thread count may recover.
-        let max = budget.command_parallelism;
-        let extra = Reservation {
-            memory_mib: EXTRA_MIB,
-            tasks: 1,
-        };
-        for _ in 1..max {
-            let mut placed = false;
-            for &i in pending {
-                if self.threads(i) >= targets[i].min(max) {
-                    continue;
-                }
-                total.add(extra);
-                fresh.add(extra);
-                if room < 1000 || !total.fits(self.initial) || !fresh.fits(budget) {
-                    return;
-                }
-                room -= 1000;
-                self.extra[i] += 1;
-                placed = true;
-            }
-            if !placed {
-                break;
-            }
-        }
-    }
-
-    pub fn threads(&self, i: usize) -> usize {
-        self.plan.steps[i].threads.unwrap_or(1) + self.extra[i]
+        cpu <= self.capacity(automatic)
+            && total.commands <= self.command_limit()
+            && total.fits(self.initial)
+            && fresh.fits(now)
     }
 
     fn cost(&self, i: usize) -> Reservation {
         let mut cost = Reservation::for_step(&self.plan.steps[i], DEFAULT_MIB);
-        cost.tasks += self.extra[i] as u64;
-        cost.memory_mib += self.extra[i] as u64 * EXTRA_MIB;
+        cost.add(self.extra[i]);
         cost
     }
 
@@ -319,6 +256,7 @@ impl<'a> Pool<'a> {
         let mut done = vec![false; self.plan.steps.len()];
         let mut waves = Vec::new();
         let mut allocation = serde_json::Map::new();
+        let mut memory = serde_json::Map::new();
         let mut pending = Vec::with_capacity(self.limit);
         while done.contains(&false) {
             pending.clear();
@@ -333,7 +271,9 @@ impl<'a> Pool<'a> {
             self.distribute(&pending, &policy.targets);
             if !policy.targets.is_empty() {
                 for &i in &pending {
-                    allocation.insert(self.plan.steps[i].id.clone(), json!(self.threads(i)));
+                    let id = &self.plan.steps[i].id;
+                    allocation.insert(id.clone(), json!(self.threads(i)));
+                    memory.insert(id.clone(), json!(self.allocation(i).memory_mib));
                 }
             }
             ensure!(!self.active.is_empty(), "plan cannot make progress");
@@ -348,7 +288,7 @@ impl<'a> Pool<'a> {
             waves.push(wave);
         }
         Ok(
-            json!({"preview":true,"parallelism":self.limit,"budget":self.initial,"waves":waves,"thread_plan":allocation,
+            json!({"preview":true,"parallelism":self.limit,"budget":self.initial,"waves":waves,"thread_plan":allocation,"memory_plan_mib":memory,
             "note":"No commands executed. Waves assume equal durations. Actual launches follow completion, limits and failure propagation."}),
         )
     }

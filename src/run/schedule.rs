@@ -1,6 +1,9 @@
 //! Shared execution loop for interactive plans and CI. The priority order must
 //! remain topological so a blocked branch can finish in one pass.
-use super::{Budget, Plan, Pool, admission::ThreadPlan};
+use super::{
+    Budget, Plan, Pool,
+    admission::{Allocation, ThreadPlan},
+};
 use anyhow::{Result, ensure};
 use futures_util::{StreamExt, stream::FuturesUnordered};
 use serde_json::{Value, json};
@@ -37,14 +40,14 @@ impl<'a> Scheduler<'a> {
 
     pub async fn run<F: Future<Output = Result<Value>>>(
         self,
-        start: impl Fn(usize, Instant, usize) -> F,
+        start: impl Fn(usize, Instant, Allocation) -> F,
     ) -> Result<Value> {
         self.run_observed(start, |_, _| {}).await
     }
 
     pub async fn run_observed<F: Future<Output = Result<Value>>>(
         self,
-        start: impl Fn(usize, Instant, usize) -> F,
+        start: impl Fn(usize, Instant, Allocation) -> F,
         mut observe: impl FnMut(&[Value], usize),
     ) -> Result<Value> {
         let Self {
@@ -94,8 +97,9 @@ impl<'a> Scheduler<'a> {
             }
             pool.distribute(&pending, &threads.targets);
             for i in pending.drain(..) {
-                let threads = pool.threads(i);
-                let future = start(i, deadline, threads);
+                let allocation = pool.allocation(i);
+                let ci = !threads.targets.is_empty();
+                let future = start(i, deadline, allocation);
                 running.push(async move {
                     let start = Instant::now();
                     let mut page = match future.await {
@@ -106,7 +110,10 @@ impl<'a> Scheduler<'a> {
                         page["elapsed_ms"] = json!(start.elapsed().as_millis());
                     }
                     page["id"] = json!(plan.steps[i].id);
-                    page["threads"] = json!(threads);
+                    page["threads"] = json!(allocation.threads);
+                    if ci {
+                        page["reserved_mib"] = json!(allocation.memory_mib);
+                    }
                     (i, page)
                 });
             }

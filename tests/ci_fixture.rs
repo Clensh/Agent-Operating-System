@@ -4,6 +4,10 @@ mod ci;
 mod expected;
 #[path = "support/mixed_fixture.rs"]
 mod mixed;
+#[path = "support/project_fixture.rs"]
+mod project_fixture;
+#[path = "support/records.rs"]
+mod records;
 use serde_json::{Value, json};
 use std::{collections::HashSet, fs, path::Path};
 

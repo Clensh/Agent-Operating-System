@@ -3,13 +3,17 @@
 mod seed_file;
 #[cfg(target_os = "linux")]
 mod shared;
+mod source;
 mod zeros;
 use super::{
     Execution, Scratch, execute, program,
     spec::{Access, Case, Fixture},
 };
 use crate::{
-    command::Expected,
+    command::{
+        Expected,
+        records::{Index, Separator},
+    },
     project::files,
     run::ci::cache::{self, Cache},
 };
@@ -19,7 +23,7 @@ use serde_json::{Value, json};
 use std::{
     cell::Cell,
     fs::{self, File},
-    os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt},
+    os::unix::fs::{OpenOptionsExt, PermissionsExt},
     path::PathBuf,
     sync::Arc,
     time::{Duration, Instant},
@@ -37,7 +41,9 @@ pub(super) struct Seed<'a> {
     readers: usize,
     writers: usize,
     checks: usize,
-    work: Cache,
+    records: Option<Arc<Index>>,
+    work: Option<Cache>,
+    project: Option<source::Reference<'a>>,
     scratch_copies: Option<usize>,
     bytes: u64,
     skipped_bytes: Cell<u64>,
@@ -62,72 +68,51 @@ impl<'a> Seed<'a> {
         spec: &'a Fixture,
         cases: &[Case],
         scratch: Option<&Scratch<'_>>,
+        records: Option<Separator>,
     ) -> Result<Self> {
         let start = Instant::now();
         let runner = task.runner;
         let memory = scratch.and_then(Scratch::memory).filter(|_| spec.scratch);
-        let work = if let Some((dir, _)) = memory {
-            Cache::temporary(dir.to_path_buf())?
+        let (readers, writers, checks) = spec.counts(cases);
+        let work = if spec.path.is_some() && readers + writers == 0 {
+            None
+        } else if let Some((dir, _)) = memory {
+            Some(Cache::temporary(dir.to_path_buf())?)
         } else {
             let cache = Cache::open(runner.paths, runner.root)?;
             let _ = cache.trim();
-            cache
+            Some(cache)
         };
-        // One slot holds the unlinked source. Allow only as many writable
-        // copies as the reservation can fit at their declared maximum size.
-        let scratch_copies = memory.map(|(_, mib)| (mib / spec.max_mib - 1) as usize);
-        let staging = work.sandbox()?;
-        let path = staging.path().join(NAME);
         let limit = spec.max_mib * MIB;
-        require_space(&staging, limit, memory.is_some())?;
-        let step = &runner.pipeline.plan.steps[task.index].id;
-        let label = format!("{step}/fixture");
-        let out = execute::run_commands(
-            vec![program(&spec.argv)],
-            execute::Check::Runner(None),
-            task.dir,
-            task.deadline,
-            task.threads,
-            |cmd| {
-                cmd.env("AOS_FIXTURE", &path);
-            },
-            |chunk| {
-                if let Some(live) = runner.observer {
-                    live.log.append(&label, chunk);
-                }
-            },
-        )
-        .await?;
-        ensure!(
-            out.ok,
-            "fixture setup failed ({}): {}{}",
-            out.reason,
-            out.stderr,
-            out.stdout
-        );
-        let source = files::open_relative(&files::directory(staging.path())?, NAME, false)
-            .context("fixture command must write AOS_FIXTURE")?;
-        let meta = source.metadata()?;
-        let bytes = meta.len();
-        ensure!(
-            meta.is_file() && meta.nlink() == 1 && (1..=limit).contains(&bytes),
-            "expected one nonempty regular fixture within max_mib"
-        );
-        ensure!(
-            staging.path().read_dir()?.count() == 1,
-            "fixture must be self-contained, close the database and remove sidecars"
-        );
-        // Consumers can only be given a fresh copy. The unlinked seed stays
-        // open read-only until the last in-flight copy has completed.
-        fs::remove_file(path)?;
-        let (readers, writers, checks) = spec.counts(cases);
+        let (project, source) = if let Some(path) = spec.path.as_deref() {
+            let (reference, file) = source::Reference::open(task.dir, path, limit)?;
+            (Some(reference), file)
+        } else {
+            let file = source::generate(
+                task,
+                spec.argv.as_deref().context("missing fixture command")?,
+                work.as_ref().context("missing fixture workspace")?,
+                limit,
+                memory.is_some(),
+            )
+            .await?;
+            (None, file)
+        };
+        let bytes = source.metadata()?.len();
+        ensure!((1..=limit).contains(&bytes), "fixture size changed");
+        // Project inputs occupy no scratch. A generated input needs one
+        // slot for its unlinked source, even without private consumers.
+        let scratch_copies =
+            memory.map(|(_, mib)| (mib / spec.max_mib) as usize - usize::from(project.is_none()));
         let mut seed = Self {
             work,
+            project,
             scratch_copies,
             spec,
             readers,
             writers,
             checks,
+            records: None,
             #[cfg(target_os = "linux")]
             guard: None,
             source: Arc::new(SeedFile::new(
@@ -146,6 +131,7 @@ impl<'a> Seed<'a> {
         // provide them, each group still gets a read-only private copy.
         #[cfg(target_os = "linux")]
         if readers > 1
+            && !(seed.project.is_some() && writers > 0 && scratch_copies == Some(1))
             && let Some((guard, pinned)) =
                 shared::Guard::watch(seed.copy(true, task.deadline).await?, bytes)
         {
@@ -157,7 +143,23 @@ impl<'a> Seed<'a> {
                 bytes,
                 memory.is_some() && writers > 1,
             )?);
+            if seed.project.is_some() {
+                seed.scratch_copies = seed.scratch_copies.map(|slots| slots - 1);
+            }
             seed.guard = Some(guard);
+        }
+        if let Some(separator) = records {
+            let deadline = task.deadline;
+            let source = seed.source.clone();
+            let index = tokio::task::spawn_blocking(move || -> Result<_> {
+                let index = Index::load(&source.file, bytes, separator, deadline)?;
+                source.check()?;
+                Ok(index)
+            })
+            .await??;
+            ensure!(Instant::now() < deadline, "record setup timed out");
+            seed.check()?;
+            seed.records = Some(Arc::new(index));
         }
         seed.setup = start.elapsed();
         Ok(seed)
@@ -176,7 +178,7 @@ impl<'a> Seed<'a> {
         match self.spec.access(case) {
             Access::ReadOnly => !self.shared(),
             Access::Private => true,
-            Access::None | Access::ExpectStdout => false,
+            Access::None | Access::ExpectStdout | Access::ExpectLines | Access::ExpectNul => false,
         }
     }
 
@@ -213,6 +215,10 @@ impl<'a> Seed<'a> {
             return Ok((None, runner));
         }
         self.check()?;
+        if matches!(access, Access::ExpectLines | Access::ExpectNul) {
+            let index = self.records.clone().context("missing record index")?;
+            return Ok((None, execute::Check::Stdout(Expected::Records(index))));
+        }
         if access == Access::ExpectStdout {
             let expected = Expected::new(self.source.file.clone(), self.bytes);
             return Ok((None, execute::Check::Stdout(expected)));
@@ -233,7 +239,12 @@ impl<'a> Seed<'a> {
     async fn copy(&self, read_only: bool, deadline: Instant) -> Result<Input> {
         let source = self.source.clone();
         let start = Instant::now();
-        let file = Input(Arc::new(self.work.sandbox()?));
+        let file = Input(Arc::new(
+            self.work
+                .as_ref()
+                .context("missing fixture workspace")?
+                .sandbox()?,
+        ));
         let bytes = source.bytes;
         let memory = self.scratch_copies.is_some();
         let mode = if read_only { 0o400 } else { 0o600 };
@@ -277,7 +288,10 @@ impl<'a> Seed<'a> {
 
     pub fn finish(self) -> Result<Value> {
         self.source.check()?;
-        let report = json!({"setup_ms":self.setup.as_millis(),"bytes":self.bytes,
+        if let Some(file) = &self.project {
+            file.check()?;
+        }
+        let mut report = json!({"setup_ms":self.setup.as_millis(),"setup_us":self.setup.as_micros(),"bytes":self.bytes,
                "read_only":self.writers==0 && self.readers>0,"shared":self.shared(),
                "writers":self.writers,"readers":self.readers,"stdout_checks":self.checks,
                "hole_bytes":self.skipped_bytes.get(),
@@ -290,6 +304,12 @@ impl<'a> Seed<'a> {
                 guard.retire(),
                 "read-only fixture changed or monitoring was lost"
             );
+        }
+        if let Some(index) = self.records {
+            report["record_index"] = index.report();
+        }
+        if self.project.is_some() {
+            report["source"] = json!("project");
         }
         Ok(report)
     }

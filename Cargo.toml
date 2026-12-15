@@ -10,6 +10,7 @@ publish = false
 anyhow = "1"
 axum = { version = "0.8", features = ["ws"] }
 base64 = "0.22"
+foldhash = "0.2.0"
 futures-util = "0.3"
 hmac = "0.12"
 listenfd = "1"

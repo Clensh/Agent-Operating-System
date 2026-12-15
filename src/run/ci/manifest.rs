@@ -1,4 +1,7 @@
-use super::super::{Plan, Step, admission::DEFAULT_MIB};
+use super::super::{
+    Plan, Step,
+    admission::{DEFAULT_MIB, Target},
+};
 use super::suite::Suite;
 use crate::{
     jobs::{CHECKS, Task},
@@ -50,6 +53,7 @@ pub(super) struct Recipe {
     pub scratch_mib: Option<u64>,
     pub runner: Option<Task>,
     pub elastic: bool,
+    pub target: Target,
     pub inputs: Vec<String>,
     pub estimate_ms: Option<u64>,
     pub observed_ms: Option<u64>,
@@ -133,12 +137,13 @@ impl Pipeline {
                 !auto || step.cpu_millicores.is_none(),
                 "auto threads cannot have a fractional CPU request"
             );
+            let mut target = Target::build(MAX_LANES);
             if let Some(suite) = &decl.suite {
                 ensure!(
                     step.cpu_millicores.is_none(),
                     "suites need whole thread slots"
                 );
-                suite.validate(
+                target = suite.validate(
                     &crate::run::under(root, step.cwd.as_deref())?,
                     step.memory_mib.unwrap_or(DEFAULT_MIB),
                     decl.scratch_mib.unwrap_or(0),
@@ -185,9 +190,13 @@ impl Pipeline {
                     );
                 }
             }
+            if !elastic {
+                target = Target::build(1);
+            }
             steps.push(step);
             recipes.push(Recipe {
                 suite: decl.suite,
+                target,
                 prepare: decl.prepare,
                 scratch_mib: decl.scratch_mib,
                 runner,

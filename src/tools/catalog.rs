@@ -82,7 +82,7 @@ pub(super) const TOOLS: &[Tool] = &[
         Normal,
         &[],
         &[Base],
-        "Preview .aos/ci.json, priority and optional changes from a local base. Capacity uses the queue when available or the terminal otherwise. Static suites show reader, writer and output check counts. Use case.fixture_access for read_only, private, none or expect_stdout. The latter checks all output from one argv against the fixture, with no reporter or output log. Discovery, setup and tests do not run. A partial selection is never full evidence. Use the approved terminal for aos ci run or aos check ci.",
+        "Preview .aos/ci.json, priority and optional changes from a local base. Capacity uses the queue when available or the terminal otherwise. Give suite.fixture max_mib and one of argv or a step-relative path. Set fixture_access to read_only, private, none or expect_stdout for exact bytes. Only when order is irrelevant, expect_lines or expect_nul checks all LF or NUL terminated records, including duplicates. All output checks take one argv without a reporter and log only stderr. Static suites show check counts and record memory costs. Discovery, setup and tests do not run. A partial selection is never full evidence. Use the approved terminal for aos ci run or aos check ci.",
     ),
     tool(
         "plan_commands",

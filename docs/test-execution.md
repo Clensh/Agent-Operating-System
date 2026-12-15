@@ -8,6 +8,7 @@ Start with `aos ci run` in a trusted checkout. Find the longest step and compare
 | Single-threaded groups slow down when they run together | Compare [CPU placement](#spread-independent-groups-across-cpus) with ordinary scheduling | Keep the group limit fixed. Compare CPU, elapsed time and the longest group. |
 | A slow setup repeated by every integration test | Build one fresh fixture and give writers private copies | Include fixture creation, copying and cleanup in wall time. |
 | Several programs read the same large file | Set `fixture_access` to `read_only` for those groups, or `suite.fixture.read_only` for the whole suite | Check `shared`, `copies` and whole-run CPU time. |
+| Sorting just to check the contents of a collection | [Check unordered records](#check-a-collection-without-sorting-it) with duplicate counts | Include the index build and process CPU alongside execution. |
 | Temporary files and database syncs | Opt into `scratch_mib` for disposable data | Check the actual backend and run persistence tests on real storage. |
 | A single CPU-bound function | Profile the function, choose a better algorithm or optimize the hot dependency | Measure CPU time for that named test and the extra build cost. |
 | A large compile before the first assertion | Capture test binaries once in discovery, or [prepare a build](ci.md) | Report the build and execution intervals separately. |
@@ -55,6 +56,10 @@ The example asks Cargo for its test executables, runs each executable once and k
 ### Limits and timing
 
 `case_memory_mib` estimates a group's peak working memory. Include its descendants. The step must have room for one group and any scratch reservation. Agent OS also accounts for extra thread reservations, the machine's live memory and process headroom and the graph-wide command limit. Estimates guide admission. The worker's kernel limits apply to all its children together.
+
+For a static list with no fixture command, the scheduler subtracts scratch and shared comparison memory once. It charges another group only for the memory beyond the amount already reserved. A 260 MiB step with 32 MiB of scratch can run two 64 MiB groups without another memory reservation. This still requires a second CPU slot, process slot and command permit. If a compiler cannot expand, the scheduler checks whether a smaller group fits. Discovery and fixture commands can launch a compiler, so they keep the 384 MiB allowance per extra thread.
+
+Inspect `thread_plan` and `memory_plan_mib` by step ID in `aos ci plan`. A run records `threads` and `reserved_mib` on each started step. These values describe the launch. Check `suite.peak_parallelism` for actual overlap. With fixed integer `threads`, the total group budget stays within the declared step memory. Account for all workers when specifying it.
 
 Suites use whole thread slots and default to automatic allocation. Every group receives a one-thread hint for common tools. Programs can override hints. When every allocated slot is occupied, the scheduler can expand in increments of roughly half the current width with 21–78% CPU usage. Ordinary growth stops at three groups per available slot. At 20% or less it can double the width, up to four times the initial allocation. The graph, suite, task and memory limits still apply. At 95% or more it retires extra slots as running commands finish.
 
@@ -126,7 +131,13 @@ The producer must exit with every writer closed, including background writers. T
 
 To opt into RAM, set `"scratch_mib": 96` on the step and `"scratch": true` inside `fixture`. Reserve room for the original, every concurrent copy and temporary files including journals. At 24 MiB per file the example can hold three copies plus the seed. Reserve additional space if the cases write other files. The scheduler falls back to private disk storage before setup when RAM is unavailable. Actual output can exceed estimates and cause the command to fail. Avoid RAM for durability tests and databases that must survive a crash.
 
-`suite.fixture` records `setup_ms`, `bytes`, `copies`, `reflinks`, `hole_bytes`, `scratch` and the sum of copy times in microseconds. `hole_bytes` is the sum of logical bytes the copy routine could leave unwritten across all copies. Reflinks are counted separately. The setup interval is separate from discovery and execution. Each private copy counts toward its group's execution time. This feature assumes trusted code, deterministic input and independent consumers. Keep producer tests separate when creation itself is under test.
+`suite.fixture` records `setup_us`, `setup_ms`, `bytes`, `copies`, `reflinks`, `hole_bytes`, `scratch` and the sum of copy times in microseconds. `hole_bytes` is the sum of logical bytes the copy routine could leave unwritten across all copies. Reflinks are counted separately. The setup interval is separate from discovery and execution. Each private copy counts toward its group's execution time. This feature assumes trusted code, deterministic input and independent consumers. Keep producer tests separate when creation itself is under test.
+
+### Use a file already in the project
+
+For a reviewed reference, set `"fixture": {"path": "tests/data/expected.txt", "max_mib": 2}`. Pick exactly one of `path` and `argv`. A path is relative to the **step** directory, even when individual commands change directory. Planning checks the name without reading the data. Execution opens a [visible project path](../src/project/files.rs) without following links and requires a single-link, nonempty regular file within the size bound. Keep it unchanged. The worker rechecks the input and its name before accepting a run. A project file remains visible to trusted project code through its ordinary path.
+
+Only copies use temporary space for this source. With `scratch: true`, the minimum is one `max_mib` for the step. An existing reference plus one private slot can serve multiple writers in turn. Concurrent writers require room for more copies. For a suite made up entirely of output checks, omit `fixture.scratch`. Those checks need neither a generated file nor a private copy.
 
 ### Let readers share one file
 
@@ -176,6 +187,7 @@ Use `fixture_access` on individual groups when only some of them write. For exam
 | `private` | An independent writable file in a new directory. A read-only suite rejects this setting. |
 | `read_only` | A monitored shared file on supported hosts with two or more readers. Otherwise a private file with mode `0400`. |
 | `expect_stdout` | A binary comparison between the command’s stdout and the reference. No file path is passed. |
+| `expect_lines` or `expect_nul` | All LF or NUL terminated records, in any order, with duplicate counts. No file path is passed. |
 | `none` | No file and no `AOS_FIXTURE` environment variable. The group still runs. |
 
 A setting requires a suite fixture. Nulls and unknown values fail validation. Agent OS checks the whole list before running the producer, including groups from discovery. The configured producer always runs once, even if discovery returns only groups with `none`. For static lists, `aos ci plan` and the `ci_plan` tool report reader, writer and output check counts without running setup. Execution reports these counts for every fixture.
@@ -213,8 +225,37 @@ The worker compares raw bytes from the command with the reference as the program
 
 - An exact match **and** successful exit are required. The worker drains remaining output after a mismatch. A failed command keeps its own error. A timeout or incomplete comparison cannot pass.
 - Each completed comparison records `stdout_check` with `expected_bytes`, `actual_bytes` and `first_difference`. The latter is null on equality. Positions start at 1, including the first missing or extra byte. The live view displays the position when the first failure is an output mismatch. Neither the output nor the expected bytes enter the log. Stderr follows the usual log limits.
-- With `scratch: true`, reserve at least one `max_mib` for a suite with no file consumers. Any reader or writer raises the minimum to two. Add space for temporary files. Budget up to 512 KiB of comparison buffers per active output plus the pipe and the program. For sustained Linux output, the worker can request a [larger pipe](https://man7.org/linux/man-pages/man2/F_GETPIPE_SZ.2const.html). Failure to enlarge it leaves correctness unchanged.
+- For a generated fixture with `scratch: true`, reserve at least one `max_mib` for a suite with no file consumers. Any reader or writer raises the minimum to two. Add space for temporary files. Budget up to 512 KiB of comparison buffers per active output plus the pipe and the program. For sustained Linux output, the worker can request a [larger pipe](https://man7.org/linux/man-pages/man2/F_GETPIPE_SZ.2const.html). Failure to enlarge it leaves correctness unchanged.
 - `suite.fixture.stdout_checks` counts configured output groups. `suite.stdout_checks` counts completed comparisons including mismatches. Neither counts as a framework-reported unit test. Determine pass or failure from the actual group and suite results.
+
+## Check a collection without sorting it
+
+Suppose a catalog export promises the same product IDs, including repeated purchases, in **any order**. Reading two lists, sorting them and comparing corresponding items spends CPU on an order the contract never required. With `expect_lines` the worker indexes the reference once per suite. Every exporter can emit IDs as it finds them. There is no sorted output file.
+
+```json
+{
+  "version": 1,
+  "steps": [{
+    "id": "purchases",
+    "threads": "auto",
+    "memory_mib": 192,
+    "suite": {
+      "case_memory_mib": 64,
+      "fixture": {"path": "tests/data/purchases.txt", "max_mib": 4},
+      "cases": [
+        {"id": "python", "argv": ["python3", "purchases.py"], "fixture_access": "expect_lines"},
+        {"id": "node", "argv": ["node", "purchases.mjs"], "fixture_access": "expect_lines"}
+      ]
+    }
+  }]
+}
+```
+
+- Pick **one delimiter per suite**. `expect_lines` splits on LF. `expect_nul` splits on NUL, convenient for paths containing newlines. Both inputs must terminate every record. Empty records count, CR is data, and no decoding, normalization or whitespace removal takes place. Keep `expect_stdout` for a promised order. Escaped formats with embedded separators need an unambiguous representation first.
+- Each check takes one `argv` without a reporter. Only stderr enters the log. It must exit successfully and match the exact number of copies of every record. The [hash function](https://docs.rs/foldhash/0.2.0/foldhash/) selects a bucket. The worker always checks the bytes. It refuses to build an excessively crowded index. The reference can contain at most 1,048,576 records of up to 65,536 bytes each, excluding delimiters.
+- Allow `max_mib + 24` MiB once for the reference and index, plus 5 MiB per concurrent group for private counts and buffers. Add these to `scratch_mib` and the ordinary group memory. In the example two groups fit in 166 MiB before other work. Static plans show `record_check`. Dynamic plans enforce the same budget after discovery and before generating the fixture.
+- Read `suite.fixture.record_index` for total and distinct counts. Each `stdout_check.records` reports the separator, expected count and matched prefix count. On failure, `first_difference` locates the start of the first unexpected, excess or incomplete record in the actual stream, starting at byte 1. If complete records are missing at EOF, it points just past the last byte received.
+- Measure total CPU and wall time with the same commands and budget. A tiny list, a single already ordered output or a producer with an efficient in-process comparison can cost less without an index. Never remove a sorting assertion from a test of sorting.
 
 ## Call the comparison from a test
 
