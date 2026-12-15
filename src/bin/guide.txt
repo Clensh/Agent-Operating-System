@@ -32,7 +32,7 @@ JSON
 CI in a trusted checkout. Inspect .aos/ci.json before executing project code.
 aos ci init [RUNNER ...]                Create the manifest without replacing an existing one
 aos ci sdk [--include|--object|--library|--json-library|--records-library|--node-preload]  Locate the Linux test SDK
-aos ci reduce OP COUNT MAX_MIB        Read COUNT length-prefixed buffers and print ID RESULT for each
+aos ci reduce OP[,OP...] COUNT MAX_MIB   Print ID and up to 32 results per length-prefixed buffer
 Use sum, xor, or, and, count=BYTE, min or max. Search with first-in=LO..HI,
 last-in=LO..HI, first-out=LO..HI or last-out=LO..HI (inclusive byte bounds).
 Positions start at 1. No match returns 0. Prefix each frame with its 4-byte

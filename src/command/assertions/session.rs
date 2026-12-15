@@ -2,7 +2,10 @@
 //! one reference before the length-prefixed outputs. Reductions take just
 //! the outputs. A later success cannot erase an earlier failure.
 use super::{MAX_MIB, MIB, Reference, Separator};
-use crate::command::bytes::reduce::Op;
+use crate::command::bytes::{
+    batch::{self, Check, MAX_CHECKS},
+    reduce::Op,
+};
 use anyhow::{Context, Result, bail, ensure};
 use std::io::{self, Read, Write};
 
@@ -44,37 +47,26 @@ fn bounds(count: &str, max_mib: &str) -> Result<(u32, u64)> {
     Ok((count, max_mib))
 }
 
-// Stop searching after a decisive result, but consume the entire payload.
-// A short read must fail even when the first byte was a match.
-fn read_value(reader: &mut impl io::BufRead, limit: usize, op: Op) -> Result<u64> {
+// A terminal result can stop one search. Every other operation and
+// the framing checks still need the complete input.
+fn read_values(reader: &mut impl io::BufRead, limit: usize, checks: &mut [Check]) -> Result<()> {
     let size = frame_size(reader, limit)?;
-    let mut left = size;
-    let mut result = op.run(&[]);
-    while left != 0 {
+    let mut consumed = 0;
+    for check in checks.iter_mut() {
+        check.reset();
+    }
+    while consumed < size {
         let chunk = match reader.fill_buf() {
             Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
             other => other?,
         };
         ensure!(!chunk.is_empty(), "incomplete frame");
-        let n = left.min(chunk.len());
-        let next = || op.run(&chunk[..n]);
-        result = match op {
-            Op::Sum | Op::Count(_) => result + next(),
-            Op::Xor => result ^ next(),
-            Op::And if result != 0 => result & next(),
-            Op::Or if result != 255 => result | next(),
-            Op::Min if result != 0 => result.min(next()),
-            Op::Max if result != 255 => result.max(next()),
-            Op::Search(search) if search.reverse || result == 0 => match next() {
-                0 => result,
-                pos => (size - left) as u64 + pos,
-            },
-            _ => result,
-        };
+        let n = (size - consumed).min(chunk.len());
+        batch::extend(checks, &chunk[..n], consumed);
         reader.consume(n);
-        left -= n;
+        consumed += n;
     }
-    Ok(result)
+    Ok(())
 }
 
 fn operation(s: &str) -> Result<Op> {
@@ -105,20 +97,35 @@ fn operation(s: &str) -> Result<Op> {
     })
 }
 
-// Stream the actual data once. Only the two decimal fields per result
-// return across the pipe. A reply is flushed before asking for the next input.
+// Send one reply per frame with decimal values in request order. Flush
+// before reading the next frame so callers can check each result immediately.
 fn reduce(args: &[String]) -> Result<()> {
     let [name, count, limit] = args else {
-        bail!("expected aos ci reduce OP COUNT MAX_MIB")
+        bail!("expected aos ci reduce OP[,OP...] COUNT MAX_MIB")
     };
-    let op = operation(name)?;
+    let mut checks = Vec::new();
+    for op in name.split(',') {
+        ensure!(
+            checks.len() < MAX_CHECKS,
+            "at most {MAX_CHECKS} operations per buffer"
+        );
+        checks.push(Check::new(operation(op)?));
+    }
     let (count, limit) = bounds(count, limit)?;
     let mut input = io::BufReader::with_capacity(64 << 10, io::stdin().lock());
     let mut output = io::stdout().lock();
     for id in 1..=count {
-        let result = read_value(&mut input, limit as usize * MIB, op)
+        read_values(&mut input, limit as usize * MIB, &mut checks)
             .with_context(|| format!("reading buffer {id}"))?;
-        writeln!(output, "{id} {result}")?;
+        if let [one] = checks.as_slice() {
+            writeln!(output, "{id} {}", one.value)?;
+        } else {
+            write!(output, "{id}")?;
+            for check in &checks {
+                write!(output, " {}", check.value)?;
+            }
+            writeln!(output)?;
+        }
         output.flush()?;
     }
     ensure!(
@@ -207,9 +214,11 @@ fn short_reads_and_adjacent_frames_keep_each_reduction_independent() {
         for size in [1, 3, 64, 256, 4096] {
             let mut reader = io::BufReader::with_capacity(size, frames.as_slice());
             for data in [&first[..], &[], last] {
-                assert_eq!(read_value(&mut reader, 512, op).unwrap(), op.run(data));
+                let mut checks = [Check::new(op)];
+                read_values(&mut reader, 512, &mut checks).unwrap();
+                assert_eq!(checks[0].value, op.run(data));
             }
-            assert!(read_value(&mut reader, 512, op).is_err());
+            assert!(read_values(&mut reader, 512, &mut [Check::new(op)]).is_err());
         }
     }
 }

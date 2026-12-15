@@ -9,6 +9,7 @@ from pathlib import Path
 def check(directory):
     library = c.CDLL(str(directory.resolve() / "libaos_bytes.so.1"))
     reductions(library)
+    combined(library)
     python_adapter(directory)
     call = library.aos_compare_bytes_v1
     call.argtypes = [c.c_void_p, c.c_size_t] * 2
@@ -78,6 +79,43 @@ def reductions(library):
     assert call(b"\xff" * size, size, 0, 0) == 255 * size
 
 
+def combined(library):
+    scan = library.aos_reduce_many_v1
+    scan.argtypes = [c.c_void_p, c.c_size_t, c.POINTER(c.c_uint32), c.c_size_t, c.POINTER(c.c_uint64)]
+    scan.restype = c.c_uint32
+    # The bytes before and after the output must remain untouched. Errors
+    # anywhere in the request must leave all result slots untouched as well.
+    values = (c.c_uint64 * 34)(*([123456789] * 34))
+    out = c.cast(c.byref(values, 8), c.POINTER(c.c_uint64))
+    query = (c.c_uint32 * 64)(*([0, 0] * 32))
+    for count in (0, 33, 1 << 32):
+        assert scan(b"A", 1, query, count, out) == 0
+    assert scan(b"A", 1, None, 1, out) == 0
+    unaligned = c.cast(c.byref(query, 1), c.POINTER(c.c_uint32))
+    assert scan(b"A", 1, unaligned, 1, out) == 0
+    misaligned = c.cast(c.byref(values, 1), c.POINTER(c.c_uint64))
+    assert scan(b"A", 1, query, 1, misaligned) == 0
+    assert scan(b"A", 1, query, 1, None) == 0
+    assert scan(b"A", 1 << 32, query, 1, out) == 0
+    assert scan(None, 1, query, 1, out) == 0
+    query[62] = 4
+    query[63] = 256
+    assert scan(b"A", 1, query, 32, out) == 0
+    assert values[:] == [123456789] * 34
+    query[63] = 0
+    assert scan(b"A", 1, query, 32, out) == 32
+    assert values[:] == [123456789] + [65] * 31 + [0, 123456789]
+    ops = [(i, 0) for i in range(7)] + [(4, 255), (16, 10 * 257), (17, 127),
+                                       (18, 245 * 256 + 255), (19, 255), (0, 0)]
+    raw = (c.c_uint32 * (2 * len(ops)))(*(v for pair in ops for v in pair))
+    for data in [b"", b"\x7f", b"\xff" * 511, b"\x00" * 32769, bytes(range(256)) * 550,
+                 b"\xff" * (17 << 20)]:
+        expected = [library.aos_reduce_bytes_v1(data, len(data), *op) for op in ops]
+        values[1 + len(ops)] = 77
+        assert scan(data or None, len(data), raw, len(ops), out) == len(ops)
+        assert values[:len(ops) + 2] == [123456789, *expected, 77]
+
+
 def python_adapter(directory):
     import builtins
     import functools
@@ -108,6 +146,21 @@ def python_adapter(directory):
     assert api.sum(bytearray(data)) == sum(data)
     assert api.count(data, b"\x00\x01") == 29
     assert api.sum is not builtins.sum and api.reduce is not functools.reduce
+
+    batch = api.batch("sum,count=0,first-in=10,last-in=10,first-out=0..254,min,max,and,or,xor,sum")
+    assert batch(data) == (sum(data), 29, 11, 28 * 255 + 11, 0, 0, 254, 0, 255, 255, sum(data))
+    assert batch(b"") == (0, 0, 0, 0, 0, 255, 0, 255, 0, 0, 0)
+    assert api.batch(",".join(["sum"] * 32))(b"abc") == (294,) * 32
+    for func, arg in [
+        (batch, bytearray(data)), (batch, None), (api.batch, "min,"),
+        (api.batch, ",".join(["sum"] * 33)), (api.batch, "sum,unknown"),
+        (api.batch, "count=1..3"), (api.batch, "last-out=2..0"), (api.batch, "count=256")
+    ]:
+        try:
+            func(arg)
+        except (ValueError, TypeError):
+            continue
+        raise AssertionError("invalid batch accepted")
 
     class Custom(bytes):
         def __iter__(self):
@@ -159,6 +212,9 @@ def node_adapter(binary, sdk, home):
             'const before = stats().calls\n'
             'const sum = data.reduce((total: number, x: number): number=>total+x, 0)\n'
             'assert.equal(sum, 327685)\n'
+            'const {batch} = createRequire(import.meta.url)(process.env.AOS_BYTES_SDK+"/aos_bytes.cjs")\n'
+            'const answer: Float64Array = batch("sum,first-in=5,last-in=5")(data)\n'
+            'assert.deepEqual([...answer], [327685, 1, data.length])\n'
             'assert.equal(data.every((b: number): boolean => b >= 5 && b <= 9), true)\n'
             'assert.equal(data.findLastIndex((b: number) => b === 4), -1)\n'
             'assert.equal(stats().calls - before, 3)\n'
@@ -185,7 +241,8 @@ def node_adapter(binary, sdk, home):
             return result["ok"]
 
         assert run()
-        script.write_text(script.read_text().replace("327685", "327684"))
+        # Keep the preceding single calculation correct. Only the batch fails.
+        script.write_text(script.read_text().replace("[327685,", "[327684,"))
         assert not run()
         preload = sdk / "preload.cjs"
         subprocess.run(["node", "--no-addons", "--require", preload, root / "ops.test.cjs"],

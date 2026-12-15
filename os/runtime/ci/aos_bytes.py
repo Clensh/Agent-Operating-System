@@ -4,7 +4,7 @@ import builtins
 import functools
 import operator
 
-__all__ = ["available", "sum", "min", "max", "count", "reduce", "find_range"]
+__all__ = ["available", "sum", "min", "max", "count", "reduce", "find_range", "batch"]
 
 
 @functools.lru_cache(maxsize=1)
@@ -14,12 +14,17 @@ def _load():
         from pathlib import Path
 
         library = Path(__file__).resolve().with_name("libaos_bytes.so.1")
-        function = c.CDLL(str(library)).aos_reduce_bytes_v1
+        lib = c.CDLL(str(library))
+        function = lib.aos_reduce_bytes_v1
     except (ImportError, OSError, AttributeError):
         return None
     function.argtypes = [c.c_char_p, c.c_size_t, c.c_uint32, c.c_uint32]
     function.restype = c.c_uint64
-    return function
+    if hasattr(lib, "aos_reduce_many_v1"):
+        many = lib.aos_reduce_many_v1
+        many.argtypes = [c.c_char_p, c.c_size_t, c.POINTER(c.c_uint32), c.c_size_t, c.POINTER(c.c_uint64)]
+        many.restype = c.c_uint32
+    return lib
 
 
 def available():
@@ -30,9 +35,9 @@ def _scan(data, op, arg=0):
     # ctypes may release the GIL. Only exact, immutable bytes can be borrowed.
     # An explicit length keeps embedded NULs and excludes the terminator.
     if type(data) is bytes and 1024 <= len(data) <= 0xFFFFFFFF:
-        call = _load()
-        if call is not None:
-            value = call(data, len(data), op, arg)
+        lib = _load()
+        if lib is not None:
+            value = lib.aos_reduce_bytes_v1(data, len(data), op, arg)
             if value != 0xFFFFFFFFFFFFFFFF:
                 return value
     return None
@@ -103,3 +108,77 @@ def reduce(function, iterable, /, *args, **kwargs):
                     return value
                 break
     return functools.reduce(function, iterable, *args, **kwargs)
+
+
+_SIMPLE = {"sum": 0, "xor": 1, "or": 2, "and": 3, "min": 5, "max": 6}
+_RANGE = {"first-in": 16, "first-out": 17, "last-in": 18, "last-out": 19}
+
+
+def _byte(text):
+    if not text.isascii() or not text.isdigit() or len(text) > 3 or int(text) > 255:
+        raise ValueError("expected a decimal byte from 0 to 255")
+    return int(text)
+
+
+def _decode(name):
+    if name in _SIMPLE:
+        return _SIMPLE[name], 0
+    kind, _, value = name.partition("=")
+    if kind == "count":
+        return 4, _byte(value)
+    if kind not in _RANGE:
+        raise ValueError("unknown byte operation")
+    a, sep, b = value.partition("..")
+    lo, hi = _byte(a), _byte(b if sep else a)
+    if lo > hi:
+        raise ValueError("byte range is reversed")
+    return _RANGE[kind], (lo << 8) | hi
+
+
+def _ordinary(data, op, arg):
+    if op == 0:
+        return builtins.sum(data)
+    if op == 4:
+        return data.count(arg)
+    if op == 5:
+        return builtins.min(data, default=255)
+    if op == 6:
+        return builtins.max(data, default=0)
+    if op >= 16:
+        return find_range(data, arg >> 8, arg & 255,
+                          outside=bool(op & 1), reverse=bool(op & 2)) + 1
+    return functools.reduce(_OPERATORS[op], data, 255 if op == 3 else 0)
+
+
+def batch(spec):
+    """Compile 1–32 comma-separated checks for reuse on immutable bytes.
+
+    Return a callable producing a fresh tuple. Positions start at 1 and
+    a missing search returns 0, matching the C and stream interfaces.
+    """
+    if type(spec) is not str:
+        raise TypeError("expected a string of byte operations")
+    if len(spec) > 1024 or spec.count(",") >= 32:
+        raise ValueError("at most 32 operations per buffer")
+    ops = tuple(_decode(name) for name in spec.split(","))
+    n = len(ops)
+    call = getattr(_load(), "aos_reduce_many_v1", None)
+    if call is not None:
+        import ctypes as c
+
+        codes = (c.c_uint32 * (2 * n))(*(x for pair in ops for x in pair))
+        output = c.c_uint64 * n
+
+    def check(data):
+        if type(data) is not bytes:
+            raise TypeError("expected immutable bytes")
+        if len(data) > 0xFFFFFFFF:
+            raise ValueError("too many input bytes")
+        if call is None:
+            return tuple(_ordinary(data, *op) for op in ops)
+        values = output()
+        if call(data, len(data), codes, n, values) != n:
+            raise RuntimeError("native batch rejected")
+        return tuple(values)
+
+    return check

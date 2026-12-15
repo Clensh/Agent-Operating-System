@@ -150,8 +150,8 @@ test('fallback preserves callbacks, exceptions, seeds and mutable backing stores
 
 test('classification preserves match state and avoids user accessors', () => {
     const data = new Uint8Array(bytes)
-    for (const key of ['length', 'byteOffset', 'buffer', 'byteLength', 'constructor']) {
-        Object.defineProperty(data, key, {get() { throw Error('getter ' + key) }})
+    for (const key of ['length', 'byteOffset', 'buffer', 'byteLength', 'constructor', Symbol.toStringTag]) {
+        Object.defineProperty(data, key, {get() { throw Error('getter ' + String(key)) }})
     }
     const before = stats().calls
     ;/^(first)(second)/.test('firstsecond')
@@ -178,6 +178,60 @@ test('plans stay immutable and new closures keep the selected operation', () => 
     assert.equal(stats().calls, before + 10)
     assert.equal(input.subarray(0, 63).reduce(add, 0), 126)
     assert.equal(stats().calls, before + 10)
+})
+
+test('immediate decisions do not cross the adapter boundary or inspect the wrong end', () => {
+    const data = Buffer.alloc(32784, 66).subarray(3, 32780)
+    data[0] = 4
+    data[data.length - 1] = 254
+    const before = stats()
+    assert.equal(data.findIndex(b => b === 4), 0)
+    assert.equal(data.findLastIndex(b => b >= 127), data.length - 1)
+    assert.equal(data.every(b => b >= 32 && b <= 127), false)
+    assert.equal(data.some(b => b < 9), true)
+    assert.equal(data.find(b => b < 5), 4)
+    assert.equal(data.findLast(b => b !== 66), 254)
+    assert.equal(data.some(b => b === 99), false)
+    assert.equal(data.findIndex(b => b > 240), data.length - 1)
+    assert.equal(data.findLastIndex(b => b < 31), 0)
+    const after = stats()
+    assert.equal(after.edges - before.edges, 6)
+    assert.equal(after.calls - before.calls, 9)
+})
+
+test('compiled checks stay ordered across calls and reject unstable or malformed inputs', () => {
+    const {batch, backend} = require(join(process.env.AOS_BYTES_SDK, 'aos_bytes.cjs'))
+    assert.equal(backend, stats().backend)
+    const run = batch('sum,count=255,min,max,xor,and,or,first-in=0,last-in=0,first-out=255..255,sum')
+    const result = run(bytes)
+    assert.ok(result instanceof Float64Array)
+    assert.deepEqual([...result], [total, bytes.length - 1, 0, 255, 0, 0, 255, 2, 2, 2, total])
+    assert.deepEqual([...run(new Uint8Array())], [0, 0, 255, 0, 0, 255, 0, 0, 0, 0, 0])
+    result[0] = 4
+    assert.equal(run(bytes)[0], total)
+    assert.deepEqual([...batch(Array(32).fill('count=0').join(','))(bytes)], Array(32).fill(1))
+    for (const spec of [null, [], '', ',sum', 'sum,', 'sum,constructor', 'or=1', 'count',
+        'count=-1', 'count=256', 'count=1e1', 'first-in=..5', 'last-out=3..2',
+        'last-in=1..2..3', 'count=1..2', Array(33).fill('max').join(',')]) {
+        assert.throws(() => batch(spec), TypeError)
+    }
+    const detached = new Uint8Array(8)
+    structuredClone(detached.buffer, {transfer: [detached.buffer]})
+    for (const invalid of [detached, new Uint8Array(new SharedArrayBuffer(2048)),
+        new Uint8Array(new ArrayBuffer(16, {maxByteLength: 32})), new Uint32Array(2),
+        new Proxy(bytes, {}), null, []]) assert.throws(() => run(invalid), TypeError)
+    if (backend !== 'node-api') return
+    const {many} = require(join(process.env.AOS_BYTES_SDK, 'bytes.node'))
+    const codes = new Uint32Array([0, 0, 4, 0])
+    assert.deepEqual([...many(bytes, codes)], [total, 1])
+    for (const invalid of [null, [0, 0], new Uint32Array(), new Uint32Array(3),
+        new Uint32Array(66), new Uint32Array([0, 0, 4, 256]), new Uint32Array(new SharedArrayBuffer(8)),
+        new Uint8Array(4), new Proxy(codes, {})]) {
+        assert.equal(many(bytes, invalid), undefined)
+    }
+    assert.equal(many(detached, codes), undefined)
+    assert.equal(many(new Uint8Array(new SharedArrayBuffer(8)), codes), undefined)
+    assert.equal(many(bytes, codes, 1), undefined)
 })
 
 test('the installed backend validates input types even when called directly', () => {

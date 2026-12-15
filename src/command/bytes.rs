@@ -1,6 +1,8 @@
 //! Locate a byte-level difference without allocating or using a digest.
 //! Kept independent of std so native tests can link this same implementation.
 
+#[path = "bytes/batch.rs"]
+pub(crate) mod batch;
 #[path = "bytes/reduce.rs"]
 pub(crate) mod reduce;
 

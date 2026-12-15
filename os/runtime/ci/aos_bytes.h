@@ -33,6 +33,15 @@ enum aos_reduction {
 };
 uint64_t aos_reduce_bytes_v1(const void *data, size_t len, uint32_t op, uint32_t arg);
 
+/* For 1 to 32 ordered operations, pass 2 * count consecutive uint32_t
+ * values (operation, argument) and a separate writable buffer for count
+ * uint64_t results. Inputs remain stable and cannot overlap the output.
+ * Return count on success, or 0 without writing any results on invalid
+ * operation, argument, length, null or misaligned array pointer. */
+#define AOS_MAX_BYTE_CHECKS 32
+uint32_t aos_reduce_many_v1(const void *data, size_t len, const uint32_t *operations,
+                            size_t count, uint64_t *results);
+
 #ifdef __cplusplus
 }
 #endif

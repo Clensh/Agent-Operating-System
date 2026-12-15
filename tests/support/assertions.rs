@@ -221,3 +221,50 @@ fn byte_reductions_use_each_complete_frame_and_reject_invalid_requests() {
     assert!(!got.status.success());
     assert_eq!(got.stdout, b"1 519\n");
 }
+
+#[test]
+fn one_frame_answers_multiple_checks_in_order_and_resets_the_results() {
+    let mut large = vec![0; 131075];
+    large[0] = 2;
+    large[65536] = 3;
+    large[131073] = 255;
+    let data = [frame(&[2, 2, 255, 0, 4]), frame(b""), frame(&large)].concat();
+    let ops = "sum,xor,count=2,min,max,or,and,first-in=2,last-in=1..3,last-out=0..127,sum";
+    let got = invoke(&data, &["reduce", ops, "3", "1"]);
+    assert!(
+        got.status.success(),
+        "{}",
+        String::from_utf8_lossy(&got.stderr)
+    );
+    assert_eq!(
+        got.stdout,
+        b"1 263 251 2 0 255 255 0 1 2 3 263\n2 0 0 0 255 0 0 255 0 0 0 0\n3 260 254 1 0 255 255 0 1 65537 131074 260\n"
+    );
+
+    let mut short = data;
+    short.pop();
+    let got = invoke(&short, &["reduce", "first-in=2,min", "3", "1"]);
+    assert!(!got.status.success());
+    assert_eq!(got.stdout, b"1 1 0\n2 0 255\n");
+}
+
+#[test]
+fn batch_must_be_valid_before_it_produces_any_results() {
+    let data = frame(&[255]);
+    let limit = ["sum"; 32].join(",");
+    let got = invoke(&data, &["reduce", &limit, "1", "1"]);
+    assert!(got.status.success());
+    assert_eq!(got.stdout, format!("1{}\n", " 255".repeat(32)).as_bytes());
+    for name in [
+        "",
+        ",sum",
+        "min,",
+        "or,,and",
+        "sum,count=256",
+        "first-in=0,first-out=9..1",
+        &format!("{limit},sum"),
+    ] {
+        let got = invoke(&data, &["reduce", name, "1", "1"]);
+        assert!(got.stdout.is_empty() && !got.status.success(), "{name}");
+    }
+}

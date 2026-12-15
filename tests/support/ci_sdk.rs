@@ -86,6 +86,7 @@ fn locate_the_exact_installed_test_sdk_from_any_workspace() {
     let python = sdk.join("aos_bytes.py");
     assert!(info.get("reduce").is_none());
     assert!(info.get("byte_search").is_none());
+    assert!(info.get("byte_batch").is_none());
     fs::write(&python, "example").unwrap();
     let pre = sdk.join("preload.cjs");
     let kernel = sdk.join("bytes.wasm");
@@ -94,6 +95,8 @@ fn locate_the_exact_installed_test_sdk_from_any_workspace() {
     fs::write(sdk.join("byte-callback.cjs"), "example").unwrap();
     assert!(run(&["--node-preload"], false).is_empty());
     fs::write(&kernel, "example").unwrap();
+    assert!(run(&["--node-preload"], false).is_empty());
+    fs::write(sdk.join("byte-kernel.cjs"), "example").unwrap();
     assert_eq!(Path::new(&run(&["--node-preload"], true)), pre);
     let loaded = serde_json::from_str::<Value>(&run(&[], true)).unwrap();
     assert_eq!(loaded["node_preload"], pre.to_str().unwrap());
@@ -105,6 +108,14 @@ fn locate_the_exact_installed_test_sdk_from_any_workspace() {
     assert_eq!(
         loaded["reduce"],
         json!({"abi":1,"symbol":"aos_reduce_bytes_v1","python":python})
+    );
+    assert!(loaded.get("byte_batch").is_none());
+    let node_batch = sdk.join("aos_bytes.cjs");
+    fs::write(&node_batch, "example").unwrap();
+    let batch = serde_json::from_str::<Value>(&run(&[], true)).unwrap();
+    assert_eq!(
+        batch["byte_batch"],
+        json!({"abi":1,"symbol":"aos_reduce_many_v1","max_operations":32,"node":node_batch})
     );
     fs::remove_file(&kernel).unwrap();
     symlink(&object, &kernel).unwrap();

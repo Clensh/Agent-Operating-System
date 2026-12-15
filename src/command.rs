@@ -1,5 +1,6 @@
 //! Shared execution boundary for finite terminal steps and durable checks.
 pub(crate) mod assertions;
+pub(crate) use bytes::batch::MAX_CHECKS as MAX_BYTE_CHECKS;
 mod bytes;
 mod capture;
 mod compare;

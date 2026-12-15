@@ -23,6 +23,9 @@ def check(home, binary, names):
         assert info["reduce"] == {
             "abi": 1, "symbol": "aos_reduce_bytes_v1", "python": str(sdk / "aos_bytes.py")
         }
+        assert info["byte_batch"] == {
+            "abi": 1, "symbol": "aos_reduce_many_v1", "max_operations": 32, "node": str(sdk / "aos_bytes.cjs")
+        }
         check_bytes(sdk)
         assert info["node_preload"] == str(sdk / "preload.cjs")
         if "node" in names:

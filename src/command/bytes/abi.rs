@@ -54,13 +54,92 @@ pub unsafe extern "C" fn aos_reduce_bytes_v1(
     let Ok(op) = bytes::reduce::Op::try_from((code, arg)) else {
         return u64::MAX;
     };
+    // SAFETY: The caller guarantees a stable input for the call.
+    let Some(bytes) = (unsafe { input_slice(data, len) }) else {
+        return u64::MAX;
+    };
+    op.run(bytes)
+}
+
+/// Check a batch before touching output. Zero indicates an invalid request.
+///
+/// # Safety
+/// The same data requirements as aos_reduce_bytes_v1 apply. For valid lengths
+/// and non-null aligned pointers, the caller provides 2 * count initialized
+/// u32s and count writable u64s. The output must not overlap any input.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn aos_reduce_many_v1(
+    data: *const u8,
+    len: usize,
+    operations: *const u32,
+    count: usize,
+    results: *mut u64,
+) -> u32 {
+    use bytes::{
+        batch::{self, Check, MAX_CHECKS},
+        reduce::Op,
+    };
+    if !(1..=MAX_CHECKS).contains(&count)
+        || operations.is_null()
+        || !operations.is_aligned()
+        || results.is_null()
+        || !results.is_aligned()
+    {
+        return 0;
+    }
+    // SAFETY: Bounded length, valid allocation and immutability per caller.
+    let Some(input) = (unsafe { input_slice(data, len) }) else {
+        return 0;
+    };
+    // SAFETY: The caller provides count adjacent pairs. The pointer alignment
+    // and count are checked above. A pair has the same alignment as a u32.
+    let codes = unsafe { core::slice::from_raw_parts(operations.cast::<[u32; 2]>(), count) };
+    if let &[[code, arg]] = codes {
+        let Ok(op) = Op::try_from((code, arg)) else {
+            return 0;
+        };
+        // SAFETY: For one check the caller supplies one writable slot.
+        unsafe { results.write(op.run(input)) };
+        return 1;
+    }
+    // Short lists account for most calls. Avoid initializing 32 slots
+    // every time, without exposing uninitialized state to the reducer.
+    let mut small;
+    let mut full;
+    let buffer: &mut [Check] = if count <= 8 {
+        small = [Check::new(Op::Sum); 8];
+        &mut small
+    } else {
+        full = [Check::new(Op::Sum); MAX_CHECKS];
+        &mut full
+    };
+    let Some(checks) = buffer.get_mut(..count) else {
+        return 0;
+    };
+    for (check, &[code, arg]) in checks.iter_mut().zip(codes) {
+        let Ok(op) = Op::try_from((code, arg)) else {
+            return 0;
+        };
+        *check = Check::new(op);
+    }
+    // Each search can now look at the nearest end of the entire input.
+    batch::extend(checks, input, 0);
+    for (i, check) in checks.iter().enumerate() {
+        // SAFETY: i < count and the caller owns the disjoint output array.
+        unsafe { results.add(i).write(check.value) };
+    }
+    count as u32
+}
+
+// SAFETY: A nonempty range of valid length must be initialized and readable
+// within a single allocation, with no writes for the returned slice's lifetime.
+unsafe fn input_slice<'a>(data: *const u8, len: usize) -> Option<&'a [u8]> {
     if len == 0 {
-        return op.run(&[]);
+        return Some(&[]);
     }
     if data.is_null() || len > isize::MAX as usize || len > u32::MAX as usize {
-        return u64::MAX;
+        return None;
     }
-    // SAFETY: Null and oversized buffers were rejected above. The caller
-    // guarantees that the byte range stays valid until we return.
-    op.run(unsafe { core::slice::from_raw_parts(data, len) })
+    // SAFETY: The caller supplies the guarantees above.
+    Some(unsafe { core::slice::from_raw_parts(data, len) })
 }

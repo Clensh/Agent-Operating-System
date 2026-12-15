@@ -6,6 +6,7 @@ Use this when a test spends time scanning **initialized, private byte buffers**.
 | --- | --- |
 | JavaScript or TypeScript running directly in Node | Enable `native_bytes` for that step |
 | Python | Import individual functions from `aos_bytes` in the test module |
+| Several answers for each input | [Compile a list once](#several-checks-on-one-buffer) or send it to the stream command |
 | Programs that can call a C function | Link `aos_bytes.o` or open `libaos_bytes.so.1` |
 | Other runners and systems without a foreign function interface | Keep one `aos ci reduce` process open for a batch |
 
@@ -86,7 +87,7 @@ const after = stats()
 console.log(after.backend, after.calls - before.calls, after.bytes - before.bytes)
 ```
 
-`bytes` counts submitted bytes. Searches, minimum, maximum, AND and OR may finish reading as soon as the answer cannot change. `operations` gives counts by reduction or search method. `fallback` counts calls delegated to the original methods. The input must remain valid for the entire call. Use public test data. These operations have data-dependent timing.
+`calls` counts eligible calculations completed by the adapter. `edges` counts the subset resolved in JavaScript by checking up to 24 bytes at the requested end. Subtract `edges` from `calls` for the number sent to the backend. `bytes` counts submitted bytes. Searches, minimum, maximum, AND and OR may finish reading as soon as the answer cannot change. `operations` gives counts by reduction or search method. `fallback` counts calls delegated to the original methods. The input must remain valid for the entire call. Use public test data. These operations have data-dependent timing.
 
 ## Python
 
@@ -107,7 +108,7 @@ if sdk := os.environ.get("AOS_BYTES_SDK"):
 assert byte_sum(b"\0\xff" * 4096) == 1_044_480
 ```
 
-[The Python module](../os/runtime/ci/aos_bytes.py) supplies `sum`, `min`, `max`, `count(data, byte)`, `reduce` and `available()`. It borrows only exact immutable `bytes` of at least 1,024 bytes. Use `reduce` with `operator.add`, `operator.xor`, `operator.or_` or `operator.and_` and no initializer. A custom callable, a byte subclass, a nonzero sum start, a key function and other unsupported inputs take the ordinary Python path. The module leaves `builtins` and `functools` alone.
+[The Python module](../os/runtime/ci/aos_bytes.py) supplies `sum`, `min`, `max`, `count(data, byte)`, `reduce` and `available()`. These individual functions borrow only exact immutable `bytes` of at least 1,024 bytes. Use `reduce` with `operator.add`, `operator.xor`, `operator.or_` or `operator.and_` and no initializer. A custom callable, a byte subclass, a nonzero sum start, a key function and other unsupported inputs take the ordinary Python path. The module leaves `builtins` and `functools` alone.
 
 Use `find_range(data, lo, hi, outside=False, reverse=False)` for the first byte in an inclusive interval. It returns a zero-based index or −1. Use `outside=True` to match the complement or `reverse=True` to search from the end. For example, `find_range(b"012x", 48, 57, outside=True)` returns 3. Single-byte equality uses the Python byte string search on built-in byte buffers.
 
@@ -140,11 +141,67 @@ Check for `byte_search` in `aos ci sdk` before using this extension with a libra
 
 For these four calls, pack the lower bound into the high byte of the argument and the upper bound into the low byte. For example, `aos_reduce_bytes_v1(data, length, AOS_FIRST_OUT, (48u << 8) | 57u)` finds the first non-digit. In a stream, `first-in=10` is short for `first-in=10..10`.
 
+## Several checks on one buffer
+
+Use a batch when several checks need the same data. The interface preserves order and repeated operations, including empty input. Each call computes fresh results. A position starts at **1** and a missing match returns **0** in all batch APIs. This differs from Python `find_range` and JavaScript `findIndex`.
+
+Use 1 to 32 comma-separated names without spaces. Use one to three decimal digits per byte. For example, `sum,count=0,first-out=32..126` asks for the sum, the number of zero bytes and the first byte outside printable ASCII.
+
+### Compile the list once
+
+In a step with `native_bytes` enabled, a Node or TypeScript test can load the [explicit API](../os/runtime/ci/aos_bytes.cjs). The module itself leaves prototypes alone. For an ES module, obtain `require` with `createRequire(import.meta.url)` from `node:module`. Outside Agent OS, point `AOS_BYTES_SDK` at the directory printed by `aos ci sdk --include`.
+
+```js
+const assert = require('node:assert/strict')
+const {batch} = require(process.env.AOS_BYTES_SDK + '/aos_bytes.cjs')
+const check = batch('sum,count=0,first-out=32..126')
+assert.deepEqual([...check(Buffer.from([65, 0, 66]))], [131, 1, 2])
+assert.deepEqual([...check(new Uint8Array())], [0, 0, 0])
+```
+
+The callable accepts a fixed, private `Uint8Array` or `Buffer`. It returns a fresh `Float64Array`. Even the largest allowed sum is an exact integer in this format. Read `backend` from the same module. With `node-api` the batch uses one native call. With `wasm` each operation runs separately on bounded copies. These explicit calls are independent of the preload counters.
+
+Python tests can import [`batch`](../os/runtime/ci/aos_bytes.py) using the same path as the [individual helpers](#python). The callable accepts exact immutable `bytes` and returns a fresh tuple. The module uses ordinary operations when the shared library is unavailable.
+
+```python
+from aos_bytes import batch
+
+check = batch("sum,count=0,first-out=32..126")
+assert check(b"A\0B") == (131, 1, 2)
+assert check(b"") == (0, 0, 0)
+```
+
+### Link a native client
+
+Check for `byte_batch` in `aos ci sdk` on a mixed-version fleet. Pass a flat array of consecutive 32-bit operation and argument pairs, then the **pair count**. The output needs one 64-bit slot per pair. All input must be stable for the whole call. Keep both arrays naturally aligned and keep the output separate from both inputs. As with individual operations, a nonempty data pointer must be readable for the supplied length and the limit is `UINT32_MAX` bytes.
+
+```c
+#include <aos_bytes.h>
+#include <assert.h>
+
+int main(void) {
+    const unsigned char data[] = {65, 0, 66};
+    const uint32_t ops[] = {AOS_SUM, 0, AOS_COUNT, 0, AOS_FIRST_OUT, (32u << 8) | 126u};
+    uint64_t answers[3];
+    if (aos_reduce_many_v1(data, sizeof data, ops, 3, answers) != 3) return 1;
+    assert(answers[0] == 131 && answers[1] == 1 && answers[2] == 2);
+    return 0;
+}
+```
+
+The function validates every operation before writing any answer. Invalid requests return zero with the output unchanged. Only consume results when the return value matches the nonzero count. All the usual pointer and lifetime rules in the [header](../os/runtime/ci/aos_bytes.h) still apply.
+
+### What gets faster
+
+One request amortizes a language bridge or pipe transfer. On x86-64 with AVX2, [the reducer](../src/command/bytes/fused.rs) shares loads across suitable operations on chunks of at least 32 KiB. It can count up to six different bytes per pass. It widens each byte counter after at most 255 contributions. Smaller chunks and other CPUs use the existing individual kernels. Searches still begin at the requested end. An empty count or a known range can [rule out a match](../src/command/bytes/batch.rs) for this chunk only.
+
+If a single check usually finds the first byte, use the direct call. A batch that requests a sum must still read the entire input.
+
 ## Any language over a pipe
 
-Start `aos ci reduce OP COUNT MAX_MIB` once. Choose `sum`, `xor`, `or`, `and`, `count=BYTE`, `min`, `max` or a [range search](#range-search-contract). Send 1 to 1,048,576 frames, each limited to the requested 1 to 16 MiB. Prefix each frame with its unsigned four-byte length in big-endian order. There is no reference frame. A zero-length frame is valid.
+Start `aos ci reduce OP[,OP...] COUNT MAX_MIB` once. The bracketed part is optional. Use commas to request up to 32 answers per frame. Choose `sum`, `xor`, `or`, `and`, `count=BYTE`, `min`, `max` or a [range search](#range-search-contract). Send 1 to 1,048,576 frames, each limited to the requested 1 to 16 MiB. Prefix each frame with its unsigned four-byte length in big-endian order. There is no reference frame. A zero-length frame is valid.
 
-The process replies immediately with the one-based frame number, one space, the exact decimal result and a newline. Read each reply before the next write to avoid filling both pipes. Close stdin and require a successful exit. Truncation, oversized frames and trailing data fail the session even if earlier replies succeeded. The reader consumes the complete frame using a 64 KiB buffer.
+The process replies immediately with the one-based frame number, one decimal integer per operation in the requested order and a newline. Fields are separated by a single space. Read each reply before the next write to avoid filling both pipes. Close stdin and require a successful exit. Truncation, oversized frames and trailing data fail the session even if earlier replies succeeded. The reader consumes the complete frame using a 64 KiB buffer.
 
 ```sh
 printf '\000\000\000\003A\000B\000\000\000\000' | aos ci reduce sum 2 1
@@ -152,6 +209,8 @@ printf '\000\000\000\003A\000B\000\000\000\000' | aos ci reduce sum 2 1
 # 2 0
 printf '\000\000\000\003A\000B' | aos ci reduce first-out=32..126 1 1
 # 1 2
+printf '\000\000\000\003A\000B' | aos ci reduce sum,count=0,first-out=32..126 1 1
+# 1 131 1 2
 ```
 
 ## Check the benefit

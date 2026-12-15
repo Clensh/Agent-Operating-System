@@ -3,7 +3,7 @@
 
 #[path = "range.rs"]
 mod range;
-use range::Search;
+pub(crate) use range::Search;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Op {

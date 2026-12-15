@@ -24,10 +24,15 @@ fn directory() -> Result<PathBuf> {
 }
 
 fn preload(dir: &Path) -> Option<PathBuf> {
-    ["preload.cjs", "byte-callback.cjs", "bytes.wasm"]
-        .iter()
-        .all(|file| regular(&dir.join(file)))
-        .then(|| dir.join("preload.cjs"))
+    [
+        "preload.cjs",
+        "byte-callback.cjs",
+        "byte-kernel.cjs",
+        "bytes.wasm",
+    ]
+    .iter()
+    .all(|file| regular(&dir.join(file)))
+    .then(|| dir.join("preload.cjs"))
 }
 
 fn uninstrumented(args: &[String]) -> bool {
@@ -148,6 +153,11 @@ pub(super) fn show(options: &[String]) -> Result<()> {
                 info["reduce"] = json!({"abi":1,"symbol":"aos_reduce_bytes_v1","python":python});
                 info["byte_search"] = json!({"first_in":16,"first_out":17,"last_in":18,"last_out":19,
                 "argument":"lo << 8 | hi","index_base":1,"absent":0});
+            }
+            let batch = sdk.join("aos_bytes.cjs");
+            if regular(&batch) && regular(&sdk.join("byte-kernel.cjs")) {
+                info["byte_batch"] = json!({"abi":1,"symbol":"aos_reduce_many_v1",
+                    "max_operations":crate::command::MAX_BYTE_CHECKS, "node":batch});
             }
             if let Some(file) = node {
                 info["node_preload"] = json!(file);
