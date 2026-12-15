@@ -77,7 +77,9 @@ impl<'a> Scheduler<'a> {
                 pool.refresh(sample());
                 last_sample = Instant::now();
             }
-            for &i in &order {
+            let mut remaining = order.as_slice();
+            while let Some((&i, rest)) = remaining.split_first() {
+                remaining = rest;
                 if pool.active.len() >= pool.limit {
                     break;
                 }
@@ -92,8 +94,11 @@ impl<'a> Scheduler<'a> {
                 } else if Instant::now() >= deadline {
                     out[i] = json!({"id":step.id,"ok":false,"skipped":true,"reason":"Plan deadline reached"});
                 } else if pool.fits(step) {
-                    if pool.wait_for_checks(i, &order, &threads) {
-                        break;
+                    // Keep the remaining short checks together. Serializing
+                    // them would undo the benefit of the returned slot.
+                    if let Some(checks) = pool.checks_before_build(i, rest, &threads) {
+                        remaining = checks;
+                        continue;
                     }
                     pool.active.push(i);
                     pending.push(i);

@@ -233,13 +233,16 @@ impl Pool<'_> {
     // A short leaf can outlive the suite that made room for it. If only
     // such leaves stand between a preferred build and its next CPU, let
     // them drain. The compiler cannot change its width once launched.
-    pub fn wait_for_checks(&self, i: usize, order: &[usize], policy: &ThreadPlan) -> bool {
-        let Some((at, targets)) = &policy.early else {
-            return false;
-        };
+    pub fn checks_before_build<'a>(
+        &self,
+        i: usize,
+        remaining: &'a [usize],
+        policy: &ThreadPlan,
+    ) -> Option<&'a [usize]> {
+        let (at, targets) = policy.early.as_ref()?;
         let target = &targets[i];
         if self.active.is_empty() || target.max <= 1 {
-            return false;
+            return None;
         }
         let cpus = self.capacity(true) / 1000;
         let width = cpus.saturating_sub(self.active.len()).max(1) + 1;
@@ -249,21 +252,21 @@ impl Pool<'_> {
             self.current.command_parallelism
         };
         if width > target.max.min(cpus).min(limit) {
-            return false;
+            return None;
         }
         let mut cost = self.cost(i);
         cost.tasks += (width - 1) as u64;
         let [_, _, minimum] = target.extra_mib(width);
         cost.memory_mib += minimum;
         if !cost.fits(self.initial) {
-            return false;
+            return None;
         }
-        let Some(first) = order.iter().position(|v| v == at) else {
-            return false;
-        };
+        let first = remaining.iter().position(|v| v == at)?;
+        let checks = &remaining[first..];
         self.active
             .iter()
-            .all(|index| order[first..].contains(index))
+            .all(|index| checks.contains(index))
+            .then_some(checks)
     }
 
     // Only the additional slots of an automatic suite can be returned.

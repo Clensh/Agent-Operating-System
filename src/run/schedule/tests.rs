@@ -80,19 +80,25 @@ async fn a_suite_can_return_a_slot_without_finishing_or_releasing_its_lock() {
 }
 
 #[tokio::test]
-async fn returned_slots_do_not_cost_the_next_compiler_its_second_thread() {
+async fn independent_checks_overlap_without_taking_a_thread_from_the_next_build() {
     let plan: Plan = serde_json::from_value(json!({"parallelism":2,"steps":[
         {"id":"suite","argv":["suite"],"exclusive":"build","memory_mib":84},
         {"id":"compile","argv":["compile"],"exclusive":"build","memory_mib":84},
-        {"id":"short","argv":["lint"],"memory_mib":32}
+        {"id":"short","argv":["lint"],"memory_mib":32},
+        {"id":"other","argv":["format"],"memory_mib":32}
     ]}))
     .unwrap();
-    let mut scheduler = Scheduler::new(&plan, vec![vec![]; 3], || Budget {
+    let mut scheduler = Scheduler::new(&plan, vec![vec![]; 4], || Budget {
         command_memory_mib: Some(550),
         ..two_slots()
     })
     .unwrap();
-    let targets = vec![Target::build(2), Target::build(2), Target::build(1)];
+    let targets = vec![
+        Target::build(2),
+        Target::build(2),
+        Target::build(1),
+        Target::build(1),
+    ];
     scheduler.threads = ThreadPlan {
         early: Some((2, targets.clone())),
         targets,
@@ -114,23 +120,15 @@ async fn returned_slots_do_not_cost_the_next_compiler_its_second_thread() {
                     peer.notify_one();
                     finish_check.notified().await;
                 }
+                // The build lock is now free. Keep both short checks
+                // together while the compiler waits for both threads.
+                3 => finish_check.notify_one(),
                 _ => unreachable!(),
             }
             Ok(json!({"ok":true}))
         }
     };
-    let run = scheduler.run_observed(
-        None,
-        step,
-        |out, _| {
-            // The build lock is free now. Keep the short check in flight
-            // through this admission pass, then let it drain.
-            if out[0]["ok"] == true {
-                finish_check.notify_one();
-            }
-        },
-        || returned.take(),
-    );
+    let run = scheduler.run_observed(None, step, |_, _| {}, || returned.take());
     let result = tokio::time::timeout(Duration::from_secs(2), run)
         .await
         .unwrap()
