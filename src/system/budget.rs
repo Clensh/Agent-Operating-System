@@ -58,16 +58,37 @@ impl Budget {
         Self::sample(64, Limits::worker(), true)
     }
 
-    fn sample(ceiling: usize, limits: Limits, share: bool) -> Self {
-        let host = counters::report("/proc/meminfo").ok().and_then(|s| {
-            let line = s.lines().find(|line| line.starts_with("MemAvailable:"))?;
+    // Only for ruling out waits which cannot succeed. Never admit work
+    // using total memory or process ceilings.
+    pub fn ci_ceiling() -> Self {
+        Self::with_ceiling(
+            Limits::maximum(),
+            Self::host_memory("MemTotal:"),
+            affinity(),
+            64,
+            true,
+        )
+    }
+
+    fn host_memory(key: &str) -> Option<u64> {
+        counters::report("/proc/meminfo").ok().and_then(|s| {
+            let line = s.lines().find(|line| line.starts_with(key))?;
             line.split_whitespace()
                 .nth(1)?
                 .parse::<u64>()
                 .ok()?
                 .checked_mul(1024)
-        });
-        Self::with_ceiling(limits, host, affinity(), ceiling, share)
+        })
+    }
+
+    fn sample(ceiling: usize, limits: Limits, share: bool) -> Self {
+        Self::with_ceiling(
+            limits,
+            Self::host_memory("MemAvailable:"),
+            affinity(),
+            ceiling,
+            share,
+        )
     }
 
     #[cfg(test)]

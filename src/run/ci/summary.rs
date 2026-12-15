@@ -10,6 +10,10 @@ pub(crate) fn summary(page: &Value) -> String {
         get(page, "wall_ms"),
         get(page, "peak_parallelism")
     );
+    let wait = get(page, "capacity_wait_ms");
+    if wait > 0 {
+        let _ = writeln!(log, "Waited {wait} ms for capacity");
+    }
     if let Some(scope) = page["scope"]["reason"].as_str() {
         let _ = writeln!(log, "Coverage · {scope}");
         if let Some(omitted) = page["scope"]["omitted"]

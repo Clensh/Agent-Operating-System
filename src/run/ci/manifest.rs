@@ -24,6 +24,8 @@ struct Manifest {
     steps: Vec<Declaration>,
     parallelism: Option<usize>,
     timeout_ms: Option<u64>,
+    #[serde(default)]
+    capacity_wait_ms: u64,
 }
 
 #[derive(Deserialize)]
@@ -61,6 +63,7 @@ pub(super) struct Recipe {
 
 pub(super) struct Pipeline {
     pub plan: Plan,
+    pub capacity_wait_ms: u64,
     pub recipes: Vec<Recipe>,
     pub hash: String,
     pub deps: Vec<Vec<usize>>,
@@ -97,6 +100,10 @@ impl Pipeline {
         let source = read(root)?;
         let manifest: Manifest = serde_json::from_str(&source).context("invalid .aos/ci.json")?;
         ensure!(manifest.version == 1, "unsupported CI manifest version");
+        ensure!(
+            manifest.capacity_wait_ms <= 30_000,
+            "capacity_wait_ms must be 0–30000"
+        );
         let mut steps = Vec::new();
         let mut recipes = Vec::new();
         for decl in manifest.steps {
@@ -226,6 +233,7 @@ impl Pipeline {
             plan,
             recipes,
             deps,
+            capacity_wait_ms: manifest.capacity_wait_ms,
             hash: files::digest(&source),
         })
     }

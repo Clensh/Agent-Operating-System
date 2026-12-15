@@ -90,6 +90,7 @@ pub fn capabilities(root: &Path) -> Value {
         "ci":{"enabled":mode.ci,"configured":root.join(".aos/ci.json").is_file(),
             "preview":"aos ci plan","execute":"aos ci run","queue":"aos check ci","prepare":"aos ci prime --patch",
             "select":"aos ci plan --base REF","create":"aos ci init [--scratch-mib N] [RUNNER ...]",
+            "capacity_wait":"Top-level capacity_wait_ms (0–30000, default 0) lets CI wait for temporary headroom before any step. It consumes graph time. Preview is immediate.",
             "scratch":"Use only for disposable temporary data. Never for durability tests. Check the actual backend in steps[].scratch.",
             "sdk":"aos ci sdk locates the Linux release's C ABI for byte, JSON and record checks. Use --json-library with aos_json.h or --records-library with aos_records.h. Require zero per check and close each handle.",
             "assert_records":"aos ci assert-records COUNT MAX_MIB [--nul] reuses an unordered reference for COUNT checks. Prefix each input with a 4-byte unsigned big-endian size. Require ready 1 and every ok N line, close stdin and check exit status. Terminate every record with LF or --nul. Preserve duplicate counts. Use max_mib 1–16.",

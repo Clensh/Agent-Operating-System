@@ -42,11 +42,12 @@ impl<'a> Scheduler<'a> {
         self,
         start: impl Fn(usize, Instant, Allocation) -> F,
     ) -> Result<Value> {
-        self.run_observed(start, |_, _| {}).await
+        self.run_observed(None, start, |_, _| {}).await
     }
 
     pub async fn run_observed<F: Future<Output = Result<Value>>>(
         self,
+        waiting_since: Option<Instant>,
         start: impl Fn(usize, Instant, Allocation) -> F,
         mut observe: impl FnMut(&[Value], usize),
     ) -> Result<Value> {
@@ -58,8 +59,8 @@ impl<'a> Scheduler<'a> {
             order,
             threads,
         } = self;
-        let begin = Instant::now();
-        let mut last_sample = begin;
+        let mut last_sample = Instant::now();
+        let begin = waiting_since.unwrap_or(last_sample);
         let deadline = begin + Duration::from_millis(plan.timeout_ms.unwrap_or(120000));
         let mut out = vec![Value::Null; plan.steps.len()];
         let mut started = vec![false; out.len()];

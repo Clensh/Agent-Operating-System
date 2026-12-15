@@ -51,6 +51,32 @@ fn validate_the_whole_dag_before_work_and_do_not_execute_during_preview() {
 }
 
 #[test]
+fn startup_wait_is_bounded_and_charges_nothing_when_the_graph_fits() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let step = json!({"id":"first","argv":["touch","started"],"memory_mib":1});
+    for invalid in [json!(-1), json!(30_001), json!(true)] {
+        write(
+            root,
+            json!({"version":1,"capacity_wait_ms":invalid,"steps":[step]}),
+        );
+        invoke(root, &["run"], false);
+        assert!(!root.join("started").exists());
+    }
+    write(
+        root,
+        json!({"version":1,"capacity_wait_ms":30_000,"steps":[step]}),
+    );
+    let preview = invoke(root, &["plan"], true);
+    assert_eq!(preview["capacity_wait_limit_ms"], 30_000);
+    assert!(!root.join("started").exists());
+    let finished = invoke(root, &["run", "--fresh"], true);
+    assert_eq!(finished["capacity_wait_ms"], 0);
+    assert_eq!(finished["capacity_wait_limit_ms"], 30_000);
+    assert!(root.join("started").is_file());
+}
+
+#[test]
 fn bottleneck_first_declaration_order_reporting_failure_isolation_and_timeouts() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();

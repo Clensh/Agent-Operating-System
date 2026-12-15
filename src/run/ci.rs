@@ -15,6 +15,7 @@ mod records;
 mod scratch;
 mod sdk;
 mod select;
+mod startup;
 mod suite;
 mod summary;
 use super::{Budget, interruptible, schedule::Scheduler};
@@ -71,6 +72,9 @@ impl Request {
     }
 
     fn describe(&self, mut result: Value) -> Value {
+        if self.pipeline.capacity_wait_ms > 0 {
+            result["capacity_wait_limit_ms"] = json!(self.pipeline.capacity_wait_ms);
+        }
         result["scope"] = self.scope.info.clone();
         result["manifest_sha256"] = json!(self.pipeline.hash);
         result["priority"] = json!(
@@ -162,7 +166,10 @@ pub(crate) async fn run(root: &Path, paths: &Paths, options: Options<'_>) -> Res
     }
     let pipeline = &request.pipeline;
     let builds = prepare::Builds::open(root, paths, pipeline, overlay, fresh, prime)?;
-    let schedule = request.scheduler(Budget::ci)?;
+    let expected = expected.or(guard);
+    let (schedule, waiting_since) = request
+        .admit(root, paths, builds.as_ref(), expected)
+        .await?;
     let runner = execute::Runner {
         root,
         paths,
@@ -178,8 +185,10 @@ pub(crate) async fn run(root: &Path, paths: &Paths, options: Options<'_>) -> Res
         case_count: std::cell::Cell::new(0),
         sole_step: tokio::sync::watch::Sender::new(false),
     };
+    let capacity_wait_ms = waiting_since.map_or(0, |t| t.elapsed().as_millis());
     let mut result = schedule
         .run_observed(
+            waiting_since,
             |index, deadline, allocation| {
                 if let Some(live) = observer {
                     live.start(index, allocation.threads);
@@ -198,22 +207,11 @@ pub(crate) async fn run(root: &Path, paths: &Paths, options: Options<'_>) -> Res
         )
         .await?;
     if result["ok"] == true {
-        if manifest::read(root)
-            .ok()
-            .is_none_or(|s| files::digest(&s) != pipeline.hash)
-        {
+        if let Err(e) = request.recheck(root, builds.as_ref(), expected) {
             result["ok"] = json!(false);
-            result["reason"] = json!("CI manifest changed during execution");
-        } else if builds.as_ref().is_some_and(|b| !b.unchanged(root)) {
-            result["ok"] = json!(false);
-            result["reason"] = json!("Prepared inputs or the compiler changed during execution");
-        } else if let Some(hash) = expected.or(guard) {
-            if matches(root, hash) {
-                result["checked_sha256"] = json!(hash);
-            } else {
-                result["ok"] = json!(false);
-                result["reason"] = json!("Git inputs changed during execution");
-            }
+            result["reason"] = json!(e.to_string());
+        } else if let Some(hash) = expected {
+            result["checked_sha256"] = json!(hash);
         }
     }
     if result["ok"] == true
@@ -221,6 +219,9 @@ pub(crate) async fn run(root: &Path, paths: &Paths, options: Options<'_>) -> Res
         && let Some(history) = &request.history
     {
         let _ = history.record(root, pipeline, &result);
+    }
+    if pipeline.capacity_wait_ms > 0 {
+        result["capacity_wait_ms"] = json!(capacity_wait_ms);
     }
     result["preparation_only"] = json!(prime);
     result["wall_ms"] = json!(started.elapsed().as_millis());

@@ -32,11 +32,15 @@ fn number(path: &Path, key: &str) -> Option<u64> {
     counters::value(path.join(key), |v| v.parse().ok())
 }
 
-fn headroom(path: &Path) -> Option<u64> {
-    let ceiling = ["memory.high", "memory.max"]
+fn ceiling(path: &Path) -> Option<u64> {
+    ["memory.high", "memory.max"]
         .iter()
         .filter_map(|&key| number(path, key))
-        .min()?;
+        .min()
+}
+
+fn headroom(path: &Path) -> Option<u64> {
+    let ceiling = ceiling(path)?;
     let used = number(path, "memory.current")?;
     let cached = counters::report(path.join("memory.stat")).map_or(0, |stat| clean_cache(&stat));
     Some(ceiling.saturating_sub(used.saturating_sub(cached)))
@@ -95,7 +99,7 @@ impl Limits {
 
     // At every level subtract the usage of that same cgroup. Sibling usage
     // matters at an ancestor, and must never be subtracted from the child twice.
-    pub(super) fn hierarchy(&mut self, mount: &Path, relative: &Path) {
+    fn hierarchy(&mut self, mount: &Path, relative: &Path, maximum: bool) {
         use std::path::Component;
         if relative
             .components()
@@ -105,11 +109,16 @@ impl Limits {
         }
         for (i, suffix) in relative.ancestors().enumerate() {
             let path = mount.join(suffix);
-            let tasks = number(&path, "pids.max")
-                .and_then(|n| Some(n.saturating_sub(number(&path, "pids.current")?)));
-            self.tasks = self.tasks.into_iter().chain(tasks).min();
+            let tasks = number(&path, "pids.max");
             let cpu = counters::value(path.join("cpu.max"), quota);
             self.millicores = self.millicores.into_iter().chain(cpu).min();
+            if maximum {
+                self.tasks = self.tasks.into_iter().chain(tasks).min();
+                self.memory = self.memory.into_iter().chain(ceiling(&path)).min();
+                continue;
+            }
+            let spare = tasks.and_then(|n| Some(n.saturating_sub(number(&path, "pids.current")?)));
+            self.tasks = self.tasks.into_iter().chain(spare).min();
             self.memory = self.memory.into_iter().chain(headroom(&path)).min();
             self.memory_pressure = self
                 .memory_pressure
@@ -119,20 +128,32 @@ impl Limits {
     }
 
     pub(super) fn current() -> Self {
-        let mut limits = Self::host();
+        Self::for_process(false)
+    }
+
+    pub(super) fn maximum() -> Self {
+        Self::for_process(true)
+    }
+
+    fn for_process(maximum: bool) -> Self {
+        let mut limits = if maximum {
+            Self::default()
+        } else {
+            Self::host()
+        };
         let Ok(group) = counters::report("/proc/self/cgroup") else {
             return limits;
         };
         let Some(path) = group.lines().find_map(|s| s.strip_prefix("0::/")) else {
             return limits;
         };
-        limits.hierarchy(Path::new("/sys/fs/cgroup"), Path::new(path));
+        limits.hierarchy(Path::new("/sys/fs/cgroup"), Path::new(path), maximum);
         limits
     }
 
     pub(super) fn worker() -> Self {
         let mut limits = Self::host();
-        limits.hierarchy(Path::new(SLICE), Path::new("agent-worker.service"));
+        limits.hierarchy(Path::new(SLICE), Path::new("agent-worker.service"), false);
         limits
     }
 }
@@ -176,15 +197,22 @@ mod tests {
         )
         .unwrap();
         let mut observed = Limits::default();
-        observed.hierarchy(base, Path::new("../team/step"));
+        observed.hierarchy(base, Path::new("../team/step"), false);
         assert!(observed.memory.is_none());
-        observed.hierarchy(base, Path::new("team/step"));
+        observed.hierarchy(base, Path::new("team/step"), false);
         assert_eq!(
             (observed.millicores, observed.memory, observed.tasks),
             (Some(900), Some(90), Some(2))
         );
         assert_eq!(observed.io_pressure, 6.2);
         assert!(quota("2 0").is_none());
+        fs::write(base.join("team/memory.high"), "250").unwrap();
+        let mut maximum = Limits::default();
+        maximum.hierarchy(base, Path::new("team/step"), true);
+        assert_eq!(
+            (maximum.millicores, maximum.memory, maximum.tasks),
+            (Some(900), Some(250), Some(10))
+        );
     }
     #[test]
     fn reserve_dirty_shared_and_mapped_data_but_reuse_clean_cache() {
