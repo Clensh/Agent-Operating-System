@@ -3,7 +3,7 @@
 use super::{bytes, records};
 use serde::Serialize;
 use std::{fs::File, io, os::unix::fs::FileExt, sync::Arc};
-use tokio::io::AsyncReadExt;
+use tokio::io::{AsyncRead, AsyncReadExt};
 
 pub(crate) enum Expected {
     Bytes { file: Arc<File>, bytes: u64 },
@@ -24,68 +24,166 @@ impl Expected {
         Self::Bytes { file, bytes }
     }
 
-    pub(super) async fn check(
-        self,
-        mut pipe: tokio::process::ChildStdout,
-    ) -> io::Result<Comparison> {
-        // On sustained Linux streams, amortize reader wakeups with a
-        // larger pipe. Unprivileged limits may deny resizing. Read and
-        // compare exactly the same bytes with the original pipe then.
-        let bytes = match &self {
-            Self::Bytes { bytes, .. } => *bytes,
-            Self::Records(index) => index.len(),
-        };
-        let mut block = 128 << 10;
-        if cfg!(target_os = "linux") && bytes >= 4 << 20 {
-            block = 256 << 10;
-            #[cfg(target_os = "linux")]
-            super::pipe::enlarge(&pipe, block);
+    pub(super) async fn check(self, pipe: tokio::process::ChildStdout) -> io::Result<Comparison> {
+        match self {
+            Self::Bytes { file, bytes } => {
+                // A short burst can fit in one ring, while a longer export
+                // can keep producing during the next comparison.
+                #[cfg(target_os = "linux")]
+                if bytes > 64 << 10 {
+                    super::pipe::enlarge(&pipe, bytes.min(512 << 10) as usize);
+                }
+                exact(file, bytes, pipe).await
+            }
+            Self::Records(index) => {
+                #[cfg(target_os = "linux")]
+                if index.len() >= 4 << 20 {
+                    super::pipe::enlarge(&pipe, 256 << 10);
+                }
+                index.check(pipe).await
+            }
         }
-        let file = match self {
-            Self::Bytes { file, .. } => file,
-            Self::Records(index) => return index.check(pipe).await,
-        };
-        // Bound each side independently of the fixture and the command.
-        // Overlap potentially blocking workspace I/O with incoming stdout.
-        let chunk = bytes.min(block as u64) as usize;
-        let mut actual = vec![0; chunk];
-        let mut reference = vec![0; chunk];
-        let mut received = 0;
-        let mut first = None;
-        while received < bytes {
-            let count = (bytes - received).min(chunk as u64) as usize;
+    }
+}
+
+// Try a complete read without waiting on filesystem I/O. Any short
+// read or unsupported operation disables this hint for the stream.
+#[cfg(target_os = "linux")]
+fn ready(file: &File, block: &mut [u8], offset: u64) -> bool {
+    use rustix::io::{ReadWriteFlags, preadv2};
+    let count = block.len();
+    let mut dst = [io::IoSliceMut::new(block)];
+    preadv2(file, &mut dst, offset, ReadWriteFlags::NOWAIT) == Ok(count)
+}
+
+#[cfg(not(target_os = "linux"))]
+fn ready(_: &File, _: &mut [u8], _: u64) -> bool {
+    false
+}
+
+/// Count rejected or excess bytes using a nonempty buffer already owned by the reader.
+pub(super) async fn drain(
+    pipe: &mut (impl AsyncRead + Unpin),
+    buffer: &mut [u8],
+) -> io::Result<u64> {
+    let mut bytes = 0u64;
+    let mut slice = 0;
+    loop {
+        let n = pipe.read(buffer).await?;
+        if n == 0 {
+            return Ok(bytes);
+        }
+        bytes = bytes.saturating_add(n as u64);
+        slice += n;
+        if slice >= 1 << 20 {
+            tokio::task::yield_now().await;
+            slice = 0;
+        }
+    }
+}
+
+async fn take(pipe: &mut (impl AsyncRead + Unpin), block: &mut [u8]) -> io::Result<usize> {
+    let mut used = 0;
+    while used < block.len() {
+        let n = pipe.read(&mut block[used..]).await?;
+        if n == 0 {
+            break;
+        }
+        used += n;
+    }
+    Ok(used)
+}
+
+async fn exact(
+    file: Arc<File>,
+    bytes: u64,
+    mut pipe: impl AsyncRead + Unpin,
+) -> io::Result<Comparison> {
+    let block = if cfg!(target_os = "linux") {
+        256 << 10
+    } else {
+        128 << 10
+    };
+    let chunk = bytes.min(block) as usize;
+    let mut actual = vec![0; chunk.max(8192)];
+    let mut reference = vec![0; chunk];
+    let mut received = 0;
+    let mut first = None;
+    let mut nowait = bytes >= 64 << 10;
+    while received < bytes {
+        let count = (bytes - received).min(chunk as u64) as usize;
+        // A short speculative read must be overwritten in full. Overlap
+        // any potentially blocking I/O with the pipe, off the runtime thread.
+        nowait = nowait && ready(&file, &mut reference[..count], received);
+        let used = if nowait {
+            take(&mut pipe, &mut actual[..count]).await?
+        } else {
             let source = file.clone();
             let read = tokio::task::spawn_blocking(move || -> io::Result<_> {
                 source.read_exact_at(&mut reference[..count], received)?;
                 Ok(reference)
             });
-            let mut used = 0;
-            while used < count {
-                let n = pipe.read(&mut actual[used..count]).await?;
-                if n == 0 {
-                    break;
-                }
-                used += n;
-            }
+            let n = take(&mut pipe, &mut actual[..count]).await?;
             reference = read.await.map_err(io::Error::other)??;
-            let difference = bytes::difference(&reference[..count], &actual[..used]);
-            first = difference.map(|i| received + i as u64 + 1);
-            received += used as u64;
-            if first.is_some() {
-                break;
-            }
+            n
+        };
+        let difference = bytes::difference(&reference[..count], &actual[..used]);
+        first = difference.map(|i| received + i as u64 + 1);
+        received += used as u64;
+        if first.is_some() {
+            break;
         }
-        // Drain even after a mismatch. Closing the pipe early could change a
-        // program's exit status or prevent it from running its cleanup.
-        let extra = tokio::io::copy(&mut pipe, &mut tokio::io::sink()).await?;
-        if extra != 0 && first.is_none() {
-            first = Some(received + 1);
+        // A ready reference and a full pipe can both complete synchronously.
+        if nowait && received < bytes && received.is_multiple_of(1 << 20) {
+            tokio::task::yield_now().await;
         }
-        Ok(Comparison {
-            expected_bytes: bytes,
-            actual_bytes: received.saturating_add(extra),
-            first_difference: first,
-            records: None,
-        })
+    }
+    // Drain even after a mismatch. Closing the pipe early could change a
+    // program's exit status or prevent it from running its cleanup.
+    let extra = drain(&mut pipe, &mut actual).await?;
+    if extra != 0 && first.is_none() {
+        first = Some(received + 1);
+    }
+    Ok(Comparison {
+        expected_bytes: bytes,
+        actual_bytes: received.saturating_add(extra),
+        first_difference: first,
+        records: None,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Write;
+
+    #[tokio::test]
+    async fn a_short_reference_cannot_match_bytes_left_over_from_the_previous_block() {
+        let mut file = tempfile::tempfile().unwrap();
+        let data = vec![0x1d; (512 << 10) + 37];
+        file.write_all(&data).unwrap();
+        let file = Arc::new(file);
+        let n = data.len() as u64;
+        let result = exact(file.clone(), n, &data[..]).await.unwrap();
+        assert_eq!((result.actual_bytes, result.first_difference), (n, None));
+        file.set_len(n - 1).unwrap();
+        let err = exact(file, n, &data[..]).await.err().unwrap();
+        assert_eq!(err.kind(), io::ErrorKind::UnexpectedEof);
+    }
+
+    #[tokio::test]
+    async fn extra_output_is_counted_through_eof_or_a_late_read_error() {
+        let file = Arc::new(tempfile::tempfile().unwrap());
+        file.write_all_at(b"ok", 0).unwrap();
+        let extra = (3 << 20) + 31;
+        let input = |prefix: &'static [u8]| prefix.chain(tokio::io::repeat(0).take(extra));
+        for (prefix, at) in [(b"ok".as_slice(), 3), (b"no".as_slice(), 1)] {
+            let result = exact(file.clone(), 2, input(prefix)).await.unwrap();
+            assert_eq!(result.actual_bytes, 2 + extra);
+            assert_eq!(result.first_difference, Some(at));
+        }
+        // Reading a directory on Linux or macOS fails. A late I/O error cannot yield a valid count.
+        let failing = tokio::fs::File::from_std(File::open(".").unwrap());
+        assert!(exact(file, 2, input(b"ok").chain(failing)).await.is_err());
     }
 }

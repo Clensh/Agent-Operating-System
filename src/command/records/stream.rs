@@ -205,7 +205,7 @@ impl Index {
             actual += n as u64;
             if !cursor.consume(&block[..n], &mut partial) {
                 actual = actual
-                    .saturating_add(tokio::io::copy(&mut pipe, &mut tokio::io::sink()).await?);
+                    .saturating_add(crate::command::compare::drain(&mut pipe, &mut block).await?);
                 break;
             }
             // Yield between bounded batches so sustained producers cannot
