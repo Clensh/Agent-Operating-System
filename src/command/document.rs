@@ -1,29 +1,20 @@
 //! Match test output against one bounded, validated JSON reference.
 //! The array order and exact number tokens belong to the contract. A key
 //! lookup always compares decoded bytes, even after a matching hash.
-#[cfg(any(test, feature = "json-sdk"))]
-mod abi;
 mod compare;
 mod output;
 mod scan;
-mod session;
-pub(crate) use session::session;
 #[cfg(test)]
 mod tests;
+use super::assertions::{MAX_MIB, MIB};
 use anyhow::{Context, Result, bail, ensure};
 use scan::Cursor;
 use serde_json::{Value, json};
-use std::{
-    hash::BuildHasher,
-    time::{Duration, Instant},
-};
+use std::{hash::BuildHasher, time::Instant};
 
-pub(crate) const MAX_MIB: u64 = 16;
-const MIB: usize = 1 << 20;
 const MAX_VALUES: usize = 1 << 20;
 const MAX_OPEN_KEYS: usize = 1 << 16;
 const MAX_DEPTH: usize = 64;
-const WINDOW: Duration = Duration::from_secs(60);
 
 // Items form a flat preorder traversal. next jumps over the full subtree,
 // so an array never needs child pointers. Every object owns a sorted range
@@ -91,7 +82,7 @@ impl Plan {
 
     // The first value in a top-level array immediately follows its parent.
     // Its next offset skips the entire subtree, regardless of nesting.
-    fn sequence(&self, count: u32) -> Result<impl Iterator<Item = u32> + '_> {
+    pub(super) fn sequence(&self, count: u32) -> Result<impl Iterator<Item = u32> + '_> {
         let root = self.items[0];
         ensure!(
             self.text[root.begin as usize] == b'[' && root.size == count,
@@ -113,7 +104,7 @@ impl Plan {
         &self.names[key.key as usize..key.stop as usize]
     }
 
-    fn build(text: Vec<u8>, max_mib: u64, deadline: Instant) -> Result<Self> {
+    pub(super) fn build(text: Vec<u8>, max_mib: u64, deadline: Instant) -> Result<Self> {
         ensure!(
             (1..=MAX_MIB).contains(&max_mib) && text.len() <= max_mib as usize * MIB,
             "JSON fixture exceeds max_mib"

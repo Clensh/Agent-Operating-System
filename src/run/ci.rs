@@ -232,9 +232,9 @@ pub fn terminal(args: &[String]) -> Result<()> {
     let paths = Paths::from_env();
     let (action, options) = args
         .split_first()
-        .context("expected aos ci init, plan, prime, run, assert-json or sdk")?;
-    if action == "assert-json" {
-        return crate::command::document::session(options);
+        .context("expected aos ci init, plan, prime, run, assert-json, assert-records or sdk")?;
+    if matches!(action.as_str(), "assert-json" | "assert-records") {
+        return crate::command::assertions::session(action, options);
     }
     if action == "sdk" {
         return sdk::show(options);
@@ -289,7 +289,7 @@ pub fn terminal(args: &[String]) -> Result<()> {
             }
             ensure!(value["ok"] == true, "CI failed");
         }
-        _ => bail!("expected aos ci init, plan, prime, run, assert-json or sdk"),
+        _ => bail!("expected aos ci init, plan, prime, run, assert-json, assert-records or sdk"),
     }
     Ok(())
 }

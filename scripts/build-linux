@@ -1,6 +1,6 @@
 #!/bin/sh
 # The CLI and worker are static musl builds. Native test programs load the
-# JSON library into their own glibc process.
+# JSON and record library into their own glibc process.
 set -eu
 cd "$(dirname "$0")/.."
 # Strip workstation usernames from embedded source locations (including panic

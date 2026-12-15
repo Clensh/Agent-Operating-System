@@ -1,4 +1,5 @@
 //! Shared execution boundary for finite terminal steps and durable checks.
+pub(crate) mod assertions;
 mod bytes;
 mod capture;
 mod compare;

@@ -1,3 +1,5 @@
+#[path = "support/assertions.rs"]
+mod assertions;
 #[path = "support/ci.rs"]
 mod ci;
 #[path = "support/document.rs"]

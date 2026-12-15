@@ -99,6 +99,10 @@ impl Index {
         deadline: Instant,
     ) -> Result<Self> {
         let text = super::compare::reference(file, bytes, deadline)?;
+        Self::build(text, separator, deadline)
+    }
+
+    pub(super) fn build(text: Vec<u8>, separator: Separator, deadline: Instant) -> Result<Self> {
         let delimiter = separator.byte();
         ensure!(
             text.last() == Some(&delimiter),
@@ -182,17 +186,19 @@ impl Index {
         self.text.len() as u64
     }
 
+    #[inline]
     fn matches(&self, start: u32, piece: &[u8]) -> bool {
         // Callers supply delimiter-free pieces. An earlier separator in
         // this slice would itself be a mismatch.
         let start = start as usize;
         let end = start + piece.len();
-        self.text.get(end) == Some(&self.separator.byte())
-            && super::bytes::difference(&self.text[start..end], piece).is_none()
+        self.text.get(end) == Some(&self.separator.byte()) && &self.text[start..end] == piece
     }
+    #[inline]
     fn find(&self, piece: &[u8]) -> Slot {
         self.resolve(piece, self.lookup(piece))
     }
+    #[inline]
     fn lookup(&self, piece: &[u8]) -> Probe {
         let hash = self.hash.hash_one(piece);
         let tag = (hash >> 32) as u32 & !ID_MASK;
@@ -204,6 +210,7 @@ impl Index {
         }
     }
 
+    #[inline]
     fn resolve(&self, piece: &[u8], probe: Probe) -> Slot {
         let mask = self.buckets.len() - 1;
         let Probe {

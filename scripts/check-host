@@ -91,6 +91,12 @@ if sdk.is_dir():
     info=json.loads(c.run_agent("/usr/local/bin/aos","ci","sdk"))
     if info.get("abi")!=1 or info.get("include")!=str(sdk):
         sys.exit("Inconsistent test SDK")
+    for kind in ("json","records"):
+        header = sdk / f"aos_{kind}.h"
+        if header.exists() and info.get(kind) != {
+            "abi":1,"header":str(header),"library":str(sdk / "libaos_json.so.1")
+        }:
+            sys.exit(f"Inconsistent {kind} test SDK")
     print("Verified the installed test SDK paths.")
 summary=json.loads(c.run_agent("/usr/local/bin/aos","activity"))
 for label,count in summary.items():

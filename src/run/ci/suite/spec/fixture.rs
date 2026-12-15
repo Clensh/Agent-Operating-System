@@ -1,7 +1,7 @@
 //! Charge the reference and index once, plus private memory for each stream.
 use super::{Case, provided, valid_argv};
 use crate::command::{
-    document,
+    assertions, document,
     records::{self, Separator},
 };
 use anyhow::{Result, ensure};
@@ -106,9 +106,9 @@ impl Fixture {
             );
         }
         ensure!(
-            kind != Some(IndexKind::Json) || self.max_mib <= document::MAX_MIB,
+            kind != Some(IndexKind::Json) || self.max_mib <= assertions::MAX_MIB,
             "expect_json requires max_mib at most {}",
-            document::MAX_MIB
+            assertions::MAX_MIB
         );
         Ok(kind)
     }

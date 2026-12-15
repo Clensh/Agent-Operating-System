@@ -6,7 +6,7 @@ rust-version = "1.91"
 default-run = "aos"
 publish = false
 
-# The JSON C entry points are built only for the optional shared library.
+# Both structured checks share the original JSON SDK library and ABI name.
 [features]
 json-sdk = []
 

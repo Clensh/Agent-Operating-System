@@ -31,8 +31,9 @@ JSON
 
 CI in a trusted checkout. Inspect .aos/ci.json before executing project code.
 aos ci init [RUNNER ...]                Create the manifest without replacing an existing one
-aos ci sdk [--include|--object|--library|--json-library]  Locate the Linux test SDK
+aos ci sdk [--include|--object|--library|--json-library|--records-library]  Locate the Linux test SDK
 aos ci assert-json COUNT MAX_MIB [--sequence]  Check COUNT serialized responses on stdin
+aos ci assert-records COUNT MAX_MIB [--nul]   Check COUNT unordered collections on stdin
 aos ci plan [--base REF]                Preview scheduling and change coverage without running steps
 aos ci prime --patch < edits.json       Prepare opted-in artifacts without applying the proposed patch
 aos ci run [--fresh] [--expect SHA256]  Run the whole graph. Tests execute even on a prepared artifact hit
@@ -50,11 +51,13 @@ reporter. Read stderr and stdout_check. Byte positions start at 1.
 Use expect_json for serialized JSON with arbitrary key order and spacing.
 Keep array order and exact number tokens. Duplicate keys fail. Use max_mib
 from 1 to 16. The static plan's json_check gives memory costs.
-For assert-json, prefix each UTF-8 document with its byte length as a 4-byte
+For assert-json and assert-records, prefix each input with its size as a 4-byte
 big-endian integer. Send the reference, read "ready 1", then send each result
 and require "ok N" with its 1-based index. Close stdin and verify exit status.
-Use --sequence for an array of exactly COUNT expected values in test order.
-The Linux SDK's aos_json.h checks small documents in process. Open a handle,
+Use --sequence with JSON for an array of COUNT expected values in test order.
+For records, use LF or --nul. Terminate every record, including the last.
+Set MAX_MIB from 1 to 16. Each frame can be smaller.
+For in-process checks use aos_json.h or aos_records.h. Open a handle,
 require a zero result per assertion and release the handle after the tests.
 Use scratch_mib only for disposable tests.
 For single-threaded groups on Linux, try suite.spread_cpus. It can restrict

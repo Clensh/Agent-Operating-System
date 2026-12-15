@@ -9,7 +9,7 @@ Start with `aos ci run` in a trusted checkout. Find the longest step and compare
 | A slow setup repeated by every integration test | Build one fresh fixture and give writers private copies | Include fixture creation, copying and cleanup in wall time. |
 | Several programs read the same large file | Set `fixture_access` to `read_only` for those groups, or `suite.fixture.read_only` for the whole suite | Check `shared`, `copies` and whole-run CPU time. |
 | Parsing JSON outputs repeatedly to compare a snapshot | [Check JSON against one reference](json-assertions.md) when field order can vary | Measure each assertion including the reply. Compare whole runs and check a deliberately changed value. |
-| Sorting just to check the contents of a collection | [Check unordered records](#check-a-collection-without-sorting-it) with duplicate counts | Include the index build and process CPU alongside execution. |
+| Sorting just to check the contents of a collection | [Check program output](#check-a-collection-without-sorting-it) or [compare buffers in process](record-assertions.md) with duplicate counts | Include the index build and process CPU alongside execution. |
 | Temporary files and database syncs | Opt into `scratch_mib` for disposable data | Check the actual backend and run persistence tests on real storage. |
 | A single CPU-bound function | Profile the function, choose a better algorithm or optimize the hot dependency | Measure CPU time for that named test and the extra build cost. |
 | A large compile before the first assertion | Capture test binaries once in discovery, or [prepare a build](ci.md) | Report the build and execution intervals separately. |
@@ -260,6 +260,8 @@ Suppose a catalog export promises the same product IDs, including repeated purch
 - Allow `max_mib + 24` MiB once for the reference and index, plus 5 MiB per concurrent group for private counts and buffers. Add these to `scratch_mib` and the ordinary group memory. In the example two groups fit in 166 MiB before other work. Static plans show `record_check`. Dynamic plans enforce the same budget after discovery and before generating the fixture.
 - Read `suite.fixture.record_index` for total and distinct counts. Each `stdout_check.records` reports the separator, expected count and matched prefix count. On failure, `first_difference` locates the start of the first unexpected, excess or incomplete record in the actual stream, starting at byte 1. If complete records are missing at EOF, it points just past the last byte received.
 - Measure total CPU and wall time with the same commands and budget. A tiny list, a single already ordered output or a producer with an efficient in-process comparison can cost less without an index. Never remove a sorting assertion from a test of sorting.
+
+If the program already has many collections in memory, [keep a prepared record index in the test](record-assertions.md) or send a batch to `aos ci assert-records COUNT MAX_MIB [--nul]`. Avoid spawning a process per collection.
 
 ## Call the comparison from a test
 

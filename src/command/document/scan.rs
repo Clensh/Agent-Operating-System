@@ -26,40 +26,70 @@ impl<'a> Cursor<'a> {
         }
     }
 
+    #[inline(always)]
     pub fn string<const CHECK: bool>(&mut self) -> Option<Cow<'a, [u8]>> {
         let start = self.pos;
-        if self.doc.get(start) != Some(&b'"') {
-            return None;
-        }
-        let mut i = start + 1;
-        let mut escaped = false;
-        loop {
-            if i - start > (1 << 20) + 1 {
-                return None;
+        let token = self.doc.get(start..)?;
+        let bytes = token.strip_prefix(b"\"")?;
+        // Bound both the search and decoding. Escapes count by their
+        // encoded length, including every backslash and hex digit.
+        let data = &bytes[..bytes.len().min((1 << 20) + 1)];
+        let at = marker::<CHECK>(data)?;
+        match data[at] {
+            b'"' => {
+                self.pos += at + 2;
+                Some(Cow::Borrowed(&data[..at]))
             }
-            let at = i + memchr::memchr2(b'"', b'\\', self.doc.get(i..)?)?;
-            if self.doc[at] == b'"' {
-                if at - start > (1 << 20) + 1 {
-                    return None;
-                }
-                let value = if escaped {
-                    Cow::Owned(
-                        serde_json::from_slice::<String>(&self.doc[start..=at])
-                            .ok()?
-                            .into_bytes(),
-                    )
-                } else {
-                    let bytes = &self.doc[start + 1..at];
-                    if CHECK && bytes.iter().any(|&b| b < 32) {
-                        return None;
-                    }
-                    Cow::Borrowed(bytes)
-                };
-                self.pos = at + 1;
-                return Some(value);
-            }
-            escaped = true;
-            i = at + 2
+            b'\\' => self.escaped(&token[..data.len() + 1]),
+            _ => None,
         }
     }
+
+    fn escaped(&mut self, token: &[u8]) -> Option<Cow<'a, [u8]>> {
+        // A JSON string is self-delimiting. Let one decoder find its end
+        // and validate all escapes, including paired UTF-16 surrogates.
+        let mut stream = serde_json::Deserializer::from_slice(token).into_iter::<String>();
+        let text = stream.next()?.ok()?;
+        self.pos += stream.byte_offset();
+        Some(Cow::Owned(text.into_bytes()))
+    }
+}
+
+// Locate the first quote, backslash or forbidden control in one pass.
+// A validated reference can skip the control check. A borrowed output
+// still has to match the reference, which proves valid UTF-8.
+#[inline(always)]
+fn marker<const CHECK: bool>(bytes: &[u8]) -> Option<usize> {
+    #[cfg(all(target_arch = "x86_64", target_feature = "sse2"))]
+    let mut at = 0;
+    #[cfg(not(all(target_arch = "x86_64", target_feature = "sse2")))]
+    let at = 0;
+    #[cfg(all(target_arch = "x86_64", target_feature = "sse2"))]
+    while let Some(block) = bytes[at..].first_chunk::<16>() {
+        use std::arch::x86_64::*;
+        // SAFETY: The target supports SSE2. first_chunk proves 16 readable
+        // bytes and loadu has no alignment requirement.
+        let mask = unsafe {
+            let v = _mm_loadu_si128(block.as_ptr().cast());
+            let quotes = _mm_cmpeq_epi8(v, _mm_set1_epi8(b'"' as i8));
+            let slashes = _mm_cmpeq_epi8(v, _mm_set1_epi8(b'\\' as i8));
+            let mut end = _mm_or_si128(quotes, slashes);
+            if CHECK {
+                let edge = _mm_set1_epi8(31);
+                let controls = _mm_cmpeq_epi8(_mm_max_epu8(v, edge), edge);
+                end = _mm_or_si128(end, controls);
+            }
+            _mm_movemask_epi8(end) as u32
+        };
+        if mask != 0 {
+            return Some(at + mask.trailing_zeros() as usize);
+        }
+        at += 16;
+    }
+    let tail = &bytes[at..];
+    let last = memchr::memchr2(b'"', b'\\', tail)?;
+    if CHECK && tail[..last].iter().any(|&b| b < 32) {
+        return None;
+    }
+    Some(at + last)
 }

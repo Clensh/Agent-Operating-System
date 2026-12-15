@@ -60,6 +60,19 @@ fn locate_the_exact_installed_test_sdk_from_any_workspace() {
         json!({"abi":1,"header":json_header,"library":json_lib})
     );
     assert_eq!(Path::new(&run(&["--json-library"], true)), json_lib);
+    let records = sdk.join("aos_records.h");
+    assert!(run(&["--records-library"], false).is_empty());
+    assert!(both.get("records").is_none());
+    fs::write(&records, "example").unwrap();
+    let info = serde_json::from_str::<Value>(&run(&[], true)).unwrap();
+    assert_eq!(
+        info["records"],
+        json!({"abi":1,"header":records,"library":json_lib})
+    );
+    assert_eq!(Path::new(&run(&["--records-library"], true)), json_lib);
+    fs::remove_file(&records).unwrap();
+    symlink(&object, &records).unwrap();
+    assert!(run(&["--records-library"], false).is_empty());
     fs::remove_file(&json_lib).unwrap();
     symlink(&object, &json_lib).unwrap();
     assert!(run(&["--json-library"], false).is_empty());

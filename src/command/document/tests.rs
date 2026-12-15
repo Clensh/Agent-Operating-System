@@ -181,3 +181,46 @@ fn repeated_members_cannot_hide_across_word_boundaries() {
         assert!(!run(&plan, &actual.replace(&keys[id], &keys[id - 1])));
     }
 }
+
+#[test]
+fn string_boundaries_reject_raw_controls_and_consume_only_the_quoted_token() {
+    // All byte alignments and lengths either side of the 16-byte scan.
+    for n in 0..=48 {
+        let start = " ".repeat(n % 16);
+        let prefix = "m".repeat(n);
+        let gold = format!(r#"{start}{{"{prefix}\t": "{prefix}🙂\"", "tail":0}}"#);
+        let plan = load(&gold);
+        let check = format!(r#"{{"tail":0,"{prefix}\u0009":"{prefix}\uD83D\uDE42\u0022"}}"#);
+        assert!(run(&plan, &check));
+        assert!(!run(&plan, &check.replace(r"\u0009", "\t")));
+        assert!(!run(&plan, &check.replace(r"\u0022", r"\uD800")));
+        assert!(!run(&plan, &check.replace(r"\u0009", r"\q")));
+        assert!(!run(&plan, &check.replace(r"\u0022", r"\u0022x")));
+        let mut bad = format!(r#"{{"{prefix}\t":"{prefix}🙂\u0022","tail":0}}"#).into_bytes();
+        let k = bad.iter().position(|&b| b >= 128).unwrap();
+        bad[k] = 255;
+        assert!(plan.compare(&bad, limit()).is_err());
+    }
+}
+
+#[test]
+fn escaped_value_cannot_consume_the_next_token_or_read_past_its_limit() {
+    use super::Cursor;
+    for escape in [r"\n", r"\u0061"] {
+        let prefix = "x".repeat((1 << 20) - escape.len());
+        let value = format!(r#""{prefix}{escape}","next""#);
+        let mut cursor = Cursor {
+            doc: value.as_bytes(),
+            pos: 0,
+        };
+        assert_eq!(cursor.string::<true>().unwrap().len(), prefix.len() + 1);
+        assert_eq!(&value[cursor.pos..], r#","next""#);
+        let longer = format!(r#""{prefix}{escape}X""#);
+        let mut invalid = Cursor {
+            doc: longer.as_bytes(),
+            pos: 0,
+        };
+        assert!(invalid.string::<true>().is_none());
+        assert_eq!(invalid.pos, 0);
+    }
+}

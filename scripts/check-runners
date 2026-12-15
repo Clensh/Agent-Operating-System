@@ -8,8 +8,8 @@ import sys
 import tempfile
 from pathlib import Path
 
+from qa.check_assertions import check as check_assertions
 from qa.check_bytes import check as check_bytes
-from qa.check_json import check as check_json
 from qa.programs import FIXTURES
 from qa.worker import isolated_worker
 
@@ -21,10 +21,19 @@ def check(home, binary, names):
         assert info["symbol"] == "aos_compare_bytes_v1" and info["abi"] == 1
         assert info["include"] == str(sdk)
         check_bytes(sdk)
-        assert info["json"]["abi"] == 1
-        assert info["json"]["library"] == str(sdk / "libaos_json.so.1")
-        check_json(sdk)
-        print("Byte and JSON comparison ABIs passed", flush=True)
+        for kind in ("json", "records"):
+            library = subprocess.check_output(
+                [binary, "ci", "sdk", f"--{kind}-library"], timeout=5, text=True
+            ).strip()
+            assert library == str(sdk / "libaos_json.so.1")
+            assert (sdk / f"aos_{kind}.h").is_file()
+            assert info[kind] == {
+                "abi": 1,
+                "header": str(sdk / f"aos_{kind}.h"),
+                "library": library,
+            }
+        check_assertions(sdk)
+        print("Byte, JSON and record comparison ABIs passed", flush=True)
     with isolated_worker(home, binary) as env:
         for name in names:
             project = home / "Projects" / name

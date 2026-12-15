@@ -58,7 +58,7 @@ impl Plan {
         self.compare_at(0, actual, deadline)
     }
 
-    pub(super) fn compare_at(
+    pub(in crate::command) fn compare_at(
         &self,
         root: usize,
         actual: &[u8],

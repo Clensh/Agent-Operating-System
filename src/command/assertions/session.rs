@@ -1,12 +1,9 @@
 //! A test harness owns this child and both of its pipes. One reference
-//! followed by exactly COUNT length-prefixed documents. Nothing persists
+//! followed by exactly COUNT length-prefixed outputs. Nothing persists
 //! beyond the session. A later success cannot erase an earlier failure.
-use super::{MAX_MIB, MIB, Plan, WINDOW};
+use super::{MAX_MIB, MIB, Reference, Separator};
 use anyhow::{Context, Result, bail, ensure};
-use std::{
-    io::{self, Read, Write},
-    time::Instant,
-};
+use std::io::{self, Read, Write};
 
 const MAX_COUNT: u32 = 1 << 20;
 
@@ -16,21 +13,26 @@ fn read_frame(reader: &mut impl Read, buffer: &mut Vec<u8>, limit: usize) -> Res
         .read_exact(&mut header)
         .context("incomplete frame header")?;
     let len = u32::from_be_bytes(header) as usize;
-    ensure!(len <= limit, "JSON frame exceeds max_mib");
+    ensure!(len <= limit, "frame exceeds max_mib");
     if buffer.len() < len {
         buffer.try_reserve_exact(len - buffer.len())?;
         buffer.resize(len, 0);
     }
     reader
         .read_exact(&mut buffer[..len])
-        .context("incomplete JSON frame")?;
+        .context("incomplete frame")?;
     Ok(len)
 }
 
-pub(crate) fn session(args: &[String]) -> Result<()> {
-    let (count, max_mib, sequence) = match args {
-        [count, limit] => (count, limit, false),
-        [count, limit, flag] if flag == "--sequence" => (count, limit, true),
+pub(crate) fn session(action: &str, args: &[String]) -> Result<()> {
+    let (count, max_mib, separator, sequence) = match (action, args) {
+        ("assert-json", [count, limit]) => (count, limit, None, false),
+        ("assert-json", [count, limit, flag]) if flag == "--sequence" => (count, limit, None, true),
+        ("assert-records", [count, limit]) => (count, limit, Some(Separator::Lf), false),
+        ("assert-records", [count, limit, flag]) if flag == "--nul" => {
+            (count, limit, Some(Separator::Nul), false)
+        }
+        ("assert-records", _) => bail!("expected aos ci assert-records COUNT MAX_MIB [--nul]"),
         _ => bail!("expected aos ci assert-json COUNT MAX_MIB [--sequence]"),
     };
     let count = count.parse::<u32>().context("invalid count")?;
@@ -52,7 +54,7 @@ pub(crate) fn session(args: &[String]) -> Result<()> {
     if gold.len() > 64 << 10 {
         super::super::pipe::enlarge(&input, gold.len().min(512 << 10));
     }
-    let plan = Plan::build(gold, max_mib, Instant::now() + WINDOW)?;
+    let plan = Reference::build(gold, max_mib, separator)?;
     let mut nodes = sequence.then(|| plan.sequence(count)).transpose()?;
     writeln!(output, "ready 1")?;
     output.flush()?;
@@ -62,18 +64,18 @@ pub(crate) fn session(args: &[String]) -> Result<()> {
     for id in 1..=count {
         let n = read_frame(&mut input, &mut data, limit)
             .with_context(|| format!("reading assertion {id}"))?;
-        let deadline = Instant::now() + WINDOW;
         let node = match &mut nodes {
             Some(nodes) => nodes.next().context("missing sequence entry")? as usize,
             None => 0,
         };
-        let result = plan.compare_at(node, &data[..n], deadline);
-        ensure!(Instant::now() < deadline, "comparison {id} timed out");
-        match result {
-            Ok(()) => writeln!(output, "ok {id}")?,
-            Err(pos) => {
+        match plan
+            .check(node, &data[..n])
+            .with_context(|| format!("assertion {id}"))?
+        {
+            0 => writeln!(output, "ok {id}")?,
+            pos => {
                 failed += 1;
-                writeln!(output, "different {id} {}", pos + 1)?;
+                writeln!(output, "different {id} {pos}")?;
             }
         }
         output.flush()?;
@@ -82,6 +84,6 @@ pub(crate) fn session(args: &[String]) -> Result<()> {
         input.read(&mut [0])? == 0,
         "extra input after {count} assertions"
     );
-    ensure!(failed == 0, "{failed} of {count} JSON assertions failed");
+    ensure!(failed == 0, "{failed} of {count} assertions failed");
     Ok(())
 }
