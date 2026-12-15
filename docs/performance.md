@@ -2,6 +2,18 @@
 
 Agent OS runs on Ubuntu 24.04 LTS. The useful comparison is how quickly a specific job finishes on the same machine. Agent OS can schedule independent work, shorten a dependency chain's idle time, share file reads and move a build into review time. It cannot change a provider's response time or the CPU's peak throughput.
 
+## Agent OS 0.9.10 repeated checks
+
+When a test needs several byte calculations on the same input, [group them in one call](native-bytes.md#several-checks-on-one-buffer). A 144-test JavaScript, TypeScript and Python job with 96 alternating calls per test took **1,260 ms on one CPU and 851 ms on two**. With the earlier native adapter it took 2,237 and 1,384 ms respectively. The batch saved CPU in all 24 pairs. With just one input per test, there was little difference in total time. See [measurements by test and language](benchmarks/0.9.10.md).
+
+## Agent OS 0.9.9 scheduling and search
+
+A suite with 1,943 passes and 17 skips took **2.91 seconds** with per-group memory estimates compared with 4.29 seconds using separately tuned steps. A 90-test JavaScript and TypeScript job on one CPU took 476 ms with the opt-in byte search adapter, 589 ms with indexed loops and 1,483 ms with ordinary callbacks. Small inputs and early matches often favored the original code. See [scheduling and search results](benchmarks/0.9.9.md).
+
+## Agent OS 0.9.8 update verification
+
+The installer read and verified 14 pinned tool trees in **15.94 seconds** at the median, down from 22.46 seconds on the same VPS. [Verification, restart scope and downtime](benchmarks/0.9.8.md) are measured separately.
+
 ## Agent OS 0.9.7 calculations inside tests
 
 On one CPU, a 58-test JavaScript and TypeScript job took **1,459 ms with ordinary typed array reductions, 528 ms with indexed loops and 397 ms with the opt-in adapter**. The first and last configurations ran the same expressions. All three detected the same wrong answer. Each includes startup, input reads and assertions.
