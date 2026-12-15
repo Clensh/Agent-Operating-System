@@ -13,6 +13,34 @@ const MIN_MILLICORES: usize = 250;
 const QUICK: Duration = Duration::from_millis(40);
 const STEADY: Duration = Duration::from_millis(250);
 
+pub(super) struct Launch {
+    pub budget: Budget,
+    stalls: IoWindow,
+    at: Instant,
+}
+
+impl Launch {
+    fn sample() -> Self {
+        let mut stalls = IoWindow::default();
+        let budget = Budget::tests(&mut stalls).0;
+        Self {
+            budget,
+            stalls,
+            at: Instant::now(),
+        }
+    }
+
+    // Only scratch directory selection can separate these two decisions.
+    // Never carry headroom through a fixture command, a wait or a slow mount.
+    pub fn for_scratch(requested: bool, fixture: bool) -> Option<Self> {
+        (cfg!(target_os = "linux") && requested && !fixture).then(Self::sample)
+    }
+
+    fn current(self, now: Instant) -> Option<Self> {
+        (now.saturating_duration_since(self.at) < Duration::from_millis(1)).then_some(self)
+    }
+}
+
 pub(super) struct Lanes {
     base: usize,
     pub fractional: bool,
@@ -36,16 +64,17 @@ impl Lanes {
     pub fn new(
         suite: &Suite,
         multiple_waits: bool,
-        threads: usize,
+        task: &super::Execution<'_, '_>,
         elastic: bool,
-        step_memory: u64,
+        early: Option<Launch>,
         reservation: Reservation,
         count: usize,
     ) -> Result<Self> {
-        let mut stalls = IoWindow::default();
-        let (budget, _) = Budget::tests(&mut stalls);
+        let Launch { budget, stalls, .. } = early
+            .and_then(|sample| sample.current(Instant::now()))
+            .unwrap_or_else(Launch::sample);
         let cost = reservation.group;
-        let reserved = step_memory - reservation.shared;
+        let reserved = task.memory_mib - reservation.shared;
         let cap = suite
             .max_parallelism
             .unwrap_or(64)
@@ -53,7 +82,7 @@ impl Lanes {
             .min((reserved / cost) as usize);
         // Keep the reservation separate from the transient admission cap.
         // A slow sample during discovery must not freeze the suite at one.
-        let base = threads.min(cap);
+        let base = task.threads.min(cap);
         let fractional = budget.cpu_millicores < 1000;
         // A fraction of a CPU cannot sustain even one busy command. Allow
         // overlap there only after a successful run identified two waits.
@@ -248,4 +277,16 @@ impl Lanes {
         );
         Ok(())
     }
+}
+
+#[test]
+fn the_launch_sample_expires_and_cannot_span_a_fixture() {
+    assert!(Launch::for_scratch(true, true).is_none());
+    assert!(Launch::for_scratch(false, false).is_none());
+    let mut launch = Launch::sample();
+    launch.budget.command_memory_mib = Some(0);
+    let at = launch.at;
+    let recent = launch.current(at + Duration::from_micros(300)).unwrap();
+    assert_eq!(recent.budget.command_memory_mib, Some(0));
+    assert!(recent.current(at + Duration::from_millis(1)).is_none());
 }

@@ -72,7 +72,7 @@ impl Runner<'_> {
             page["elapsed_ms"] = json!(started.elapsed().as_millis());
             return Ok(page);
         }
-        let scratch = self.scratch.open(pipeline.recipes[i].scratch_mib)?;
+        let scratch = self.scratch.open(pipeline.recipes[i].scratch_mib, None)?;
         let commands = if let Some(task) = runner {
             commands::plan(task, &dir, threads, |exe| bytes.program(exe, &[]))?
         } else {

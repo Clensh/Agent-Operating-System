@@ -1,3 +1,4 @@
+use super::ci;
 use serde_json::{Value, json};
 use std::{fs, os::unix::fs::symlink, path::Path, process::Command};
 
@@ -106,4 +107,59 @@ fn locate_the_exact_installed_test_sdk_from_any_workspace() {
     assert!(run(&[], false).is_empty());
     symlink(&object, library).unwrap();
     assert!(run(&["--library"], false).is_empty());
+}
+
+#[test]
+fn native_byte_adapters_require_explicit_test_step_opt_in() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let body = json!({"id":"group","native_bytes":true,
+        "suite":{"case_memory_mib":8,"cases":[{"id":"plain","argv":["sh","-ec","printf 'ordinary'"]}]}});
+    let direct =
+        json!({"id":"direct","argv":["sh","-ec","test -z \"$AOS_BYTES_SDK\""],"after":["group"]});
+    ci::write(root, json!({"version":1,"steps":[body,direct]}));
+    let plan = ci::invoke(root, &["plan"], true);
+    assert_eq!(plan["steps"][0]["native_bytes"], true);
+    let result = ci::invoke(root, &["run", "--fresh"], true);
+    assert!(result["steps"][0]["native_bytes"]["sdk"].is_boolean());
+    assert_eq!(result["steps"][0]["native_bytes"]["node_preloads"], 0);
+    assert!(result["steps"][1].get("native_bytes").is_none());
+    for bad in [Value::Null, json!("false"), json!(1)] {
+        let mut step = body.clone();
+        step["native_bytes"] = bad;
+        ci::write(root, json!({"version":1,"steps":[step]}));
+        ci::invoke(root, &["plan"], false);
+    }
+}
+
+#[test]
+fn nested_ci_never_inherits_a_parent_steps_byte_adapter() {
+    let dir = tempfile::tempdir().unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let cases = json!([{"id":"check","argv":["sh","-ec",
+        r#"test "$AOS_BYTES_SDK" != "outside" && test -s "$AOS_FIXTURE""#]}]);
+    fs::write(root.join("cases.json"), cases.to_string()).unwrap();
+    ci::write(
+        root,
+        json!({"version":1,"steps":[{"id":"step","native_bytes":true,
+        "suite":{"case_memory_mib":8,
+            "discover":["sh","-ec",r#"test -z "$AOS_BYTES_SDK"; cat cases.json"#],
+            "fixture":{"argv":["sh","-ec",
+                r#"test -z "$AOS_BYTES_SDK"; echo ready > "$AOS_FIXTURE""#],"max_mib":1}
+        }}]}),
+    );
+    let out = Command::new(env!("CARGO_BIN_EXE_aos"))
+        .current_dir(root)
+        .env("AOS_CONFIG", root.join("config"))
+        .env("XDG_CACHE_HOME", cache.path())
+        .env("AOS_BYTES_SDK", "outside")
+        .args(["ci", "run", "--fresh"])
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stdout)
+    );
 }

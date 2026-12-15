@@ -165,7 +165,12 @@ impl Execution<'_, '_> {
         let mut order: Vec<usize> = (0..count).collect();
         order
             .sort_by_key(|&i| Reverse(cases[i].estimate_ms.or_else(|| previous(i)).unwrap_or(100)));
-        let scratch = self.runner.scratch.open(recipe.scratch_mib)?;
+        let early =
+            lanes::Launch::for_scratch(recipe.scratch_mib.is_some(), suite.fixture.is_some());
+        let scratch = self.runner.scratch.open(
+            recipe.scratch_mib,
+            early.as_ref().map(|sample| sample.budget),
+        )?;
         let setup = began.elapsed();
         let seed = if let Some(spec) = &suite.fixture {
             Some(Seed::prepare(self, spec, &cases, scratch.as_ref(), budget.index).await?)
@@ -182,9 +187,9 @@ impl Execution<'_, '_> {
         let mut lanes = Lanes::new(
             suite,
             waits.len() >= 2,
-            self.threads,
+            self,
             recipe.elastic,
-            self.memory_mib,
+            early,
             budget,
             seed.as_ref()
                 .map_or(count, |seed| seed.capacity(count))

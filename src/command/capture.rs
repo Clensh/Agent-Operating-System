@@ -51,7 +51,9 @@ async fn log<P: AsyncRead + Unpin>(
     burst: impl Fn(&P) -> bool,
     mut trim: impl FnMut(&mut P) -> bool,
 ) -> std::io::Result<(String, bool)> {
-    let mut bytes = vec![0; HALF * 2];
+    // Most commands use neither the whole prefix nor the tail. Only grow
+    // the ring after the first short read buffer fills.
+    let mut bytes = vec![0; 512];
     // Only sizes before clipping and the two growth thresholds matter.
     let (mut cursor, mut total) = (0, 0usize);
     loop {
@@ -75,6 +77,10 @@ async fn log<P: AsyncRead + Unpin>(
         total = total.saturating_add(n);
         cursor += n;
         if cursor == bytes.len() {
+            if bytes.len() < HALF * 2 {
+                bytes.resize(HALF * 2, 0);
+                continue;
+            }
             // Sample only long logs. At the first check the producer may
             // still be blocked in its first megabyte-sized write.
             if (total == 512 << 10 || total == 2 << 20) && bytes.len() == HALF * 2 && burst(&pipe) {
@@ -121,6 +127,33 @@ mod tests {
         assert_eq!(discovery(&mut reader).await.unwrap(), (String::new(), true));
         assert!(reader.is_empty());
         assert!(discovery(&[0xFF][..]).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn quiet_commands_do_not_retain_a_full_log_window() {
+        for size in [0, 1, 120, 511, 512, 513, 1024, 1025] {
+            let input = "x".repeat(size);
+            let (output, clipped) = log(input.as_bytes(), |_| {}, |_| false, |_| false)
+                .await
+                .unwrap();
+            assert!(!clipped);
+            assert_eq!(output, input);
+            if size < 512 {
+                assert!(
+                    output.capacity() <= 1024,
+                    "reserved {} bytes",
+                    output.capacity()
+                );
+            }
+        }
+        let mut split = vec![b'x'; 511];
+        split.extend_from_slice("🦀".as_bytes());
+        split.push(255);
+        let (output, clipped) = log(split.as_slice(), |_| {}, |_| false, |_| false)
+            .await
+            .unwrap();
+        assert_eq!(output, String::from_utf8_lossy(&split));
+        assert!(!clipped);
     }
 
     async fn checked_log(input: &[u8], grow_at: usize) -> usize {

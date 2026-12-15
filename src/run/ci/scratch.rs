@@ -1,6 +1,5 @@
 //! Opt-in private test directories. Only disposable data belongs here.
 //! A memory estimate is an admission hint, never a durability guarantee.
-#[cfg(any(target_os = "linux", test))]
 use crate::system::Budget;
 use anyhow::{Context, Result};
 use std::{cell::Cell, fs::Permissions, os::unix::fs::PermissionsExt, path::Path};
@@ -18,7 +17,11 @@ pub(super) struct Scratch<'a> {
 }
 
 impl Pool {
-    pub fn open(&self, requested: Option<u64>) -> Result<Option<Scratch<'_>>> {
+    pub fn open(
+        &self,
+        requested: Option<u64>,
+        budget: Option<Budget>,
+    ) -> Result<Option<Scratch<'_>>> {
         let Some(mib) = requested else {
             return Ok(None);
         };
@@ -26,7 +29,7 @@ impl Pool {
         builder
             .prefix("aos-test-")
             .permissions(Permissions::from_mode(0o700));
-        if let Some(base) = self.memory_dir(mib)
+        if let Some(base) = self.memory_dir(mib, budget)
             && let Ok(dir) = builder.tempdir_in(base)
         {
             self.reserved_mib.set(self.reserved_mib.get() + mib);
@@ -54,10 +57,10 @@ impl Pool {
     }
 
     #[cfg(target_os = "linux")]
-    fn memory_dir(&self, mib: u64) -> Option<&'static Path> {
+    fn memory_dir(&self, mib: u64, budget: Option<Budget>) -> Option<&'static Path> {
         use rustix::fs::{StatVfsMountFlags, statfs, statvfs};
         const TMPFS_MAGIC: u64 = 0x0102_1994; // linux/magic.h
-        if !self.fits(mib, Budget::ci()) {
+        if !self.fits(mib, budget.unwrap_or_else(Budget::ci)) {
             return None;
         }
         // The worker has a size-limited private mount. Foreground Linux
@@ -86,7 +89,7 @@ impl Pool {
     }
 
     #[cfg(not(target_os = "linux"))]
-    fn memory_dir(&self, _: u64) -> Option<&'static Path> {
+    fn memory_dir(&self, _: u64, _: Option<Budget>) -> Option<&'static Path> {
         None
     }
 }
