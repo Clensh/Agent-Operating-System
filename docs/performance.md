@@ -2,6 +2,12 @@
 
 Agent OS runs on Ubuntu 24.04 LTS. The useful comparison is how quickly a specific job finishes on the same machine. Agent OS can schedule independent work, shorten a dependency chain's idle time, share file reads and move a build into review time. It cannot change a provider's response time or the CPU's peak throughput.
 
+## Agent OS 0.9.4 output checks and result delivery
+
+On one CPU, the same 17 programs each wrote 16 MiB. From release of the loaded programs until verified exit, median aggregate elapsed time fell from **853 to 756 ms** and CPU time from 852 to 753 ms. In a separate workload, six filename exports with repeated values fell from 58 to 42 ms. Nine installed tools were about even on one CPU and slower on two.
+
+For the private live console, the delay from the end of the checks to the client result fell from 775 to 22 ms on the same host. The compression tests took about the same time. See [the full measurements](benchmarks/0.9.4.md) for the individual checks, complete project and cases that slowed down.
+
 ## Agent OS 0.9.3 execution under CPU and memory limits
 
 For one order-independent inventory assertion in 17 implementations, **post-start time dropped from 2.24 to 1.62 seconds on one CPU**. The program still had to produce every filename with every duplicate. Adding reference setup back took 1.70 seconds. At a quarter of a CPU, eight programs checking two exports each took 6.28 seconds sorting and 4.23 seconds streaming.
