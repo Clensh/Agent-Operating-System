@@ -33,7 +33,7 @@ impl Expected {
         if cfg!(target_os = "linux") && self.bytes >= 4 << 20 {
             block = 256 << 10;
             #[cfg(target_os = "linux")]
-            let _ = rustix::pipe::fcntl_setpipe_size(&pipe, block);
+            super::pipe::enlarge(&pipe, block);
         }
         // Bound each side independently of the fixture and the command.
         // Overlap potentially blocking workspace I/O with incoming stdout.

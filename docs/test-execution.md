@@ -81,6 +81,14 @@ Graph, memory, process and suite limits always apply. `--fresh` ignores history.
 
 The JSON result includes `suite.discovery_ms`, `execution_ms`, `peak_parallelism`, `adaptive_increases`, `paired`, `io_recoveries`, `slowest`, `first_failure` and a `results` array in declaration order. Group `elapsed_us` includes process time, private copies and teardown. Summing overlapping durations overstates wall time. `--summary` prints the major intervals. For a queued job, **Jobs** shows running groups, elapsed time, available worker metrics and a bounded private log. Running output is transient. Final diagnostics give failed groups priority. If a group fails, the console and Mac client show the first failure observed even while other groups are running. The shared progress feed carries the group ID. Command output is available separately in the selected job.
 
+### Commands with heavy output
+
+All runners and custom commands use the same log reader. Each stream starts with an 8 KiB buffer. For long logs it keeps the first and last 4 KiB plus a truncation marker. The live view has its own rolling window. Discovery and binary stdout checks read their inputs in full, with separate limits.
+
+On Linux the reader can check the running command's [write counters](https://man7.org/linux/man-pages/man5/proc_pid_io.5.html) after 512 KiB and, if needed, 2 MiB. A large write can still be in progress at the first check. At least 128 KiB of completed writes averaging 16 KiB or more enable a 64 KiB ring behind the 4 KiB prefix. The worker also asks for up to 256 KiB of [pipe capacity](https://man7.org/linux/man-pages/man2/F_GETPIPE_SZ.2const.html) without shrinking a larger pipe. The counters cover all descriptors and can include completed children. They only affect buffer sizing.
+
+Small lines and bulk output can have the same backlog. Growing every busy pipe can slow a producer writing small blocks. Missing counters keep the compact reader, and a denied resize leaves the kernel limit in force. Both streams drain through EOF even when the final log is clipped.
+
 ## Share an input without sharing writes
 
 An integration suite can build one deterministic file per invocation. Give the fixture command a size bound and let it write the file named by `AOS_FIXTURE`. By default each group gets a different writable file at its own `AOS_FIXTURE` path. For example, these arguments assume the project includes a migration command and two test programs.

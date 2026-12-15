@@ -24,16 +24,25 @@ async fn discovery(mut pipe: impl AsyncRead + Unpin) -> std::io::Result<(String,
     Ok((text, false))
 }
 
-// The prefix stays in place. After the buffer fills, read directly into the
-// oldest part of the tail. No shifting or copying on the hot path.
 pub(super) async fn collect(
-    mut pipe: impl AsyncRead + Unpin,
+    pipe: impl AsyncRead + Unpin + std::os::fd::AsFd,
     observe: impl Fn(&[u8]),
     format: Format,
+    producer: &super::pipe::Producer,
 ) -> std::io::Result<(String, bool)> {
     if format == Format::Discovery {
         return discovery(pipe).await;
     }
+    log(pipe, observe, |pipe| producer.bulk(pipe)).await
+}
+
+// The prefix stays in place. After the buffer fills, read directly into the
+// oldest part of the tail. No shifting or copying on the hot path.
+async fn log<P: AsyncRead + Unpin>(
+    mut pipe: P,
+    observe: impl Fn(&[u8]),
+    burst: impl Fn(&P) -> bool,
+) -> std::io::Result<(String, bool)> {
     const HALF: usize = 4096;
     let mut bytes = vec![0; HALF * 2];
     let (mut cursor, mut total) = (0, 0usize);
@@ -46,23 +55,37 @@ pub(super) async fn collect(
         total = total.saturating_add(n);
         cursor += n;
         if cursor == bytes.len() {
-            cursor = HALF;
+            // Sample only long logs. At the first check the producer may
+            // still be blocked in its first megabyte-sized write.
+            if (total == 512 << 10 || total == 2 << 20) && bytes.len() == HALF * 2 && burst(&pipe) {
+                // Leave the last retained bytes in place until the first large
+                // read completes. Short logs never allocate the wider ring.
+                bytes.resize(HALF + (64 << 10), 0);
+            } else {
+                cursor = HALF;
+            }
         }
     }
-    if total <= bytes.len() {
+    if total <= HALF * 2 {
         bytes.truncate(total);
         let text = String::from_utf8(bytes)
             .unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned());
         return Ok((text, false));
     }
-    bytes[HALF..].rotate_left(cursor - HALF);
+    let tail = if cursor >= HALF * 2 {
+        &bytes[cursor - HALF..cursor]
+    } else {
+        bytes[HALF..].rotate_left(cursor - HALF);
+        &bytes[bytes.len() - HALF..]
+    };
     let text = format!(
         "{}\n[output truncated]\n{}",
         String::from_utf8_lossy(&bytes[..HALF]),
-        String::from_utf8_lossy(&bytes[HALF..])
+        String::from_utf8_lossy(tail)
     );
     Ok((text, true))
 }
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -80,36 +103,60 @@ mod tests {
         assert!(discovery(&[0xFF][..]).await.is_err());
     }
 
+    async fn checked_log(input: &[u8], grow_at: usize) -> usize {
+        use std::cell::Cell;
+        let seen = Cell::new(0);
+        let reads = Cell::new(0);
+        let (output, clipped) = log(
+            input,
+            |chunk| {
+                let end = seen.get() + chunk.len();
+                assert_eq!(chunk, &input[seen.get()..end]);
+                seen.set(end);
+                reads.set(reads.get() + 1);
+            },
+            |_| seen.get() == grow_at,
+        )
+        .await
+        .unwrap();
+        assert_eq!(seen.get(), input.len());
+        assert_eq!(clipped, input.len() > 8192);
+        if clipped {
+            let expected = [
+                &input[..4096],
+                b"\n[output truncated]\n",
+                &input[input.len() - 4096..],
+            ]
+            .concat();
+            assert_eq!(output.as_bytes(), expected);
+        } else {
+            assert_eq!(output.as_bytes(), input);
+        }
+        reads.get()
+    }
+
     #[tokio::test]
     async fn burst_capture_keeps_exact_ends_and_drains_every_byte() {
-        for size in [0, 4095, 8192, 8193, 24512, 513_377] {
-            let input: String = (0..size).map(|i| (b'a' + (i % 23) as u8) as char).collect();
-            let seen = std::cell::Cell::new(0);
-            let (output, clipped) = collect(
-                input.as_bytes(),
-                |chunk| {
-                    let end = seen.get() + chunk.len();
-                    assert_eq!(chunk, &input.as_bytes()[seen.get()..end]);
-                    seen.set(end);
-                },
-                Format::Log,
-            )
-            .await
-            .unwrap();
-            assert_eq!(seen.get(), size);
-            assert_eq!(clipped, size > 8192);
-            if clipped {
-                assert_eq!(
-                    output,
-                    format!(
-                        "{}\n[output truncated]\n{}",
-                        &input[..4096],
-                        &input[size - 4096..]
-                    )
-                );
-            } else {
-                assert_eq!(output, input);
+        let input = b"abcdefghijklmnopqrstuvw".repeat(26_000);
+        for size in [0, 4095, 8192, 8193, 24512, 513_377, input.len()] {
+            checked_log(&input[..size], 0).await;
+        }
+    }
+
+    #[tokio::test]
+    async fn late_bursts_leave_the_exact_tail_and_reduce_read_calls() {
+        let input = b"abcdefghijklmnopqrstuvwxyz0123456789!".repeat(65_536);
+        // Growing leaves the previous 4 KiB in place until the first wrap.
+        let wrap = (64 << 10) - 4096;
+        for start in [512 << 10, 2 << 20] {
+            for extra in [0, 1, 4095, 4096, 4097, wrap - 1, wrap, wrap + 1] {
+                checked_log(&input[..start + extra], start).await;
             }
+            let reads = checked_log(&input[..start + (128 << 10) + 369], start).await;
+            assert!(
+                reads < start / 4096 + 8,
+                "{reads} reads after resizing at {start}"
+            );
         }
     }
 }

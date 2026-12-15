@@ -2,6 +2,7 @@
 mod bytes;
 mod capture;
 mod compare;
+mod pipe;
 pub(crate) use compare::Expected;
 mod usage;
 use anyhow::{Context, Result, ensure};
@@ -125,8 +126,9 @@ async fn execute(
         .process_group(0)
         .spawn()
         .context("could not start task")?;
-    let group =
-        Group(Pid::from_raw(child.id().context("missing pid")? as i32).context("invalid pid")?);
+    let id = child.id().context("missing pid")?;
+    let group = Group(Pid::from_raw(id as i32).context("invalid pid")?);
+    let producer = pipe::Producer::new(id);
     // Own the readers inside this future. Dropping a cancelled check closes
     // both pipes, even if a descendant has moved into another process group.
     let stdout = child.stdout.take().unwrap();
@@ -135,12 +137,17 @@ async fn execute(
             let comparison = expected.check(stdout).await?;
             return std::io::Result::Ok((String::new(), false, Some(comparison)));
         }
-        let (log, clipped) = collect(stdout, &observe, format).await?;
+        let (log, clipped) = collect(stdout, &observe, format, &producer).await?;
         Ok((log, clipped, None))
     };
     let mut logs = Box::pin(futures_util::future::join(
         output,
-        collect(child.stderr.take().unwrap(), &observe, Format::Log),
+        collect(
+            child.stderr.take().unwrap(),
+            &observe,
+            Format::Log,
+            &producer,
+        ),
     ));
     let ((mut ok, code, mut reason, cost), read) = {
         let finish = async {
@@ -159,6 +166,8 @@ async fn execute(
             early = &mut logs => (finish.await?, Some(early)),
         }
     };
+    // Buffered data can outlive the child. Never sample a recycled PID.
+    producer.finished();
     drop(group);
     let _ = child.wait().await;
     let read = match read {
