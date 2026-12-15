@@ -21,11 +21,12 @@ def create(
     source: Path, folder: Path, key: Path, revision: str, sequence: int, version: str, reboot: bool
 ):
     folder.mkdir(mode=0o700, parents=True, exist_ok=True)
-    file = folder / artifact.BUNDLE
-    if any((folder / f).exists() for f in [artifact.BUNDLE, artifact.MANIFEST, artifact.SIGNATURE]):
+    bundle = folder / artifact.BUNDLE
+    names = (artifact.BUNDLE, artifact.MANIFEST, artifact.SIGNATURE, artifact.SIGNED)
+    if any(path.exists() or path.is_symlink() for path in (folder / f for f in names)):
         raise FileExistsError("choose a fresh output directory")
     with (
-        file.open("xb") as raw,
+        bundle.open("xb") as raw,
         gzip.GzipFile(filename="", fileobj=raw, mode="wb", mtime=0) as zipped,
         tarfile.open(fileobj=zipped, mode="w", format=tarfile.USTAR_FORMAT) as tar,
     ):
@@ -49,19 +50,25 @@ def create(
         "sequence": sequence,
         "version": version,
         "commit": revision,
-        "sha256": hashlib.sha256(file.read_bytes()).hexdigest(),
-        "size": file.stat().st_size,
+        "sha256": hashlib.sha256(bundle.read_bytes()).hexdigest(),
+        "size": bundle.stat().st_size,
         "issued": issued,
         "expires": issued + 90 * 86400,
         "reboot": reboot,
     }
     artifact.validate(meta, issued)
     path = folder / artifact.MANIFEST
-    path.write_text(json.dumps(meta, sort_keys=True, indent=2) + "\n")
+    with path.open("x", encoding="utf-8") as file:
+        file.write(json.dumps(meta, sort_keys=True, indent=2) + "\n")
     subprocess.run(
         ["ssh-keygen", "-Y", "sign", "-q", "-f", str(key), "-n", "agent-os-v1", str(path)],
         check=True,
     )
+    # Keep detached assets for existing installations and offline checks.
+    packet = path.read_bytes() + (folder / artifact.SIGNATURE).read_bytes()
+    artifact.split_signed(packet)
+    with (folder / artifact.SIGNED).open("xb") as file:
+        file.write(packet)
     print(f"Signed {version} · sequence {sequence} · {meta['size']} bytes")
 
 

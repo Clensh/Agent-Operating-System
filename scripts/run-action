@@ -28,9 +28,7 @@ def download(work: str) -> str:
 
     version = tomllib.loads((root / "Cargo.toml").read_text())["package"]["version"]
     prefix = f"{artifact.RELEASES_URL}/download/v{version}"
-    for name, limit in [(artifact.MANIFEST, 16384), (artifact.SIGNATURE, 4096)]:
-        artifact.fetch(f"{prefix}/{name}", folder / name, limit)
-    meta = artifact.verify(folder, root / "os/trust/release-signers")
+    meta = artifact.fetch_signed(prefix, folder, root / "os/trust/release-signers")
     ref = os.environ.get("AOS_ACTION_REF", "")
     if meta["version"] != version or (
         re.fullmatch(r"[a-fA-F0-9]{40}", ref) and meta["commit"] != ref.lower()

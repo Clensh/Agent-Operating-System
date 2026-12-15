@@ -4,11 +4,14 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import re
+import stat
 import subprocess
 import tarfile
+import tempfile
 import time
-from contextlib import nullcontext
+from contextlib import contextmanager, nullcontext
 from pathlib import Path, PurePosixPath
 
 from common import CHANNEL, TRUST
@@ -18,6 +21,12 @@ RELEASES_URL = f"https://github.com/{REPOSITORY}/releases"
 BUNDLE = "agent-os-linux-x86_64.tar.gz"
 MANIFEST = "agent-os.json"
 SIGNATURE = f"{MANIFEST}.sig"
+SIGNED = "agent-os.signed"
+MAX_MANIFEST = 16384
+MAX_SIGNATURE = 4096
+MAX_SIGNED = MAX_MANIFEST + MAX_SIGNATURE
+SIGNATURE_HEADER = b"-----BEGIN SSH SIGNATURE-----\n"
+SIGNATURE_BODY = re.compile(rb"[A-Za-z0-9+/=\n]+\n-----END SSH SIGNATURE-----\n")
 MAX_SIZE = 64 * 1024 * 1024
 MINUTE = 60
 MAX_LIFETIME = 120 * 24 * 3600
@@ -26,7 +35,7 @@ MAX_LIFETIME = 120 * 24 * 3600
 def fetch(url: str, path: Path, limit: int) -> None:
     if not url.startswith("https://") or not 1 <= limit <= 1_500_000_000:
         raise ValueError("invalid download parameters")
-    duration = 20 if limit <= 16384 else 450 if limit > 400_000_000 else 180
+    duration = 20 if limit <= MAX_SIGNED else 450 if limit > 400_000_000 else 180
     subprocess.run(
         [
             "curl",
@@ -59,6 +68,28 @@ def fetch(url: str, path: Path, limit: int) -> None:
     )
     if not path.is_file() or path.stat().st_size > limit:
         raise ValueError("unexpected download size")
+
+
+def split_signed(packet: bytes) -> tuple[bytes, bytes]:
+    """Separate the original signed bytes without decoding untrusted JSON."""
+    body, header, armor = packet.partition(SIGNATURE_HEADER)
+    if (
+        not header
+        or not body.endswith(b"\n")
+        or len(body) > MAX_MANIFEST
+        or len(header) + len(armor) > MAX_SIGNATURE
+        or not SIGNATURE_BODY.fullmatch(armor)
+    ):
+        raise ValueError("invalid signed release framing")
+    return body, header + armor
+
+
+def fetch_signed(prefix: str, directory: Path, trust: Path = TRUST) -> dict:
+    """Download one coherent proposal into a fresh private staging directory."""
+    packet = directory / SIGNED
+    fetch(f"{prefix}/{SIGNED}", packet, MAX_SIGNED)
+    body, signature = split_signed(read_metadata(packet, MAX_SIGNED))
+    return authenticate(body, signature, trust)
 
 
 def validate(meta: dict, now: int) -> None:
@@ -103,31 +134,65 @@ def unique_fields(pairs):
     return result
 
 
-def verify(directory: Path, trust: Path = TRUST) -> dict:
-    file = directory / MANIFEST
-    sig = directory / SIGNATURE
-    if file.stat().st_size > 16384 or sig.stat().st_size > 4096:
+@contextmanager
+def regular_file(path: Path):
+    # Refuse special files before opening. If the name is exchanged,
+    # never follow a link, wait for a FIFO writer or trust the earlier stat.
+    if not stat.S_ISREG(path.lstat().st_mode):
+        raise ValueError("expected a regular file")
+    flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_NOCTTY
+    with os.fdopen(os.open(path, flags), "rb") as stream:
+        if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode):
+            raise ValueError("expected a regular file")
+        yield stream
+
+
+def read_metadata(path: Path, limit: int) -> bytes:
+    with regular_file(path) as file:
+        data = file.read(limit + 1)
+    if len(data) > limit:
         raise ValueError("oversized release metadata")
-    body = file.read_bytes()
-    subprocess.run(
-        [
-            "ssh-keygen",
-            "-Y",
-            "verify",
-            "-f",
-            str(trust),
-            "-I",
-            "agent-os",
-            "-n",
-            "agent-os-v1",
-            "-s",
-            str(sig),
-        ],
-        input=body,
-        capture_output=True,
-        check=True,
-        timeout=5,
-    )
+    return data
+
+
+def verify(directory: Path, trust: Path = TRUST) -> dict:
+    body = read_metadata(directory / MANIFEST, MAX_MANIFEST)
+    signature = read_metadata(directory / SIGNATURE, MAX_SIGNATURE)
+    try:
+        packet = read_metadata(directory / SIGNED, MAX_SIGNED)
+    except FileNotFoundError:
+        pass  # Detached files alone are sufficient for older offline releases.
+    else:
+        if split_signed(packet) != (body, signature):
+            raise ValueError("release metadata files disagree")
+    return authenticate(body, signature, trust)
+
+
+def authenticate(body: bytes, signature: bytes, trust: Path) -> dict:
+    # ssh-keygen reads the signed document from stdin and needs a path to
+    # the signature. Give it only the bounded bytes we have already read.
+    with tempfile.NamedTemporaryFile() as sig:
+        sig.write(signature)
+        sig.flush()
+        subprocess.run(
+            [
+                "ssh-keygen",
+                "-Y",
+                "verify",
+                "-f",
+                str(trust),
+                "-I",
+                "agent-os",
+                "-n",
+                "agent-os-v1",
+                "-s",
+                sig.name,
+            ],
+            input=body,
+            capture_output=True,
+            check=True,
+            timeout=5,
+        )
     meta = json.loads(body, object_pairs_hook=unique_fields)
     validate(meta, int(time.time()))
     return meta
@@ -151,10 +216,10 @@ def verify_bundle(file: Path, meta: dict, snapshot: Path | None = None) -> Path:
     imports need an extra copy. Bound reads even if the source keeps growing.
     """
     size = meta["size"]
-    if not file.is_file() or file.stat().st_size != size:
-        raise ValueError("bundle length mismatch")
     digest = hashlib.sha256()
-    with file.open("rb") as stream, snapshot.open("xb") if snapshot else nullcontext() as copy:
+    with regular_file(file) as stream, snapshot.open("xb") if snapshot else nullcontext() as copy:
+        if os.fstat(stream.fileno()).st_size != size:
+            raise ValueError("bundle length mismatch")
         while size:
             block = stream.read(min(size, 256 * 1024))
             if not block:

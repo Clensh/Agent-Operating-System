@@ -2,15 +2,16 @@
 
 import json
 import os
+import runpy
 import subprocess
 import sys
 import tempfile
 import unittest
+from contextlib import redirect_stdout
+from io import StringIO
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
-
-from test_updates import release
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "os/update"))
 import artifact
@@ -28,7 +29,6 @@ class Channel(unittest.TestCase):
                 DRAIN=self.root / "drain",
                 BOOT=self.root / "boot",
                 LAST=self.root / "last",
-                CACHE=self.root / "cache",
             )
         )
         channel.BOOT.write_text("boot-1")
@@ -73,45 +73,80 @@ class Channel(unittest.TestCase):
         lookup.return_value = SimpleNamespace(pw_uid=os.geteuid() + 1)
         self.assertFalse(channel.due())
 
-    def test_cached_signature_still_checks_signers_and_expiration(self):
+    def test_each_remote_check_authenticates_one_complete_release(self):
         key = self.root / "key"
         trust = self.root / "signers"
-        file = self.root / artifact.MANIFEST
         subprocess.run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", str(key)], check=True)
         trust.write_text("agent-os " + key.with_suffix(".pub").read_text())
-        data = release()
-        file.write_text(json.dumps(data))
-        subprocess.run(
-            ["ssh-keygen", "-q", "-Y", "sign", "-n", "agent-os-v1", "-f", str(key), str(file)],
-            check=True,
-        )
+        source = self.root / "release"
+        source.mkdir()
+        (source / "file").write_bytes(b"fixture")
+        project = Path(__file__).resolve().parents[1]
+        with patch.object(sys, "path", sys.path.copy()), redirect_stdout(StringIO()):
+            pack = runpy.run_path(str(project / "scripts/pack-release"))["create"]
+            for number in (1, 2):
+                pack(source, self.root / str(number), key, "a" * 40, number, f"1.0.{number}", False)
+
+        first, second = self.root / "1", self.root / "2"
+        body = (first / artifact.MANIFEST).read_bytes()
+        signature = (first / artifact.SIGNATURE).read_bytes()
+        packet = (first / "agent-os.signed").read_bytes()
+        self.assertEqual(packet, body + signature)
+        self.assertEqual(artifact.verify(first, trust), json.loads(body))
+        # Offline checks still accept older releases with only the detached
+        # files. When both forms are present they must agree byte for byte.
+        signed = first / "agent-os.signed"
+        signed.unlink()
+        self.assertEqual(artifact.verify(first, trust), json.loads(body))
+        signed.write_bytes((second / signed.name).read_bytes())
+        with self.assertRaisesRegex(ValueError, "disagree"):
+            artifact.verify(first, trust)
         downloads = []
 
         def fetch(url, path, limit):
-            self.assertEqual(url, f"{artifact.RELEASES_URL}/latest/download/{path.name}")
-            downloads.append(path.name)
-            path.write_bytes((self.root / path.name).read_bytes())
+            self.assertEqual(url, f"{artifact.RELEASES_URL}/latest/download/agent-os.signed")
+            self.assertEqual(limit, 16384 + 4096)
+            downloads.append(url)
+            path.write_bytes(packet)
 
         def check():
             with tempfile.TemporaryDirectory(dir=self.root) as work:
                 return channel.fetch(Path(work), trust)
 
         self.enterContext(patch.object(artifact, "fetch", fetch))
+        data = json.loads(body)
         self.assertEqual(check(), data)
         self.assertEqual(check(), data)
-        self.assertEqual(downloads, [artifact.MANIFEST, artifact.SIGNATURE, artifact.MANIFEST])
-        intact = json.loads(channel.CACHE.read_text())
-        for damaged in ("{", "[]", json.dumps(dict(intact, signature=None))):
-            channel.CACHE.write_text(damaged)
-            self.assertEqual(check(), data)
-            self.assertEqual(downloads[-2:], [artifact.MANIFEST, artifact.SIGNATURE])
-            self.assertEqual(json.loads(channel.CACHE.read_text()), intact)
+        self.assertEqual(len(downloads), 2)
         with (
             patch.object(artifact.time, "time", return_value=data["expires"]),
             self.assertRaises(ValueError),
         ):
             check()
+        # A CDN switch between two detached downloads used to combine
+        # two different versions. Such a pair must still be rejected.
+        packet = body + (second / artifact.SIGNATURE).read_bytes()
+        with self.assertRaises(subprocess.CalledProcessError):
+            check()
+        packet = (second / "agent-os.signed").read_bytes()
+        self.assertEqual(check()["sequence"], 2)
         trust.write_text("")
         with self.assertRaises(subprocess.CalledProcessError):
             check()
-        self.assertEqual(downloads[-1], artifact.SIGNATURE)
+        self.assertEqual(len(downloads), 6)
+
+        with patch.object(subprocess, "run", side_effect=AssertionError("invalid framing")):
+            for packet in (
+                body, signature, body + signature[:-1], body + signature + b"x",
+                body + signature * 2, b"x" * 16384 + b"\n" + signature,
+                body + signature.replace(b"\n", b"\n" + b"z" * 4096, 1),
+            ):
+                with self.assertRaises(ValueError):
+                    check()
+
+    def test_missing_signed_packet_does_not_fall_back_to_another_release(self):
+        with patch.object(artifact, "fetch", side_effect=OSError("download failed")) as fetch:
+            with self.assertRaisesRegex(OSError, "download failed"):
+                channel.fetch(self.root)
+        fetch.assert_called_once()
+        self.assertTrue(fetch.call_args.args[0].endswith("/latest/download/agent-os.signed"))

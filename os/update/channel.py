@@ -2,10 +2,8 @@
 
 from __future__ import annotations
 
-import hashlib
 import pwd
 import stat
-import subprocess
 import time
 from pathlib import Path
 
@@ -14,7 +12,6 @@ from common import BOOT, DATA, DRAIN, optional_state, report, save
 
 REQUEST = Path("/run/agent-os-user/update.requested")
 LAST = DATA / "last-check.json"
-CACHE = DATA / "channel-signature.json"
 COOLDOWN = 120
 
 
@@ -55,22 +52,5 @@ def begin() -> None:
 
 
 def fetch(directory: Path, trust: Path = artifact.TRUST) -> dict:
-    """One HTTP request when unchanged. Reverify the exact bytes on every check."""
-    latest = f"{artifact.RELEASES_URL}/latest/download"
-    manifest = directory / artifact.MANIFEST
-    signature = directory / artifact.SIGNATURE
-    artifact.fetch(f"{latest}/{manifest.name}", manifest, 16384)
-    digest = hashlib.sha256(manifest.read_bytes()).hexdigest()
-    cached = optional_state(CACHE)
-    saved = cached.get("signature")
-    if cached.get("sha256") == digest and isinstance(saved, str) and len(saved) <= 4096:
-        try:
-            signature.write_text(saved, encoding="ascii")
-            return artifact.verify(directory, trust)
-        except (ValueError, subprocess.CalledProcessError):
-            # A replaced signing key or a bad cache requires a fresh signature.
-            signature.unlink(missing_ok=True)
-    artifact.fetch(f"{latest}/{signature.name}", signature, 4096)
-    meta = artifact.verify(directory, trust)
-    save(CACHE, {"sha256": digest, "signature": signature.read_text(encoding="ascii")})
-    return meta
+    """Resolve the moving latest tag only once per check."""
+    return artifact.fetch_signed(f"{artifact.RELEASES_URL}/latest/download", directory, trust)

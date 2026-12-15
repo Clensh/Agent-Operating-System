@@ -35,6 +35,30 @@ def release():
 
 
 class Updates(unittest.TestCase):
+    def test_offline_metadata_requires_bounded_regular_files(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            body = root / artifact.MANIFEST
+            sig = root / artifact.SIGNATURE
+            reference = root / "reference"
+            reference.write_bytes(b"input")
+            sig.write_bytes(b"signature")
+            body.symlink_to(reference)
+            with self.assertRaisesRegex(ValueError, "regular file"):
+                artifact.verify(root)
+            body.unlink()
+            body.write_bytes(b"a" * 16385)
+            with self.assertRaisesRegex(ValueError, "oversized"):
+                artifact.verify(root)
+            body.write_bytes(b"valid size")
+            sig.write_bytes(b"a" * 4097)
+            with self.assertRaisesRegex(ValueError, "oversized"):
+                artifact.verify(root)
+            sig.unlink()
+            sig.symlink_to(reference)
+            with self.assertRaisesRegex(ValueError, "regular file"):
+                artifact.verify(root)
+
     def test_operator_import_exposes_only_the_bytes_that_were_verified(self):
         with tempfile.TemporaryDirectory() as tmp:
             source = Path(tmp) / "input"
@@ -42,6 +66,10 @@ class Updates(unittest.TestCase):
             source.write_bytes(original)
             meta = {"size": len(original), "sha256": hashlib.sha256(original).hexdigest()}
             frozen = artifact.verify_bundle(source, meta, Path(tmp) / "private")
+            alias = Path(tmp) / "link"
+            alias.symlink_to(source)
+            with self.assertRaisesRegex(ValueError, "regular file"):
+                artifact.verify_bundle(alias, meta)
             source.write_bytes(b"changed!" * 40000)
             self.assertEqual(frozen.read_bytes(), original)
             with self.assertRaises(ValueError):
