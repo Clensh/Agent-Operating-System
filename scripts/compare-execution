@@ -32,7 +32,7 @@ def compare(root, options):
     learn = options.workload == "go"
     split = options.workload == "go-split"
     go = learn or split
-    readers = options.workload == "readers"
+    readers = records.readers_for(options.workload)
     sibling = []
     if go:
         group = go_mix.compile_groups(root, env, timers=learn)
@@ -61,8 +61,9 @@ def compare(root, options):
         variants = {"sparse": 0, "allocated": 1, "filled": 2}
 
     versions = {"current": options.binary}
-    if readers:
+    if options.workload == "readers":
         variants["digest"] = "digest"
+    if readers:
         versions["shared"] = options.binary
     if options.previous:
         versions["previous"] = options.previous
@@ -132,7 +133,7 @@ def compare(root, options):
                             concurrent=page["peak_parallelism"] == 2,
                         )
                 else:
-                    details = records.storage(job, workspace, shared, name == "digest")
+                    details = records.storage(job, workspace, shared, name == "digest", readers)
                 samples.append(
                     {
                         "trial": trial,
@@ -159,7 +160,7 @@ def main():
     parser.add_argument("binary", nargs="?", type=executable, default="aos")
     parser.add_argument("--previous", type=executable)
     parser.add_argument(
-        "--workload", choices=["records", "readers", "go", "go-split", "inputs"], required=True
+        "--workload", choices=["records", "readers", "mixed", "go", "go-split", "inputs"], required=True
     )
     parser.add_argument("--trials", type=int, default=8)
     parser.add_argument(
@@ -170,8 +171,8 @@ def main():
     options = parser.parse_args()
     if not 1 <= options.trials <= 100:
         parser.error("use 1–100 trials")
-    if options.with_workspace and options.workload not in ("records", "readers"):
-        parser.error("--with-workspace requires --workload records or readers")
+    if options.with_workspace and options.workload not in ("records", "readers", "mixed"):
+        parser.error("--with-workspace requires records, readers or mixed")
     with tempfile.TemporaryDirectory(prefix="ci-execution-") as work:
         print(json.dumps(compare(Path(work), options), indent=2))
 

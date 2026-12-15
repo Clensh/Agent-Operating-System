@@ -6,7 +6,10 @@ use crate::{
     project::files,
     run::ci::inputs::{Identity, file_identity},
 };
-use rustix::fs::inotify::{self, CreateFlags, ReadFlags, Reader, WatchFlags as W};
+use rustix::{
+    event::{PollFd, PollFlags, Timespec, poll},
+    fs::inotify::{self, CreateFlags, ReadFlags, Reader, WatchFlags as W},
+};
 use std::{
     fs::File,
     mem::MaybeUninit,
@@ -31,7 +34,7 @@ pub(super) struct Guard {
 impl Guard {
     /// Acquire both watches before the first consumer can see the path.
     /// No other process needs an inherited descriptor or a special file API.
-    pub fn watch(input: Input, bytes: u64) -> Option<Self> {
+    pub fn watch(input: Input, bytes: u64) -> Option<(Self, File)> {
         let dir = files::directory(input.0.path()).ok()?;
         let file = files::open_relative(&dir, NAME, false).ok()?;
         let events = IDLE
@@ -58,12 +61,15 @@ impl Guard {
         {
             return None;
         }
-        Some(Self {
-            events,
-            watches,
-            initial: file_identity(&meta),
-            input,
-        })
+        Some((
+            Self {
+                events,
+                watches,
+                initial: file_identity(&meta),
+                input,
+            },
+            file,
+        ))
     }
 
     /// Called only after all consumers exit and the last clean check.
@@ -102,11 +108,10 @@ impl Guard {
     /// The first notification, including a lost watch or queue overflow,
     /// invalidates the suite. No event parsing or polling thread is needed.
     pub fn unchanged(&self) -> bool {
-        let mut buf = [MaybeUninit::uninit(); 512];
-        matches!(
-            Reader::new(&self.events, &mut buf).next(),
-            Err(rustix::io::Errno::AGAIN)
-        )
+        // Do not drain a notification here. A copy can check before
+        // dispatch does, and both must see the same failure.
+        let mut fds = [PollFd::new(&self.events, PollFlags::IN)];
+        matches!(poll(&mut fds, Some(&Timespec::default())), Ok(0))
     }
 }
 
@@ -130,7 +135,7 @@ mod tests {
             // may already be active by the time the last writer closes.
             let inherited = dest.try_clone().unwrap();
             drop(dest);
-            let guard = Guard::watch(input, 5).unwrap();
+            let (guard, _) = Guard::watch(input, 5).unwrap();
             assert!(guard.unchanged());
             if write {
                 inherited.write_all_at(b"other", 0).unwrap();
@@ -138,7 +143,12 @@ mod tests {
             }
             drop(inherited);
             assert_eq!(guard.unchanged(), !write);
-            if !write {
+            // A copy in progress can notice a change before the scheduler.
+            // Every check after that must still fail.
+            assert_eq!(guard.unchanged(), !write);
+            if write {
+                assert!(!guard.retire());
+            } else {
                 assert!(guard.retire());
             }
         }

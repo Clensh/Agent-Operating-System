@@ -1,5 +1,7 @@
 #[path = "support/ci.rs"]
 mod ci;
+#[path = "support/mixed_fixture.rs"]
+mod mixed;
 use serde_json::{Value, json};
 use std::{collections::HashSet, fs, path::Path};
 

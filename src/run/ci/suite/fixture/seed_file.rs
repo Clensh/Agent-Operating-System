@@ -1,5 +1,5 @@
 //! Fallback for filesystems without reflinks. Preserve zero-filled holes
-//! and scan the unlinked, read-only seed at most once per suite.
+//! and inspect a pinned, read-only source at most once.
 use anyhow::{Result, ensure};
 use std::{fs::File, ops::Range, os::unix::fs::FileExt, sync::OnceLock, time::Instant};
 

@@ -57,16 +57,15 @@ pub(crate) fn summary(page: &Value) -> String {
             );
             let fixture = &suite["fixture"];
             if let Some(ms) = fixture["setup_ms"].as_u64() {
-                let kind = if fixture["shared"] == true {
-                    "shared read-only "
-                } else if fixture["read_only"] == true {
-                    "private read-only "
-                } else {
-                    ""
+                let kind = match (fixture["read_only"] == true, fixture["shared"] == true) {
+                    (true, true) => "shared read-only fixture",
+                    (true, false) => "private read-only fixture",
+                    (false, true) => "fixture · shared reads, private writes",
+                    (false, false) => "fixture",
                 };
                 let _ = write!(
                     log,
-                    "  {ms} ms {kind}fixture  copies {}  clones {}",
+                    "  {ms} ms {kind}  copies {}  clones {}",
                     get(fixture, "copies"),
                     get(fixture, "reflinks")
                 );

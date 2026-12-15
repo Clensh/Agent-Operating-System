@@ -82,7 +82,7 @@ pub(super) const TOOLS: &[Tool] = &[
         Normal,
         &[],
         &[Base],
-        "Preview .aos/ci.json, priority and optional changes from a local base. Capacity uses the queue when available or the terminal otherwise. Suites show static group counts when known and whether a shared read-only fixture was requested. Discovery, setup and tests do not run. A partial selection is never full evidence. Use the approved terminal for aos ci run or aos check ci.",
+        "Preview .aos/ci.json, priority and optional changes from a local base. Capacity uses the queue when available or the terminal otherwise. Static suites show reader and writer counts. Use case.fixture_access (read_only, private or none) for mixed input needs. Discovery, setup and tests do not run. A partial selection is never full evidence. Use the approved terminal for aos ci run or aos check ci.",
     ),
     tool(
         "plan_commands",

@@ -39,7 +39,9 @@ aos check ci                            Queue a full pipeline pinned to current 
 Use suite.cases or suite.discover with case_memory_mib for independent groups.
 Each case takes an id and one runner or argv. Compare elapsed_us and optional
 cpu_ms in suite.results. Set suite.fixture.argv and max_mib for fresh writable
-copies via AOS_FIXTURE. Use scratch_mib only for disposable tests.
+copies via AOS_FIXTURE. Use suite.fixture.read_only for readers only. For
+mixed groups each case can set fixture_access to read_only, private or none.
+Use scratch_mib only for disposable tests.
 
 aos github status                       Check GitHub access. The human owner runs aos github login
 aos github clone OWNER/REPO [NAME]      Create a new shallow checkout under ~/Projects

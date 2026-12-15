@@ -138,6 +138,22 @@ def check(home, binary):
             mode = "shared" if sys.platform == "linux" else "private"
             if f" ms {mode} read-only fixture" not in report:
                 raise RuntimeError("the Mac client did not report how the input was supplied")
+            # Keep two readers and add a writer. The live summary must
+            # never describe the writable copy as a shared read-only file.
+            suite["fixture"].pop("read_only")
+            for case in suite["cases"]:
+                case["fixture_access"] = "read_only"
+            suite["cases"].append({
+                "id": "writer",
+                "argv": ["sh", "-ec", 'echo changed > "$AOS_FIXTURE"'],
+            })
+            file.write_text(json.dumps(config))
+            report = run(None)
+            if sys.platform == "linux" and "ms fixture · shared reads, private writes" not in report:
+                raise RuntimeError("the Mac client did not distinguish private writers")
+            suite["cases"].pop()
+            for case in suite["cases"]:
+                case.pop("fixture_access")
             del suite["fixture"]
             suite["cases"][0] = {
                 "id": "bad",

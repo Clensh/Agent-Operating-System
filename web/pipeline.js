@@ -68,11 +68,13 @@ function groupSummary(step,elapsed) {
     ? `Slowest ${slow.id} ${timing(Math.ceil(slow.elapsed_us/1000))}`+
       (slow.cpu_ms>0 ? ` (${timing(slow.cpu_ms)} CPU)` : '') : '';
   const fixture=data.fixture;
-  const kind=fixture?.read_only ? (fixture.shared?'shared read-only ':'private read-only ') : '';
+  const kind=fixture?.read_only
+    ? (fixture.shared?'shared read-only fixture':'private read-only fixture')
+    : (fixture?.shared?'fixture · shared reads, private writes':'fixture');
   return [
     failure,
     step.state==='failed' && `${data.passed}/${data.groups} groups passed`,
-    count,Number.isFinite(fixture?.setup_ms) && `${timing(fixture.setup_ms)} ${kind}fixture`,
+    count,Number.isFinite(fixture?.setup_ms) && `${timing(fixture.setup_ms)} ${kind}`,
     Number.isFinite(data.execution_ms) && `${timing(data.execution_ms)} execution`,!failure && detail
   ].filter(Boolean).join(' · ');
 }

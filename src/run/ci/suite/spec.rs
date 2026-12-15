@@ -5,6 +5,7 @@ use crate::jobs::Task;
 use crate::run::{admission::label, valid_argv};
 use anyhow::{Result, ensure};
 use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
 use std::{
     collections::HashSet,
     path::{Path, PathBuf},
@@ -20,7 +21,7 @@ pub(in crate::run::ci) struct Suite {
     pub(super) case_memory_mib: u64,
     pub(in crate::run::ci) max_parallelism: Option<usize>,
     pub(super) adaptive: Option<bool>,
-    pub(super) fixture: Option<super::fixture::Spec>,
+    pub(super) fixture: Option<Fixture>,
 }
 
 #[derive(Clone, Deserialize, Serialize)]
@@ -34,6 +35,71 @@ pub(super) struct Case {
     pub estimate_ms: Option<u64>,
     pub timeout_ms: Option<u64>,
     pub report: Option<Reporter>,
+    #[serde(
+        default,
+        deserialize_with = "access",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub fixture_access: Option<Access>,
+}
+
+#[derive(Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Fixture {
+    pub argv: Vec<String>,
+    pub max_mib: u64,
+    #[serde(default)]
+    pub scratch: bool,
+    #[serde(default)]
+    pub read_only: bool,
+}
+
+#[derive(Clone, Copy, PartialEq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum Access {
+    Private,
+    ReadOnly,
+    None,
+}
+
+impl Fixture {
+    fn validate(&self, scratch_mib: u64) -> Result<()> {
+        ensure!(valid_argv(&self.argv), "invalid fixture command");
+        ensure!(
+            (1..=256).contains(&self.max_mib),
+            "fixture max_mib must be 1–256"
+        );
+        ensure!(
+            !self.scratch || scratch_mib >= 2 * self.max_mib,
+            "scratch_mib must cover the fixture and at least one private copy"
+        );
+        Ok(())
+    }
+    pub fn counts(&self, cases: &[Case]) -> (usize, usize) {
+        let mut readers = 0;
+        let mut writers = 0;
+        for case in cases {
+            match self.access(case) {
+                Access::ReadOnly => readers += 1,
+                Access::Private => writers += 1,
+                Access::None => (),
+            }
+        }
+        (readers, writers)
+    }
+
+    pub fn access(&self, case: &Case) -> Access {
+        case.fixture_access.unwrap_or(if self.read_only {
+            Access::ReadOnly
+        } else {
+            Access::Private
+        })
+    }
+}
+
+// Omitting the field inherits the suite policy. Reject explicit nulls.
+fn access<'de, D: serde::Deserializer<'de>>(data: D) -> Result<Option<Access>, D::Error> {
+    Access::deserialize(data).map(Some)
 }
 
 fn runner<'de, D: serde::Deserializer<'de>>(
@@ -54,12 +120,17 @@ pub(super) enum Reporter {
 }
 
 impl Suite {
-    pub fn has_fixture(&self) -> bool {
-        self.fixture.is_some()
-    }
-
-    pub fn read_only(&self) -> bool {
-        self.fixture.as_ref().is_some_and(|f| f.read_only)
+    pub fn preview(&self) -> Value {
+        let mut plan = json!({
+            "cases":self.len(),"dynamic":self.cases.is_none(),
+            "fixture":self.fixture.is_some(),"read_only":self.fixture.as_ref().is_some_and(|f|f.read_only)
+        });
+        if let (Some(fixture), Some(cases)) = (&self.fixture, &self.cases) {
+            let (readers, writers) = fixture.counts(cases);
+            plan["readers"] = json!(readers);
+            plan["writers"] = json!(writers);
+        }
+        plan
     }
 
     pub fn len(&self) -> Option<usize> {
@@ -79,42 +150,52 @@ impl Suite {
             spec.validate(scratch_mib)?;
         }
         match (&self.cases, &self.discover) {
-            (Some(cases), None) => validate(root, cases),
+            (Some(cases), None) => self.validate_cases(root, cases),
             (None, Some(argv)) if valid_argv(argv) => Ok(()),
             _ => anyhow::bail!("suite needs either cases or a discovery command"),
         }
     }
-}
 
-pub(super) fn validate(root: &Path, cases: &[Case]) -> Result<()> {
-    ensure!(
-        (1..=MAX_CASES).contains(&cases.len()),
-        "expected 1–{MAX_CASES} independent cases"
-    );
-    let mut ids = HashSet::with_capacity(cases.len());
-    for c in cases {
+    pub(super) fn validate_cases(&self, root: &Path, cases: &[Case]) -> Result<()> {
         ensure!(
-            label(&c.id) && !matches!(c.id.as_str(), "." | ".."),
-            "invalid case id"
+            (1..=MAX_CASES).contains(&cases.len()),
+            "expected 1–{MAX_CASES} independent cases"
         );
-        ensure!(ids.insert(c.id.as_str()), "duplicate case id {}", c.id);
-        ensure!(
-            matches!((&c.argv, c.runner), (None, Some(_)))
-                || matches!((&c.argv,c.runner),(Some(argv),None) if valid_argv(argv)),
-            "expected one native runner or command for {}",
-            c.id
-        );
-        if let Some(path) = &c.cwd {
-            crate::run::under(root, Some(path))?;
+        let mut ids = HashSet::with_capacity(cases.len());
+        for c in cases {
+            ensure!(
+                label(&c.id) && !matches!(c.id.as_str(), "." | ".."),
+                "invalid case id"
+            );
+            ensure!(ids.insert(c.id.as_str()), "duplicate case id {}", c.id);
+            ensure!(
+                matches!((&c.argv, c.runner), (None, Some(_)))
+                    || matches!((&c.argv,c.runner),(Some(argv),None) if valid_argv(argv)),
+                "expected one native runner or command for {}",
+                c.id
+            );
+            if let Some(access) = c.fixture_access {
+                let Some(fixture) = &self.fixture else {
+                    anyhow::bail!("fixture_access requires a suite fixture for {}", c.id);
+                };
+                ensure!(
+                    !(fixture.read_only && access == Access::Private),
+                    "case {} cannot override a read-only fixture with a writable copy",
+                    c.id
+                );
+            }
+            if let Some(path) = &c.cwd {
+                crate::run::under(root, Some(path))?;
+            }
+            ensure!(
+                c.estimate_ms
+                    .into_iter()
+                    .chain(c.timeout_ms)
+                    .all(|n| (1..=MAX_TEST_MS).contains(&n)),
+                "invalid case time for {}",
+                c.id
+            );
         }
-        ensure!(
-            c.estimate_ms
-                .into_iter()
-                .chain(c.timeout_ms)
-                .all(|n| (1..=MAX_TEST_MS).contains(&n)),
-            "invalid case time for {}",
-            c.id
-        );
+        Ok(())
     }
-    Ok(())
 }

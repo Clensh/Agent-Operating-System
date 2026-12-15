@@ -6,7 +6,7 @@ Start with `aos ci run` in a trusted checkout. Find the longest step and compare
 | --- | --- | --- |
 | Independent binaries waiting behind each other | Put them in a `suite` | Compare time to the last result with a fixed worker pool. |
 | A slow setup repeated by every integration test | Build one fresh fixture and give writers private copies | Include fixture creation, copying and cleanup in wall time. |
-| Several programs read the same large file | Set `suite.fixture.read_only` for those groups | Check `shared`, `copies` and whole-run CPU time. |
+| Several programs read the same large file | Set `fixture_access` to `read_only` for those groups, or `suite.fixture.read_only` for the whole suite | Check `shared`, `copies` and whole-run CPU time. |
 | Temporary files and database syncs | Opt into `scratch_mib` for disposable data | Check the actual backend and run persistence tests on real storage. |
 | A single CPU-bound function | Profile the function, choose a better algorithm or optimize the hot dependency | Measure CPU time for that named test and the extra build cost. |
 | A large compile before the first assertion | Capture test binaries once in discovery, or [prepare a build](ci.md) | Report the build and execution intervals separately. |
@@ -109,11 +109,44 @@ When **every** group only reads the input, set `read_only` on the fixture. The p
 }
 ```
 
-With two or more groups on Linux, the worker makes one new file with mode `0400`, sets up [inotify watches](https://man7.org/linux/man-pages/man7/inotify.7.html) on the file and its directory and releases the original. Every group can then read the same bytes. This also works with `scratch: true`. Reserve at least twice `max_mib` for setup, plus any space the tests need. Once the source is gone, extra readers need no additional copies. Memory, thread, process and command limits still apply.
+With two or more readers on Linux, the worker makes one new file with mode `0400`, sets up [inotify watches](https://man7.org/linux/man-pages/man7/inotify.7.html) on the file and its directory and releases the original. Every group can then read the same bytes. This also works with `scratch: true`. Reserve at least twice `max_mib` for setup, plus any space the tests need. Once the source is gone, extra readers need no additional copies. Memory, thread, process and command limits still apply.
 
 Choose private writable copies for database journals, lock files or any test that might modify the input or its directory. A detected write, permission change, file replacement, sidecar or loss of monitoring during a shared run fails the suite, blocks dependents and prevents a successful result even if the file was restored. The check assumes trusted programs running as the same user. It cannot isolate malicious code or detect every filesystem operation. Do not rely on it for remote filesystems, memory-mapped writes or background processes that outlive the test.
 
-Sharing is optional. A single group, a host without Linux watches or a failed watch setup gets private `0400` files. No tests run twice. Check `suite.fixture.read_only` for the request and `suite.fixture.shared` for the actual result. Setup time includes the initial copy for sharing. Both `copies` and `sum_copy_us` include that copy even if it had to be discarded before dispatch. Compare total wall and CPU time including setup. Small files and files that mostly contain holes may see little benefit.
+Sharing is optional. A single group, a host without Linux watches or a failed watch setup gets private `0400` files. No tests run twice. In a result, `suite.fixture.read_only` means all consumers requested read access. `suite.fixture.shared` tells you if readers actually used one file. Setup time includes the initial copy for sharing. Both `copies` and `sum_copy_us` include that copy even if it had to be discarded before dispatch. Compare total wall and CPU time including setup. Small files and files that mostly contain holes may see little benefit.
+
+### Combine readers and writers
+
+Use `fixture_access` on individual groups when only some of them write. For example, two checks can read a generated catalog while a third tests a migration on its own writable copy. A fourth can run without opening the catalog.
+
+```json
+{
+  "id": "catalog",
+  "memory_mib": 512,
+  "scratch_mib": 144,
+  "suite": {
+    "case_memory_mib": 80,
+    "fixture": {"argv": ["./seed"], "max_mib": 64, "scratch": true},
+    "cases": [
+      {"id": "prices", "argv": ["./prices"], "fixture_access": "read_only"},
+      {"id": "tax", "argv": ["node", "tax.mjs"], "fixture_access": "read_only"},
+      {"id": "migrate", "argv": ["python3", "migrate.py"], "fixture_access": "private"},
+      {"id": "cli", "argv": ["./cli", "--help"], "fixture_access": "none"}
+    ]
+  }
+}
+```
+
+| Group setting | What the command receives |
+| --- | --- |
+| Omitted | Inherits the fixture policy. The default is a private writable copy. |
+| `private` | An independent writable file in a new directory. A read-only suite rejects this setting. |
+| `read_only` | A monitored shared file on supported hosts with two or more readers. Otherwise a private file with mode `0400`. |
+| `none` | No file and no `AOS_FIXTURE` environment variable. The group still runs. |
+
+A setting requires a suite fixture. Nulls and unknown values fail validation. Agent OS checks the whole list before running the producer, including groups from discovery. The configured producer always runs once, even if discovery returns only groups with `none`. For static lists, `aos ci plan` and the `ci_plan` tool report reader and writer counts without running setup. Execution reports both counts for every fixture.
+
+In the example, 144 MiB covers two 64 MiB files and 16 MiB for other temporary data. On Linux the worker holds a read-only descriptor to the monitored file while making each writer's private copy. It checks the watches before and after the copy and again at the end. A second writer must wait for the copy slot. Readers and unrelated groups can keep running within the other limits. When sharing is unavailable, each reader also needs a copy slot.
 
 ## Reproduce the comparisons
 
@@ -127,6 +160,7 @@ scripts/benchmark-files ./target/release/aos --files 1024 --trials 12
 scripts/benchmark-tests ./target/release/aos --workload fixture --rows 50000 --groups 8 --trials 8
 scripts/benchmark-tests ./target/release/aos --commits 256 --trials 20
 scripts/compare-execution ./target/release/aos --workload readers --with-workspace --trials 12
+scripts/compare-execution ./target/release/aos --workload mixed --with-workspace --trials 12
 scripts/compare-execution ./target/release/aos --previous /path/to/previous/aos --workload records --with-workspace --trials 8
 scripts/compare-execution ./target/release/aos --previous /path/to/previous/aos --workload go --trials 8
 scripts/compare-execution ./target/release/aos --previous /path/to/previous/aos --workload go-split --trials 8
@@ -143,6 +177,7 @@ The `compare-execution` commands compare two builds under the same kernel limits
 
 - `records` needs a C17 compiler and an executable tmpfs with 136 MiB of free space and enough memory headroom for the scratch reservation. Each trial builds a fresh 64 MiB direct-addressed table. Eight consumers run one at a time, read every occupied record, sample unused addresses, transfer funds and verify all balances after reopening. The variants use sparse storage, written zero padding and nonzero padding. `--fresh` ignores timing hints. `--with-workspace` adds the current binary on the filesystem under `TMPDIR` so you can measure the effect of reflinks. Check `reflinks` in each sample. `allocated_per_copy` counts blocks reported by the filesystem and may include shared blocks.
 - `readers` uses the same three layouts and resource limits as `records`. The eight readers verify every balance without making transfers. A fourth case hashes all 64 MiB eight times with OpenSSL and checks each digest against a stream constructed independently in Python. `current` gives each group a private file. `shared` requests one read-only file. `--with-workspace` repeats the same comparisons on the filesystem under `TMPDIR`. The driver rejects missing consumers, inaccurate results, unexpected storage and unexpected copy counts.
+- `mixed` uses the same eight programs and three layouts. Groups 2 and 7 make transfers. The other six read the table. The private control makes eight copies. The shared run makes one file for the readers and one private file for each writer. All eight groups verify reopened balances. The driver requires three copies and the expected access counts when sharing.
 - `go` builds standard-library test executables offline using the local Go SDK including its sources. The package and timer test names in [go_mix.py](../scripts/qa/go_mix.py) were verified with Go 1.26. Each version first performs a complete learning run (trial −1). Each subsequent run invokes seven complete packages plus 13 selected timer tests with at most two concurrent commands. Every test runs with one Go processor. The driver requires identical passing test and subtest names and rejects skips and failures.
 - `go-split` uses the same seven complete packages with `--fresh` and no extra timer cases. Six packages form a suite and `text/template` runs as an independent step. Check `concurrent`, `initial_threads` and `peak` to distinguish a recovered slot from starting with a larger allocation. Inspect `other_ms` for the duration of the competing step.
 - `inputs` measures a Git fingerprint in a new repository. Each round changes one of 32 files, computes the expected SHA-256 independently in Python and rejects missing or different results. Both programs read all 16 MiB. Trial −1 warms both executables and is excluded from reported medians. Match the build profile when comparing executables. The [0.7.1 measurements](benchmarks/0.7.1.md) compare development builds, which are also used by Rust integration tests.

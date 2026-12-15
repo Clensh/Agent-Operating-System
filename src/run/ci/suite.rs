@@ -72,7 +72,7 @@ impl Execution<'_, '_> {
         })
         .await?;
         let cases: Vec<Case> = serde_json::from_str(&data).context("invalid test group list")?;
-        spec::validate(self.dir, &cases)?;
+        suite.validate_cases(self.dir, &cases)?;
         Ok(Cow::Owned(cases))
     }
 
@@ -80,7 +80,7 @@ impl Execution<'_, '_> {
         &self,
         case: &Case,
         scratch: Option<&Scratch<'_>>,
-        seed: Option<&Seed>,
+        seed: Option<&Seed<'_>>,
     ) -> Result<command::Output> {
         let dir = under(self.dir, case.cwd.as_deref())?;
         let commands = if let Some(task) = case.runner {
@@ -97,7 +97,7 @@ impl Execution<'_, '_> {
             .unwrap_or(self.deadline)
             .min(self.deadline);
         let file = if let Some(seed) = seed {
-            Some(seed.fork(deadline).await?)
+            seed.for_case(case, deadline).await?
         } else {
             None
         };
@@ -112,6 +112,8 @@ impl Execution<'_, '_> {
             |cmd| {
                 if let Some(file) = &file {
                     cmd.env("AOS_FIXTURE", file.path());
+                } else if seed.is_some() {
+                    cmd.env_remove("AOS_FIXTURE");
                 }
                 if let (Some(space), Some(temp)) = (scratch, &temp) {
                     space.set_path(cmd, temp.path());
@@ -151,7 +153,7 @@ impl Execution<'_, '_> {
         let scratch = self.runner.scratch.open(recipe.scratch_mib)?;
         let setup = began.elapsed();
         let seed = if let Some(spec) = &suite.fixture {
-            Some(Seed::prepare(self, spec, count, scratch.as_ref()).await?)
+            Some(Seed::prepare(self, spec, &cases, scratch.as_ref()).await?)
         } else {
             None
         };
@@ -168,14 +170,19 @@ impl Execution<'_, '_> {
             spec.memory_mib.unwrap_or(DEFAULT_MIB),
             recipe.scratch_mib.unwrap_or(0),
             seed.as_ref()
-                .and_then(Seed::max_copies)
-                .unwrap_or(count)
-                .min(count)
+                .map_or(count, |seed| seed.capacity(count))
                 .min(limit),
         )?;
         let waits = times.as_ref().map_or(&[][..], |(_, _, old)| &old.waits);
         let width = lanes.pairing_width();
-        let mut ready = Ready::new(order, waits, if limit > width { width } else { 0 });
+        let copy_slots = seed.as_ref().and_then(Seed::slots);
+        let mut ready = Ready::new(
+            order,
+            waits,
+            if limit > width { width } else { 0 },
+            copy_slots.unwrap_or(0),
+            |i| copy_slots.is_some() && seed.as_ref().is_some_and(|s| s.needs_copy(&cases[i])),
+        );
         let start = Instant::now();
         let mut outcomes = self
             .dispatch(
@@ -224,7 +231,7 @@ impl Execution<'_, '_> {
         ready: &mut Ready,
         lanes: &mut Lanes,
         scratch: Option<&Scratch<'_>>,
-        seed: Option<&Seed>,
+        seed: Option<&Seed<'_>>,
     ) -> Result<Outcomes> {
         let mut active = FuturesUnordered::new();
         let mut slots = slots::Slots::new(&self.runner.commands, self.runner.sole_step.subscribe());
@@ -237,23 +244,23 @@ impl Execution<'_, '_> {
             if let Some(seed) = seed {
                 seed.check()?;
             }
-            let waiting = ready.len() > 0 && Instant::now() < self.deadline;
+            let waiting = ready.eligible() > 0 && Instant::now() < self.deadline;
             if waiting {
                 // A completion can coincide with a sampling deadline. The
                 // just-finished process occupied its slot during that sample.
                 let mixed = !results.waits.is_empty() && results.passed > results.waits.len();
                 let tail = mixed.then_some(active.len() + ready.len());
                 lanes.refresh(active.len(), running, slots.solo(), tail)?;
-                let limit = ready.limit(active.len(), lanes);
-                while active.len() < limit && ready.len() > 0 {
+                // Spending the last copy slot can also invalidate a predicted pair.
+                while active.len() < ready.limit(active.len(), lanes) {
                     if !slots.reserve(active.len()) {
                         break;
                     }
-                    let (i, predicted_wait) = ready.take(active.len());
+                    let ticket = ready.take(active.len()).context("no eligible test group")?;
                     active.push(async move {
                         let start = Instant::now();
-                        let result = self.one(&cases[i], scratch, seed).await;
-                        (i, predicted_wait, start.elapsed(), result)
+                        let result = self.one(&cases[ticket.index], scratch, seed).await;
+                        (ticket, start.elapsed(), result)
                     });
                 }
             }
@@ -264,17 +271,17 @@ impl Execution<'_, '_> {
             }
             // Drop a newly reserved slot if a pressure sample lowered the cap.
             slots.release(running);
-            let queued = waiting && ready.len() > 0;
+            let queued = waiting && ready.eligible() > 0;
             let blocked = queued && running < ready.limit(running, lanes);
             let wake = if queued { lanes.wake_after() } else { None };
             let Some(finished) = slots.wait(active.next(), blocked, wake).await? else {
                 continue;
             };
-            let (i, predicted_wait, elapsed, result) =
-                finished.context("missing test command result")?;
+            let (ticket, elapsed, result) = finished.context("missing test command result")?;
             slots.release(active.len());
+            let i = ticket.index;
             let actual_wait = results.record(i, &cases[i], elapsed, result);
-            ready.finish(predicted_wait, actual_wait);
+            ready.finish(ticket, actual_wait);
             if let Some(live) = self.runner.observer {
                 live.groups(
                     self.index,
