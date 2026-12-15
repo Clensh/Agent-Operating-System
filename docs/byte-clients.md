@@ -1,6 +1,6 @@
 # Call the byte SDK from a test program
 
-Each example counts zero bytes in the same 65,537-byte buffer. One byte is 255, so every example must find exactly 65,536 zeros. The count takes an explicit length. A zero in the middle never ends the input.
+Each example checks the same 65,537-byte buffer. The only nonzero byte is 255 at offset 123. Check that the zero count is 65,536 and the first value outside the ASCII range is at one-based position 124. The count takes an explicit length. A zero in the middle never ends the input.
 
 These examples target the complete Agent OS x86-64 Linux release. In a trusted checkout, enable [`native_bytes`](native-bytes.md) for the step or set the directory once in a terminal.
 
@@ -9,7 +9,7 @@ AOS_BYTES_SDK=$(aos ci sdk --include) || exit 1
 export AOS_BYTES_SDK
 ```
 
-Use only the SDK from the trusted release. Keep the memory initialized, private and unchanged for the duration of a call. The [C header](../os/runtime/ci/aos_bytes.h) defines all seven operations and the error value. Where a binding needs a number, 4 selects count and 0 is the target byte. The examples check a known value, so they also fail on an error return. When using computed results, reject `UINT64_MAX` or its signed representation, −1, before comparing.
+Use only the SDK from the trusted release. Keep the memory initialized, private and unchanged for the duration of a call. The [C header](../os/runtime/ci/aos_bytes.h) defines all eleven operations and the error value. Where a binding needs a number, 4 selects count and 0 is the target byte. Operation 17 finds the first byte outside the inclusive interval. Its argument is `(lo << 8) | hi`, which is 127 for the range 0 through 127. The examples check a known value, so they also fail on an error return. When using computed results, reject `UINT64_MAX` or its signed representation, −1, before comparing.
 
 Save each example under the indicated name in an empty working directory. For [Node, TypeScript, Python, C or any language using standard streams](native-bytes.md), start with the main guide.
 
@@ -25,7 +25,8 @@ int main() {
     std::vector<uint8_t> data(65537, 0);
     data[123] = 255;
     auto zeros = aos_reduce_bytes_v1(data.data(), data.size(), AOS_COUNT, 0);
-    return zeros == 65536 ? 0 : 1;
+    auto pos = aos_reduce_bytes_v1(data.data(), data.size(), AOS_FIRST_OUT, 127);
+    return zeros == 65536 && pos == 124 ? 0 : 1;
 }
 ```
 
@@ -38,15 +39,16 @@ unsafe extern "C" {
     fn aos_reduce_bytes_v1(data: *const u8, len: usize, op: u32, arg: u32) -> u64;
 }
 
-fn zeros(data: &[u8]) -> u64 {
+fn scan(data: &[u8], op: u32, arg: u32) -> u64 {
     // SAFETY: The slice lives for the call and the SDK retains no pointer.
-    unsafe { aos_reduce_bytes_v1(data.as_ptr(), data.len(), 4, 0) }
+    unsafe { aos_reduce_bytes_v1(data.as_ptr(), data.len(), op, arg) }
 }
 
 fn main() {
     let mut data = vec![0; 65537];
     data[123] = 255;
-    assert_eq!(zeros(&data), 65536);
+    assert_eq!(scan(&data, 4, 0), 65536);
+    assert_eq!(scan(&data, 17, 127), 124);
 }
 ```
 
@@ -64,10 +66,11 @@ import "unsafe"
 func main() {
     data := make([]byte, 65537)
     data[123] = 255
-    zeros := C.aos_reduce_bytes_v1(unsafe.Pointer(unsafe.SliceData(data)),
-        C.size_t(len(data)), C.AOS_COUNT, 0)
-    if zeros != 65536 {
-        panic("wrong byte count")
+    ptr, n := unsafe.Pointer(unsafe.SliceData(data)), C.size_t(len(data))
+    zeros := C.aos_reduce_bytes_v1(ptr, n, C.AOS_COUNT, 0)
+    pos := C.aos_reduce_bytes_v1(ptr, n, C.AOS_FIRST_OUT, 127)
+    if zeros != 65536 || pos != 124 {
+        panic("wrong byte count or position")
     }
 }
 ```
@@ -79,10 +82,11 @@ Save as `check.swift`. Compile with `swiftc -O -import-objc-header "$AOS_BYTES_S
 ```swift
 var data = [UInt8](repeating: 0, count: 65537)
 data[123] = 255
-let zeros = data.withUnsafeBytes { bytes in
-    aos_reduce_bytes_v1(bytes.baseAddress, bytes.count, 4, 0)
+data.withUnsafeBytes { bytes in
+    let zeros = aos_reduce_bytes_v1(bytes.baseAddress, bytes.count, 4, 0)
+    let pos = aos_reduce_bytes_v1(bytes.baseAddress, bytes.count, 17, 127)
+    precondition(zeros == 65536 && pos == 124)
 }
-precondition(zeros == 65536)
 ```
 
 ## C#
@@ -101,8 +105,9 @@ NativeLibrary.SetDllImportResolver(typeof(Program).Assembly, (name, _, _) =>
     name == "aos_bytes" ? NativeLibrary.Load(Path.Combine(sdk, "libaos_bytes.so.1")) : IntPtr.Zero);
 var data = new byte[65537];
 data[123] = 255;
-if (Scan(data, (nuint)data.Length, 4, 0) != 65536)
-    throw new Exception("Wrong byte count");
+if (Scan(data, (nuint)data.Length, 4, 0) != 65536 ||
+    Scan(data, (nuint)data.Length, 17, 127) != 124)
+    throw new Exception("Wrong byte count or position");
 
 [DllImport("aos_bytes", EntryPoint = "aos_reduce_bytes_v1", CallingConvention = CallingConvention.Cdecl)]
 static extern ulong Scan([In] byte[] data, nuint len, uint op, uint arg);
@@ -123,6 +128,7 @@ data = "\x00".b * 65537
 data.setbyte(123, 255)
 data.freeze
 raise "wrong byte count" unless scan.call(data, data.bytesize, 4, 0) == 65536
+raise "wrong position" unless scan.call(data, data.bytesize, 17, 127) == 124
 ```
 
 ## PHP
@@ -136,8 +142,9 @@ $scan = FFI::cdef("uint64_t aos_reduce_bytes_v1(const char *, size_t, uint32_t, 
     $sdk . "/libaos_bytes.so.1");
 $data = str_repeat("\0", 65537);
 $data[123] = "\xff";
-if ($scan->aos_reduce_bytes_v1($data, strlen($data), 4, 0) !== 65536) {
-    throw new RuntimeException("Wrong byte count");
+if ($scan->aos_reduce_bytes_v1($data, strlen($data), 4, 0) !== 65536 ||
+    $scan->aos_reduce_bytes_v1($data, strlen($data), 17, 127) !== 124) {
+    throw new RuntimeException("Wrong byte count or position");
 }
 ```
 
@@ -147,13 +154,14 @@ Save the class as `Check.java` and the small [JNI](https://docs.oracle.com/en/ja
 
 ```java
 public final class Check {
-    private static native long zeros(byte[] data);
+    private static native long scan(byte[] data, int op, int arg);
 
     public static void main(String[] args) {
         System.load(args[0]);
         byte[] data = new byte[65537];
         data[123] = (byte) 255;
-        if (zeros(data) != 65536) throw new AssertionError("wrong byte count");
+        if (scan(data, 4, 0) != 65536 || scan(data, 17, 127) != 124)
+            throw new AssertionError("wrong byte count or position");
     }
 }
 ```
@@ -162,14 +170,18 @@ public final class Check {
 #include "Check.h"
 #include "aos_bytes.h"
 
-JNIEXPORT jlong JNICALL Java_Check_zeros(JNIEnv *env, jclass type, jbyteArray data) {
+JNIEXPORT jlong JNICALL Java_Check_scan(JNIEnv *env, jclass type, jbyteArray data,
+                                         jint op, jint arg) {
     (void)type;
     if (!data) return -1;
     jsize n = (*env)->GetArrayLength(env, data);
-    if (!n) return 0;
+    if (!n) {
+        uint64_t empty = aos_reduce_bytes_v1(NULL, 0, (uint32_t)op, (uint32_t)arg);
+        return empty == UINT64_MAX ? -1 : (jlong)empty;
+    }
     jbyte *p = (*env)->GetByteArrayElements(env, data, NULL);
     if (!p) return -1;
-    uint64_t value = aos_reduce_bytes_v1(p, (size_t)n, AOS_COUNT, 0);
+    uint64_t value = aos_reduce_bytes_v1(p, (size_t)n, (uint32_t)op, (uint32_t)arg);
     (*env)->ReleaseByteArrayElements(env, data, p, JNI_ABORT);
     return value == UINT64_MAX ? -1 : (jlong)value;
 }

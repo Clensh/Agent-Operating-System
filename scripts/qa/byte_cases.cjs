@@ -39,6 +39,87 @@ test('each reduction sees just the requested slice, including partial blocks', (
     assert.equal(after.bytes - before.bytes, sizes.reduce(add, 0) * cases.length * 2)
 })
 
+test('byte predicates preserve results, direction, view offsets and signed boundaries', () => {
+    const data = Buffer.alloc(3 * 65536 + 181, 65).subarray(73, -45)
+    data[65536] = 9
+    data[data.length - 65537] = 230
+    data[114] = 127
+    const methods = ['every', 'some', 'findIndex', 'findLastIndex', 'find', 'findLast']
+    const predicates = [
+        b => b === 9, (x) => x !== 65, x => x >= 127, x => x < 9,
+        x => x <= 128, x => x > 200, b => b === 255, b => b >= 0 && b <= 255,
+        value => value >= 32 && value <= 126, x => x < 32 || x > 126,
+        b => b >= 65 && b <= 65, x => x < 0 || x > 255,
+        n => n > 64 && n < 128, n => n <= 0 || n >= 250,
+    ]
+    const before = stats()
+    for (const predicate of predicates) {
+        for (const name of methods) {
+            // The closure with a captured variable must use the ordinary callback.
+            const reference = data[name](b => predicate(b))
+            assert.equal(data[name](predicate, {}), reference, name + ' ' + predicate)
+        }
+    }
+    const after = stats()
+    for (const name of methods) assert.equal(after.operations[name] - before.operations[name], predicates.length)
+    assert.equal(after.calls - before.calls, methods.length * predicates.length)
+    assert.equal(after.bytes - before.bytes, methods.length * predicates.length * data.length)
+    ;/^(first)(second)/.test('firstsecond')
+    const index = data.findLastIndex(octet => octet >= 229 && octet <= 231)
+    const capture = RegExp.$1
+    assert.equal(index, data.length - 65537)
+    assert.equal(capture, 'first')
+})
+
+test('fallback keeps arbitrary predicates, short circuits and exceptional calls intact', () => {
+    const data = new Uint8Array(4096).fill(65)
+    const match = b => b === 65
+    assert.equal(data.findIndex(match), 0)
+    const before = stats().calls
+    const calls = []
+    const receiver = {}
+    assert.equal(data.findIndex(function (v, i, a) {
+        calls.push(i)
+        assert.equal(this, receiver)
+        if (!i) a[2] = 0
+        return !v
+    }, receiver), 2)
+    assert.deepEqual(calls, [0, 1, 2])
+    const seen = mock.fn(match)
+    assert.equal(data.findLastIndex(seen), data.length - 1)
+    assert.equal(seen.mock.callCount(), 1)
+    const both = (a, b) => a + b
+    assert.equal(data.some(both), true)
+    assert.equal(data.reduce(match, 65), false)
+    // Identical source text can close over different values. Only the
+    // decision to delegate may be reused, never the closure or its answer.
+    for (const limit of [65, 66, 0, 40]) {
+        assert.equal(data.some(x => x === limit), limit === 65 || limit === 0)
+    }
+    const cutoff = 2
+    assert.equal(data.every(b => b >= cutoff), false)
+    assert.equal(data.some(x => x === 256), false)
+    assert.equal(data.some(b => b > 128 && b < 129), false)
+    assert.equal(data.some(match, 1, 2), true)
+    assert.equal(data.some(x => x === 0xff), false)
+    assert.equal(data.some(x => x === 0 || x === 255), true)
+    assert.equal(data.some(x => x /* space */ === 0), true)
+    assert.equal(data.some(x => x < 65 || x > 5), true)
+    assert.equal(data.some(async x => x === 22), true)
+    assert.equal(new Int8Array(4096).fill(-1).every(b => b < 0), true)
+    assert.equal(data.subarray(0, 1).some(match), true)
+    assert.throws(() => data.every(() => { throw Error('sentinel') }), /sentinel/)
+    assert.throws(() => data.some(undefined), TypeError)
+    assert.throws(() => new Proxy(data, {}).find(match), TypeError)
+    const fixed = new Uint8Array(4096)
+    structuredClone(fixed.buffer, {transfer: [fixed.buffer]})
+    assert.throws(() => fixed.every(match), TypeError)
+    for (const store of [new SharedArrayBuffer(4096), new ArrayBuffer(4096, {maxByteLength: 8192})]) {
+        assert.equal(new Uint8Array(store).fill(65).every(match), true)
+    }
+    assert.equal(stats().calls, before)
+})
+
 test('fallback preserves callbacks, exceptions, seeds and mutable backing stores', () => {
     const before = stats().calls
     const seen = mock.fn(add)
@@ -119,5 +200,10 @@ test('the installed backend validates input types even when called directly', ()
     }
     assert.equal(reduce(bytes, 0, 1), undefined)
     assert.equal(reduce(bytes, 7, 0), undefined)
+    assert.equal(reduce(bytes, 16, 0xffff), 1)
+    assert.equal(reduce(bytes, 19, 0xffff), 2)
+    for (const arg of [0x0100, -1, 0.1, 65536, 2 ** 32, '0', NaN]) {
+        assert.equal(reduce(bytes, 16, arg), undefined)
+    }
     assert.equal(reduce(bytes), undefined)
 })

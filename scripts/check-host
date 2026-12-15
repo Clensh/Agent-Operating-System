@@ -98,6 +98,11 @@ if sdk.is_dir():
             "abi":1,"symbol":"aos_reduce_bytes_v1","python":str(sdk / "aos_bytes.py")
         }:
             sys.exit("Incomplete byte reductions")
+        if "AOS_FIRST_IN" in (sdk / "aos_bytes.h").read_text() and info.get("byte_search") != {
+            "first_in":16,"first_out":17,"last_in":18,"last_out":19,
+            "argument":"lo << 8 | hi","index_base":1,"absent":0
+        }:
+            sys.exit("Incomplete byte search support")
     for kind in ("json","records"):
         header = sdk / f"aos_{kind}.h"
         if header.exists() and info.get(kind) != {

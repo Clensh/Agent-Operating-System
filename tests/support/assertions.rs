@@ -160,6 +160,25 @@ fn record_frames_preserve_binary_lines_and_reject_bad_framing() {
 }
 
 #[test]
+fn byte_search_scans_across_reads_and_consumes_an_entire_frame_before_replying() {
+    let mut bytes = vec![b'X'; 2 * 65536 + 37];
+    bytes[65536] = b'\n';
+    bytes[131072] = 128;
+    let framed = frame(&bytes);
+    let joined = [&framed[..], &frame(b""), &frame(b"\t")].concat();
+    for (op, pos) in [("first-out=32..126", 65537), ("last-out=32..126", 131073)] {
+        let got = invoke(&joined, &["reduce", op, "3", "1"]);
+        assert!(got.status.success());
+        assert_eq!(got.stdout, format!("1 {pos}\n2 0\n3 1\n").as_bytes());
+    }
+    let partial = invoke(
+        &framed[..framed.len() - 1],
+        &["reduce", "first-in=88..88", "1", "1"],
+    );
+    assert!(!partial.status.success() && partial.stdout.is_empty());
+}
+
+#[test]
 fn byte_reductions_use_each_complete_frame_and_reject_invalid_requests() {
     let a = frame(&[0, 0xff, 0, 0xff, 9]);
     let b = frame(&[0xff, 0xf0, 0x11]);
@@ -173,6 +192,10 @@ fn byte_reductions_use_each_complete_frame_and_reject_invalid_requests() {
         ("count=255", [2, 1, 0]),
         ("min", [0, 17, 255]),
         ("max", [255, 255, 0]),
+        ("first-in=9..15", [5, 0, 0]),
+        ("last-in=255..255", [4, 1, 0]),
+        ("first-out=255..255", [1, 2, 0]),
+        ("last-out=17..240", [5, 1, 0]),
     ] {
         let got = invoke(&frames, &["reduce", op, "3", "1"]);
         assert!(got.status.success(), "{op} {got:?}");
@@ -182,6 +205,10 @@ fn byte_reductions_use_each_complete_frame_and_reject_invalid_requests() {
     for (arg, count, limit) in [
         ("count=256", "3", "1"),
         ("count=", "3", "1"),
+        ("first-in=55..50", "3", "1"),
+        ("last-out=0..256", "3", "1"),
+        ("first-in=1..2..3", "3", "1"),
+        ("last-in=", "3", "1"),
         ("sum", "0", "1"),
         ("sum", "2", "1"),
         ("sum", "4", "1"),

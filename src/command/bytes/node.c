@@ -4,10 +4,10 @@
 #include <node_api.h>
 #include "aos_bytes.h"
 
-static bool byte_number(napi_env env, napi_value value, uint32_t *out) {
+static bool integer(napi_env env, napi_value value, uint32_t maximum, uint32_t *out) {
     double number;
     if (napi_get_value_double(env, value, &number) != napi_ok ||
-        !(number >= 0 && number <= 255))
+        !(number >= 0 && number <= maximum))
         return false;
     *out = (uint32_t)number;
     return number == *out;
@@ -21,7 +21,7 @@ static napi_value reduce(napi_env env, napi_callback_info info) {
     napi_typedarray_type type;
     void *data;
     if (napi_get_cb_info(env, info, &argc, args, NULL, NULL) != napi_ok || argc != 3 ||
-        !byte_number(env, args[1], &code) || !byte_number(env, args[2], &arg) ||
+        !integer(env, args[1], UINT8_MAX, &code) || !integer(env, args[2], UINT16_MAX, &arg) ||
         napi_is_typedarray(env, args[0], &valid) != napi_ok || !valid ||
         napi_get_typedarray_info(env, args[0], &type, &len, NULL, &storage, NULL) != napi_ok ||
         type != napi_uint8_array || len > UINT32_MAX ||

@@ -51,6 +51,10 @@ def reductions(library):
     assert call(b"x", 1, 7, 0) == invalid
     assert call(b"x", 1, 0, 1) == invalid
     assert call(b"x", 1, 4, 256) == invalid
+    for op in range(16, 20):
+        assert call(None, 0, op, 0) == 0
+        assert call(b"x", 1, op, 256) == invalid
+        assert call(b"x", 1, op, 65536) == invalid
     storage = c.create_string_buffer(bytes(range(256)) * 258)
     start = c.addressof(storage) + 13
     for n in [*range(130), 255, 256, 511, 4095, 4096, 65535, 65536, 65537]:
@@ -63,6 +67,12 @@ def reductions(library):
         for op, value in enumerate(expected):
             assert call(start, n, op, 0) == value, (n, op)
         assert call(start, n, 4, 255) == data.count(255)
+        for lo, hi in [(0, 0), (0, 255), (31, 127), (128, 255), (252, 252)]:
+            for outside in (False, True):
+                hits = [i + 1 for i, b in enumerate(data) if (lo <= b <= hi) != outside]
+                arg = (lo << 8) | hi
+                assert call(start, n, 16 + outside, arg) == (hits[0] if hits else 0)
+                assert call(start, n, 18 + outside, arg) == (hits[-1] if hits else 0)
     # A 32-bit accumulator silently wraps here.
     size = 17 << 20
     assert call(b"\xff" * size, size, 0, 0) == 255 * size
@@ -81,6 +91,11 @@ def python_adapter(directory):
     data = bytes(range(255)) * 29
     assert api.available()
     assert api.sum(data) == sum(data)
+    for value in (data, bytearray(data), data[:12], b""):
+        assert api.find_range(value, 50, 90) == value.find(b"2")
+        assert api.find_range(value, 50, 90, reverse=True) == value.rfind(b"Z")
+        assert api.find_range(value, 0, 255, outside=True) == -1
+        assert api.find_range(value, 0, 253, outside=True, reverse=True) == value.rfind(b"\xfe")
     assert api.min(data) == min(data) and api.max(data) == max(data)
     assert api.count(data, 0) == 29 and api.count(data, 255) == 0
     for op in (operator.add, operator.xor, operator.or_, operator.and_):
@@ -106,6 +121,7 @@ def python_adapter(directory):
     assert bytes(seen) == data
     for func, args, err in [
         (api.reduce, (operator.xor, b""), TypeError),
+        (api.find_range, (data, 2, 1), ValueError), (api.find_range, (data, 1, 256), ValueError),
         (api.max, (b"",), ValueError), (api.count, (data, 256), ValueError),
     ]:
         try:
@@ -143,7 +159,9 @@ def node_adapter(binary, sdk, home):
             'const before = stats().calls\n'
             'const sum = data.reduce((total: number, x: number): number=>total+x, 0)\n'
             'assert.equal(sum, 327685)\n'
-            'assert.equal(stats().calls - before, 1)\n'
+            'assert.equal(data.every((b: number): boolean => b >= 5 && b <= 9), true)\n'
+            'assert.equal(data.findLastIndex((b: number) => b === 4), -1)\n'
+            'assert.equal(stats().calls - before, 3)\n'
         )
         manifest.write_text(json.dumps({"version": 1, "steps": [
             {"id": "builtin", "runner": "node", "native_bytes": True},

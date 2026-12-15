@@ -1,6 +1,10 @@
 //! Exact integer reductions shared by the CLI, freestanding ABI and Node adapter.
 //! Callers limit the slice to u32::MAX bytes, so a sum fits in 40 bits.
 
+#[path = "range.rs"]
+mod range;
+use range::Search;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Op {
     Sum,
@@ -10,6 +14,7 @@ pub(crate) enum Op {
     Count(u8),
     Min,
     Max,
+    Search(Search),
 }
 
 impl TryFrom<(u32, u32)> for Op {
@@ -23,6 +28,7 @@ impl TryFrom<(u32, u32)> for Op {
             (4, byte) => Self::Count(u8::try_from(byte).map_err(|_| ())?),
             (5, 0) => Self::Min,
             (6, 0) => Self::Max,
+            (16..=19, arg) => Self::Search(Search::decode(code, arg)?),
             _ => return Err(()),
         })
     }
@@ -30,6 +36,12 @@ impl TryFrom<(u32, u32)> for Op {
 
 impl Op {
     pub(crate) fn run(self, bytes: &[u8]) -> u64 {
+        // Handle immediate matches and constant predicates before CPU dispatch.
+        if let Op::Search(search) = self
+            && let Some(result) = search.shortcut(bytes)
+        {
+            return result;
+        }
         #[cfg(target_arch = "x86_64")]
         if bytes.len() >= 256 && super::cpu::wide() {
             // SAFETY: Host and OS support for AVX2 were checked above.
@@ -43,6 +55,7 @@ impl Op {
 fn run(op: Op, bytes: &[u8]) -> u64 {
     let values = bytes.iter().copied();
     u64::from(match op {
+        Op::Search(search) => return search.run(bytes),
         Op::Sum => return accumulate(bytes, None),
         Op::Count(byte) => return accumulate(bytes, Some(byte)),
         Op::Xor => values.fold(0, core::ops::BitXor::bitxor),
@@ -116,6 +129,10 @@ fn accumulate(bytes: &[u8], byte: Option<u8>) -> u64 {
 #[target_feature(enable = "avx2")]
 unsafe fn wide(op: Op, bytes: &[u8]) -> u64 {
     use core::arch::x86_64::*;
+    if let Op::Search(search) = op {
+        // SAFETY: This function already requires AVX2.
+        return unsafe { search.wide(bytes) };
+    }
     if let Op::Count(byte) = op {
         // SAFETY: This function already requires AVX2.
         return unsafe { count_avx(bytes, byte) };
@@ -187,6 +204,10 @@ fn accumulate(bytes: &[u8], byte: Option<u8>) -> u64 {
         + u32x4_extract_lane::<3>(acc);
     u64::from(sum) + scalar(tail, byte)
 }
+
+#[cfg(test)]
+#[path = "range_tests.rs"]
+mod range_tests;
 
 #[cfg(test)]
 mod tests {

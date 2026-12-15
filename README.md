@@ -26,7 +26,7 @@ On a configured Mac, `agent-os ci` checks that the same-named VPS checkout match
 
 In a trusted project on the workstation, run `aos ci init` once if it has no manifest. Review the generated file, then use `aos ci plan`, `aos ci run --summary` or `aos check ci`. The console previews the work in **Projects** and shows live steps in **Jobs**. The first failing group appears while independent tests continue. The [CI guide](docs/ci.md) covers GitHub Actions, selective checks and preparing a proposed edit. The [test execution guide](docs/test-execution.md) shows how to measure individual groups, overlap independent checks across languages and build fresh test data once. Writers get private copies. Readers can [share one file](docs/test-execution.md#let-readers-share-one-file) on Linux. For generated outputs, [compare the whole stream](docs/test-execution.md#check-binary-output-directly) or use the byte matcher from `aos ci sdk`.
 
-For tests that scan byte buffers, [run selected calculations in Rust](docs/native-bytes.md) through the Node adapter, Python imports, C library or a streaming command. Opt in per step and check the original failures and timings before adopting it.
+For tests that scan byte buffers, [run selected reductions and byte searches in Rust](docs/native-bytes.md) through the Node adapter, Python imports, C library or a streaming command. Opt in per step and check the original failures and timings before adopting it.
 
 Both roles start by default. An administrator can switch an idle host with `sudo agent-mode ci`, `sudo agent-mode agents` or `sudo agent-mode both`. Read the current setting with `aos mode`. See [operating modes](docs/operations.md#choose-an-operating-mode) for the services each mode keeps running.
 

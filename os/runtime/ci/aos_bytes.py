@@ -4,7 +4,7 @@ import builtins
 import functools
 import operator
 
-__all__ = ["available", "sum", "min", "max", "count", "reduce"]
+__all__ = ["available", "sum", "min", "max", "count", "reduce", "find_range"]
 
 
 @functools.lru_cache(maxsize=1)
@@ -68,6 +68,26 @@ def count(data, byte):
         if value is not None:
             return value
     return data.count(byte)
+
+
+def find_range(data, lo, hi, *, outside=False, reverse=False):
+    """Zero-based position inside [lo, hi] or its complement, or -1 if absent."""
+    if type(lo) is not int or type(hi) is not int:
+        raise TypeError("expected integer byte bounds")
+    if not 0 <= lo <= hi <= 255:
+        raise ValueError("expected 0 <= lo <= hi <= 255")
+    if type(outside) is not bool or type(reverse) is not bool:
+        raise TypeError("outside and reverse must be booleans")
+    if lo == hi and not outside and (type(data) is bytes or type(data) is bytearray):
+        return data.rfind(lo) if reverse else data.find(lo)
+    value = _scan(data, 16 + outside + 2 * reverse, (lo << 8) | hi)
+    if value is not None:
+        return value - 1
+    indexes = range(len(data) - 1, -1, -1) if reverse else range(len(data))
+    for i in indexes:
+        if (lo <= data[i] <= hi) != outside:
+            return i
+    return -1
 
 
 # Identity checks never invoke user-defined equality or hashing.

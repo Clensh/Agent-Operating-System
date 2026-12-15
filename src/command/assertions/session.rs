@@ -44,10 +44,11 @@ fn bounds(count: &str, max_mib: &str) -> Result<(u32, u64)> {
     Ok((count, max_mib))
 }
 
-// Every supported reduction is associative with an exact integer identity.
-// Consume only this payload, even when the next header is already buffered.
+// Stop searching after a decisive result, but consume the entire payload.
+// A short read must fail even when the first byte was a match.
 fn read_value(reader: &mut impl io::BufRead, limit: usize, op: Op) -> Result<u64> {
-    let mut left = frame_size(reader, limit)?;
+    let size = frame_size(reader, limit)?;
+    let mut left = size;
     let mut result = op.run(&[]);
     while left != 0 {
         let chunk = match reader.fill_buf() {
@@ -56,19 +57,52 @@ fn read_value(reader: &mut impl io::BufRead, limit: usize, op: Op) -> Result<u64
         };
         ensure!(!chunk.is_empty(), "incomplete frame");
         let n = left.min(chunk.len());
-        let next = op.run(&chunk[..n]);
+        let next = || op.run(&chunk[..n]);
         result = match op {
-            Op::Sum | Op::Count(_) => result + next,
-            Op::Xor => result ^ next,
-            Op::And => result & next,
-            Op::Or => result | next,
-            Op::Min => result.min(next),
-            Op::Max => result.max(next),
+            Op::Sum | Op::Count(_) => result + next(),
+            Op::Xor => result ^ next(),
+            Op::And if result != 0 => result & next(),
+            Op::Or if result != 255 => result | next(),
+            Op::Min if result != 0 => result.min(next()),
+            Op::Max if result != 255 => result.max(next()),
+            Op::Search(search) if search.reverse || result == 0 => match next() {
+                0 => result,
+                pos => (size - left) as u64 + pos,
+            },
+            _ => result,
         };
         reader.consume(n);
         left -= n;
     }
     Ok(result)
+}
+
+fn operation(s: &str) -> Result<Op> {
+    let byte = |s: &str| s.parse::<u8>().context("expected a byte from 0 to 255");
+    Ok(match s {
+        "sum" => Op::Sum,
+        "xor" => Op::Xor,
+        "or" => Op::Or,
+        "and" => Op::And,
+        "min" => Op::Min,
+        "max" => Op::Max,
+        _ => {
+            let (code, range) = match s.split_once('=') {
+                Some(("count", n)) => return Ok(Op::Count(byte(n)?)),
+                Some(("first-in", range)) => (16, range),
+                Some(("first-out", range)) => (17, range),
+                Some(("last-in", range)) => (18, range),
+                Some(("last-out", range)) => (19, range),
+                _ => bail!(
+                    "expected sum, xor, or, and, min, max, count=BYTE, or first-in, first-out, last-in or last-out with =LO..HI"
+                ),
+            };
+            let (lo, hi) = range.split_once("..").unwrap_or((range, range));
+            let arg = u16::from_be_bytes([byte(lo)?, byte(hi)?]);
+            Op::try_from((code, u32::from(arg)))
+                .map_err(|_| anyhow::anyhow!("expected LO <= HI"))?
+        }
+    })
 }
 
 // Stream the actual data once. Only the two decimal fields per result
@@ -77,20 +111,7 @@ fn reduce(args: &[String]) -> Result<()> {
     let [name, count, limit] = args else {
         bail!("expected aos ci reduce OP COUNT MAX_MIB")
     };
-    let op = match name.as_str() {
-        "sum" => Op::Sum,
-        "xor" => Op::Xor,
-        "or" => Op::Or,
-        "and" => Op::And,
-        "min" => Op::Min,
-        "max" => Op::Max,
-        _ => {
-            let Some(target) = name.strip_prefix("count=") else {
-                bail!("expected sum, xor, or, and, min, max or count=BYTE")
-            };
-            Op::Count(target.parse().context("expected a byte from 0 to 255")?)
-        }
-    };
+    let op = operation(name)?;
     let (count, limit) = bounds(count, limit)?;
     let mut input = io::BufReader::with_capacity(64 << 10, io::stdin().lock());
     let mut output = io::stdout().lock();

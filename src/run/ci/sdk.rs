@@ -146,6 +146,8 @@ pub(super) fn show(options: &[String]) -> Result<()> {
             let python = sdk.join("aos_bytes.py");
             if regular(&python) {
                 info["reduce"] = json!({"abi":1,"symbol":"aos_reduce_bytes_v1","python":python});
+                info["byte_search"] = json!({"first_in":16,"first_out":17,"last_in":18,"last_out":19,
+                "argument":"lo << 8 | hi","index_base":1,"absent":0});
             }
             if let Some(file) = node {
                 info["node_preload"] = json!(file);

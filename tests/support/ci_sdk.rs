@@ -85,6 +85,7 @@ fn locate_the_exact_installed_test_sdk_from_any_workspace() {
     );
     let python = sdk.join("aos_bytes.py");
     assert!(info.get("reduce").is_none());
+    assert!(info.get("byte_search").is_none());
     fs::write(&python, "example").unwrap();
     let pre = sdk.join("preload.cjs");
     let kernel = sdk.join("bytes.wasm");
@@ -96,6 +97,11 @@ fn locate_the_exact_installed_test_sdk_from_any_workspace() {
     assert_eq!(Path::new(&run(&["--node-preload"], true)), pre);
     let loaded = serde_json::from_str::<Value>(&run(&[], true)).unwrap();
     assert_eq!(loaded["node_preload"], pre.to_str().unwrap());
+    assert_eq!(
+        loaded["byte_search"],
+        json!({"first_in":16,"first_out":17,"last_in":18,"last_out":19,
+                "argument":"lo << 8 | hi","index_base":1,"absent":0})
+    );
     assert_eq!(
         loaded["reduce"],
         json!({"abi":1,"symbol":"aos_reduce_bytes_v1","python":python})

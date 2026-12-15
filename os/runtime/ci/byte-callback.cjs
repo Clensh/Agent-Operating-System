@@ -1,6 +1,6 @@
 'use strict'
 
-// Match only these expression bodies on two ordinary, distinct parameters.
+// Match exact arrow expressions with ordinary, distinct parameters.
 // Read the engine's original source. Never execute, decompile or rewrite code.
 // A regex here would overwrite the user's legacy RegExp match state.
 const {isProxy} = require('node:util').types
@@ -11,8 +11,9 @@ const set = unbind(WeakMap.prototype.set)
 const cache = new WeakMap()
 
 function identify(s) {
-    if (s.length > 192 || s[0] !== '(') return null
-    let i = 1
+    if (!s.length || s.length > 192) return null
+    const list = s[0] === '('
+    let i = list ? 1 : 0
     function space() {
         while (i < s.length && (s[i] === ' ' || s[i] === '\n' || s[i] === '\r' || s[i] === '\t')) i++
     }
@@ -30,16 +31,24 @@ function identify(s) {
         return name
     }
     const a = word()
-    if (!a || i >= s.length || s[i++] !== ',') return null
-    const b = word()
-    if (!b || a === b || i >= s.length || s[i++] !== ')') return null
-    space()
+    if (!a || i >= s.length) return null
+    let b
+    if (list) {
+        if (s[i] === ',') {
+            i++
+            b = word()
+            if (!b || a === b) return null
+        }
+        if (i >= s.length || s[i++] !== ')') return null
+        space()
+    }
     if (i + 2 >= s.length || s[i++] !== '=' || s[i++] !== '>') return null
     let body = ''
     while (i < s.length) {
         space()
         if (i < s.length) body += s[i++]
     }
+    if (!b) return predicate(a, body)
     // Code, identity and optional COUNT argument mirror aos_bytes.h.
     switch (body) {
         case a + '+' + b: return {code: 0, initial: 0, arg: 0}
@@ -65,10 +74,50 @@ function identify(s) {
     return null
 }
 
+// Require the entire spelling, including both parameter references and
+// decimal literals. The parser never resolves a closure or invokes the arrow.
+function predicate(key, body) {
+    let i = key.length
+    function number() {
+        while (i < body.length && (body[i] === '<' || body[i] === '>' || body[i] === '=' || body[i] === '!')) i++
+        const start = i
+        let n = 0
+        while (i < body.length && body[i] >= '0' && body[i] <= '9') {
+            n = n * 10 + (body[i++] - '0')
+            if (n > 255) return -1
+        }
+        return i > start ? n : -1
+    }
+    const a = number()
+    if (a < 0) return null
+    switch (body) {
+        case key + '===' + a: return range(a, a, false)
+        case key + '!==' + a: return range(a, a, true)
+        case key + '<' + a: return range(a, 255, true)
+        case key + '>=' + a: return range(a, 255, false)
+        case key + '>' + a: return range(0, a, true)
+        case key + '<=' + a: return range(0, a, false)
+    }
+    i += 2 + key.length
+    const b = number()
+    if (b < a) return null
+    if (body === key + '>=' + a + '&&' + key + '<=' + b) return range(a, b, false)
+    if (body === key + '<' + a + '||' + key + '>' + b) return range(a, b, true)
+    if (a + 1 < b) {
+        if (body === key + '>' + a + '&&' + key + '<' + b) return range(a + 1, b - 1, false)
+        if (body === key + '<=' + a + '||' + key + '>=' + b) return range(a + 1, b - 1, true)
+    }
+    return null
+}
+
+function range(lo, hi, outside) {
+    return {code: outside ? 17 : 16, arg: (lo << 8) | hi, initial: 0}
+}
+
 // A loop can create the same inline arrow on every invocation. Reuse its
 // last plan without filling the WeakMap with short-lived closures.
 const {freeze} = Object
-let previous, plan
+let previous, plan, declined
 module.exports = function operation(fn) {
     if (typeof fn !== 'function') return null
     const old = get(cache, fn)
@@ -76,10 +125,15 @@ module.exports = function operation(fn) {
     if (isProxy(fn)) return null
     const s = source(fn)
     if (s === previous) return plan
+    if (s === declined) return null
     const op = identify(s)
     if (op) {
         previous = s
         plan = freeze(op)
+    } else if (s.length <= 192) {
+        // Repeated closures can capture different values. Only remember
+        // to delegate. Never cache a user callback or reuse its result.
+        declined = s
     }
     set(cache, fn, op)
     return op

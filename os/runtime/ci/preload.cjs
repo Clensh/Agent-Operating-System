@@ -6,8 +6,9 @@ const {readFileSync} = require('node:fs')
 const {isArrayBuffer, isUint8Array} = require('node:util').types
 const {defineProperty, getOwnPropertyDescriptor: descriptor, is} = Object
 const {apply} = Reflect
-const ops = ['sum', 'xor', 'or', 'and', 'count', 'min', 'max']
-const hits = [0, 0, 0, 0, 0, 0, 0]
+const queries = ['every', 'some', 'findIndex', 'findLastIndex', 'find', 'findLast']
+const ops = ['sum', 'xor', 'or', 'and', 'count', 'min', 'max', ...queries]
+const hits = ops.map(() => 0)
 let calls = 0, bytes = 0, fallback = 0
 
 function eligible() {
@@ -41,7 +42,7 @@ function kernel(View, proto) {
             const native = require('./bytes.node')
             if (typeof native === 'function') {
                 backend = 'node-api'
-                return (self, _n, op) => native(self, op.code, op.arg)
+                return (self, _n, op, _buffer, code) => native(self, code, op.arg)
             }
         } catch { /* Optional on runtimes without Node-API support. */ }
     }
@@ -53,16 +54,25 @@ function kernel(View, proto) {
     const scratch = new View(memory.buffer, start(), chunk)
     if (typeof reduce !== 'function') return
     backend = 'wasm'
-    return function compute(self, n, op, buffer) {
+    return function compute(self, n, op, buffer, code) {
         const base = apply(offsetOf, self, [])
         let value = op.initial
-        for (let i = 0; i < n; i += chunk) {
-            const len = n - i < chunk ? n - i : chunk
+        for (let i = 0; i < n;) {
+            // Avoid copying 64 KiB for an early hit in either direction.
+            const block = !i && code >= 16 && n > 1024 ? 64 : chunk
+            const len = n - i < block ? n - i : block
+            const offset = code >= 18 ? n - i - len : i
             // Use only typed-array intrinsics. No .subarray(), species calls,
             // user-defined properties, raw host pointers or borrowed memory.
-            apply(set, scratch, [len === n ? self : new View(buffer, base + i, len)])
-            const part = reduce(op.code, op.arg, len)
-            switch (op.code) {
+            apply(set, scratch, [len === n ? self : new View(buffer, base + offset, len)])
+            const part = reduce(code, op.arg, len)
+            i += len
+            if (code >= 16) {
+                if (part > len) return undefined
+                if (part) return offset + part
+                continue
+            }
+            switch (code) {
                 case 0: case 4: value += part; break
                 case 1: value ^= part; break
                 case 2: value |= part; break
@@ -81,7 +91,7 @@ function enable() {
     if (!eligible()) return 'options'
     const View = Uint8Array
     const proto = Object.getPrototypeOf(View.prototype)
-    const names = ['reduce', 'reduceRight']
+    const names = ['reduce', 'reduceRight', ...queries]
     for (const name of names) {
         const d = descriptor(proto, name)
         if (!d?.configurable || !d.writable || typeof d.value !== 'function' ||
@@ -94,31 +104,56 @@ function enable() {
     const compute = kernel(View, proto)
     if (!compute) return 'unavailable'
 
-    function dispatch(target, self, args) {
-        if (isUint8Array(self) && (args.length === 1 || args.length === 2)) {
+    // A one-parameter predicate and a two-parameter reducer have different
+    // callback contracts. Never reuse one method's plan for the other.
+    function handler(name) {
+        const search = name !== 'reduce' && name !== 'reduceRight'
+        const slot = search ? ops.indexOf(name) : -1
+        const adjust = name === 'every' ? 1 : (name === 'findLast' || name === 'findLastIndex' ? 2 : 0)
+        const minimum = search ? 1024 : 64
+        function evaluate(self, args) {
+            if (args.length < 1 || args.length > 2 || !isUint8Array(self)) return
             const n = lengthOf(self)
-            if (n >= 64 && n <= 0xffffffff) {
-                const op = operation(args[0])
-                if (op && (args.length === 1 ? op.code !== 4 : is(args[1], op.initial))) {
-                    const buffer = bufferOf(self)
-                    if (isArrayBuffer(buffer) && !(resizable && apply(resizable, buffer, []))) {
-                        const value = compute(self, n, op, buffer)
-                        if (value !== undefined) {
-                            hits[op.code]++
-                            calls++
-                            bytes += n
-                            return value
-                        }
-                    }
+            if (n < minimum || n > 0xffffffff) return
+            const op = operation(args[0])
+            if (!op || (op.code >= 16) !== search) return
+            if (!search && (args.length === 1 ? op.code === 4 : !is(args[1], op.initial))) return
+            const buffer = bufferOf(self)
+            if (!isArrayBuffer(buffer) || (resizable && apply(resizable, buffer, []))) return
+
+            // EVERY asks for a counterexample. Reverse searches change only
+            // the direction bit. The backend always returns a number on success.
+            const value = compute(self, n, op, buffer, op.code ^ adjust)
+            if (value !== undefined) {
+                hits[search ? slot : op.code]++
+                calls++
+                bytes += n
+            }
+            return value
+        }
+
+        const target = proto[name]
+        const wrapper = {
+            [name](callback) {
+                const value = evaluate(this, arguments)
+                if (value === undefined) {
+                    fallback++
+                    return apply(target, this, arguments)
+                }
+                switch (name) {
+                    case 'some': return value !== 0
+                    case 'every': return value === 0
+                    case 'findIndex': case 'findLastIndex': return value - 1
+                    case 'find': case 'findLast': return value ? this[value - 1] : undefined
+                    default: return value
                 }
             }
         }
-        fallback++
-        return apply(target, self, args)
+        return wrapper[name]
     }
 
     for (const name of names) {
-        defineProperty(proto, name, {value: new Proxy(proto[name], {__proto__: null, apply: dispatch})})
+        defineProperty(proto, name, {value: handler(name)})
     }
     return 'enabled'
 }

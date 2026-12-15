@@ -19,12 +19,17 @@ size_t aos_compare_bytes_v1(const void *expected, size_t expected_len,
 /* The result is exact. MIN, MAX, AND and OR may finish reading early
  * when no later byte can change the answer. SUM keeps the full integer.
  * Empty inputs return 0 for SUM, XOR, OR, COUNT and MAX and 255
- * for AND and MIN. Pass a byte value for COUNT and 0 for the other ops.
+ * for AND and MIN. Pass a byte for COUNT and 0 for the other reductions.
+ * FIRST/LAST searches take (lo << 8) | hi, where 0 <= lo <= hi <= 255.
+ * IN matches lo <= byte <= hi. OUT matches the complement. Return the
+ * one-based position, or 0 for an empty buffer or no match. Searches can
+ * finish early. Use public test data only.
  * Invalid op/arg, NULL with nonzero length or length above UINT32_MAX
  * or PTRDIFF_MAX returns UINT64_MAX. Same ownership rules as above. */
 enum aos_reduction {
     AOS_SUM = 0, AOS_XOR = 1, AOS_OR = 2, AOS_AND = 3,
-    AOS_COUNT = 4, AOS_MIN = 5, AOS_MAX = 6
+    AOS_COUNT = 4, AOS_MIN = 5, AOS_MAX = 6,
+    AOS_FIRST_IN = 16, AOS_FIRST_OUT = 17, AOS_LAST_IN = 18, AOS_LAST_OUT = 19
 };
 uint64_t aos_reduce_bytes_v1(const void *data, size_t len, uint32_t op, uint32_t arg);
 
