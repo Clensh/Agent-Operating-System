@@ -203,6 +203,8 @@ Start `aos ci reduce OP[,OP...] COUNT MAX_MIB` once. The bracketed part is optio
 
 The process replies immediately with the one-based frame number, one decimal integer per operation in the requested order and a newline. Fields are separated by a single space. Read each reply before the next write to avoid filling both pipes. Close stdin and require a successful exit. Truncation, oversized frames and trailing data fail the session even if earlier replies succeeded. The reader consumes the complete frame using a 64 KiB buffer.
 
+On Linux, the first valid frame of at least 128 KiB triggers a single check of the reader's CPU affinity. With more than one CPU available to the reader, Agent OS can ask for [a larger input pipe](https://man7.org/linux/man-pages/man2/F_GETPIPE_SZ.2const.html), up to 256 KiB. It leaves larger inherited pipes alone. Single-CPU affinity, a refused request or a regular file keep the existing behavior. The request never changes frame limits or skips validation. CPU affinity indicates where the reader may run. It does not measure the writer's placement or the available CPU quota.
+
 ```sh
 printf '\000\000\000\003A\000B\000\000\000\000' | aos ci reduce sum 2 1
 # 1 131

@@ -49,8 +49,7 @@ fn bounds(count: &str, max_mib: &str) -> Result<(u32, u64)> {
 
 // A terminal result can stop one search. Every other operation and
 // the framing checks still need the complete input.
-fn read_values(reader: &mut impl io::BufRead, limit: usize, checks: &mut [Check]) -> Result<()> {
-    let size = frame_size(reader, limit)?;
+fn read_values(reader: &mut impl io::BufRead, size: usize, checks: &mut [Check]) -> Result<()> {
     let mut consumed = 0;
     for check in checks.iter_mut() {
         check.reset();
@@ -114,9 +113,21 @@ fn reduce(args: &[String]) -> Result<()> {
     let (count, limit) = bounds(count, limit)?;
     let mut input = io::BufReader::with_capacity(64 << 10, io::stdin().lock());
     let mut output = io::stdout().lock();
+    #[cfg(target_os = "linux")]
+    let mut tune_pipe = true;
     for id in 1..=count {
-        read_values(&mut input, limit as usize * MIB, &mut checks)
-            .with_context(|| format!("reading buffer {id}"))?;
+        let context = || format!("reading buffer {id}");
+        let size = frame_size(&mut input, limit as usize * MIB).with_context(context)?;
+        // Let the writer fill another block while checks run. Small frames
+        // never request a larger pipe. A refused hint costs just one try.
+        #[cfg(target_os = "linux")]
+        if tune_pipe && size >= 128 << 10 {
+            tune_pipe = false;
+            if rustix::thread::sched_getaffinity(None).is_ok_and(|set| set.count() > 1) {
+                super::super::pipe::enlarge(input.get_ref(), size.min(256 << 10));
+            }
+        }
+        read_values(&mut input, size, &mut checks).with_context(context)?;
         if let [one] = checks.as_slice() {
             writeln!(output, "{id} {}", one.value)?;
         } else {
@@ -215,10 +226,12 @@ fn short_reads_and_adjacent_frames_keep_each_reduction_independent() {
             let mut reader = io::BufReader::with_capacity(size, frames.as_slice());
             for data in [&first[..], &[], last] {
                 let mut checks = [Check::new(op)];
-                read_values(&mut reader, 512, &mut checks).unwrap();
+                let n = frame_size(&mut reader, 512).unwrap();
+                assert_eq!(n, data.len());
+                read_values(&mut reader, n, &mut checks).unwrap();
                 assert_eq!(checks[0].value, op.run(data));
             }
-            assert!(read_values(&mut reader, 512, &mut [Check::new(op)]).is_err());
+            assert!(frame_size(&mut reader, 512).is_err());
         }
     }
 }
