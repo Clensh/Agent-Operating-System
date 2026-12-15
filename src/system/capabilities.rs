@@ -107,6 +107,6 @@ pub fn capabilities(root: &Path) -> Value {
         "desktop":paths.desktop_state(), "queue":mode.ci && paths.run.join("wakeup.sock").exists(),
         "maintenance": paths.draining(),
         "updates": paths.update_details().ok(),
-        "usage":"aos guide for examples. Discover schemas with aos tools TOOL. Pass JSON to aos call TOOL or batch independent reads. Preview commands and edits with plan_commands and preview_edits. Use ci_plan to inspect a trusted pipeline before execution. Use the approved terminal for aos inspect (language server), run, edit, patch, check, ci, github, desktop and browser. Detected checks are file hints. Dependencies and test coverage still need verification."
+        "usage":"aos guide for examples. Discover schemas with aos tools TOOL. Pass JSON to aos call TOOL or batch independent reads. Preview commands and edits with plan_commands and preview_edits. Use ci_plan to inspect a trusted pipeline before execution. Use the approved terminal for aos inspect (language server, --wait-index for Swift cross-file references), run, edit, patch, check, ci, github, desktop and browser. Detected checks are file hints. Dependencies and test coverage still need verification."
     })
 }

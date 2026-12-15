@@ -5,7 +5,9 @@ import json
 import sys
 import tempfile
 import unittest
+from contextlib import nullcontext
 from pathlib import Path
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "os/runtime"))
 import language
@@ -27,6 +29,38 @@ class Language(unittest.TestCase):
         language.local_occurrences(rpc, base, Path("/project"), result)
         self.assertEqual(result["reference_scope"], "file")
         self.assertEqual(result["references"], [{"path": "main.swift", "line": 2, "column": 6}])
+
+    def test_swift_index_failure_does_not_promote_a_partial_result(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            other = root / "Other.swift"
+            location = {
+                "uri": other.as_uri(),
+                "range": {"start": {"line": 0, "character": 1}},
+            }
+            source = io.BytesIO(
+                message(id=1, error={"code": -32601, "message": "unsupported"})
+                + message(id=2, result=[location])
+                + message(id=3, result=[location])
+                + message(id=4, result={"contents": "answer"})
+            )
+            output = io.BytesIO()
+            rpc = Client(source, output, {})
+            with patch.object(language, "session", return_value=nullcontext(rpc)):
+                result = language.inspect(
+                    root, root / "Main.swift", "answer()", {"line": 0, "character": 1},
+                    wait_index=True,
+                )
+            self.assertTrue(result["partial"])
+            self.assertEqual(result["errors"], {"synchronize": -32601})
+            self.assertEqual(result["references"][0]["path"], "Other.swift")
+            outgoing = Client(io.BytesIO(output.getvalue()), None, {})
+            self.assertEqual(outgoing.read()["method"], "textDocument/didOpen")
+            request = outgoing.read()
+            self.assertEqual(request["method"], "workspace/synchronize")
+            self.assertEqual(request["params"], {"index": True})
+            with self.assertRaisesRegex(ValueError, "Swift"):
+                language.inspect(root, root / "file.py", "", {}, wait_index=True)
 
     def test_external_link_targets_are_excluded(self):
         with tempfile.TemporaryDirectory() as tmp:

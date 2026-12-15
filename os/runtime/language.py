@@ -151,10 +151,12 @@ def local_occurrences(rpc, base, root, result):
         result["reference_scope"] = "file"
 
 
-def inspect(root, path, text, cursor):
+def inspect(root, path, text, cursor, *, wait_index=False):
     language = LANGUAGES.get(path.suffix.lower())
     if not language:
         raise ValueError("no language server for this file, try aos outline")
+    if wait_index and language != "swift":
+        raise ValueError("--wait-index is only supported for Swift")
     argv, options = server(language)
     document = {"uri": path.as_uri()}
     base = {"textDocument": document, "position": cursor}
@@ -166,6 +168,15 @@ def inspect(root, path, text, cursor):
                 "textDocument": {**document, "languageId": language, "version": 1, "text": text}
             },
         )
+        if wait_index:
+            # SourceKit can return file highlights before its project index
+            # has loaded. Only an explicit request may spend time waiting.
+            started = time.monotonic()
+            try:
+                rpc.call("workspace/synchronize", {"index": True})
+            except ServerError as error:
+                result["errors"]["synchronize"] = error.code
+            result["index_wait_ms"] = round((time.monotonic() - started) * 1000)
         for kind in ("definition", "references", "hover"):
             params = dict(base)
             if kind == "references":
@@ -222,9 +233,14 @@ def stop(signum, _):
 def main():
     parser = argparse.ArgumentParser(
         prog="aos inspect",
+        allow_abbrev=False,
         description=__doc__,
         epilog="Lines and UTF-16 columns start at 1. Returns in-project locations only. "
         "Supports Rust, Swift, Python, C, C++, Go, TypeScript and JavaScript.",
+    )
+    parser.add_argument(
+        "--wait-index", action="store_true",
+        help="wait for the Swift workspace index within the same 20 second deadline",
     )
     parser.add_argument("path", type=Path)
     parser.add_argument("line", type=int)
@@ -239,7 +255,7 @@ def main():
     path = root / args.path
     text = source(path, args.sha256)
     cursor = position(text, args.line, args.column)
-    data = inspect(root, path, text, cursor)
+    data = inspect(root, path, text, cursor, wait_index=args.wait_index)
     source(path, args.sha256)
     signal.alarm(0)
     data.update(

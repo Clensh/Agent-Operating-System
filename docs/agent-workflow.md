@@ -46,6 +46,8 @@ For a known file at the terminal, `aos read PATH` returns the first page with it
 
 For semantic results, run `aos inspect PATH LINE COLUMN SHA256` on a symbol in a trusted checkout. Lines and UTF-16 columns start at 1. This starts one language server on demand for Rust, Python, C, C++, Go, JavaScript, TypeScript or Swift. It returns project-local locations and hover text where available, checks the file hash again and stops the server. Check `reference_scope` before editing. A server with a cold index, particularly SourceKit, may only return highlights in this file. Those results say `file` and `partial: true`. An empty result says `unavailable`. Even a `workspace` result can miss references during indexing. Cross-check with `aos refs NAME` and run the relevant tests.
 
+For a Swift rename or change that spans files, use `aos inspect --wait-index PATH LINE COLUMN SHA256`. It asks [SourceKit-LSP to finish indexing](https://github.com/swiftlang/sourcekit-lsp/blob/swift-6.4.3-RELEASE/Contributor%20Documentation/LSP%20Extensions.md#workspacesynchronize) before looking up the symbol. This may run project build tools. Use a trusted checkout. `index_wait_ms` is included in `elapsed_ms`. The entire inspection still has 20 seconds. On timeout, retry after the project has built or use `aos refs NAME`. An unsupported request sets `errors.synchronize` and `partial`. Other languages reject this flag.
+
 ## Scope the change before editing
 
 | Question | Command | What to check |

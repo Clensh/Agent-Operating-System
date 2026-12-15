@@ -60,6 +60,7 @@ aos deps PATH                           Locate likely local imports
 aos impact PATH 3                       Find likely consumers up to three steps away
 aos duplicates PATH START END           Locate repeated lines with different indentation
 aos inspect PATH LINE COLUMN SHA256     Ask a language server in a trusted checkout
+aos inspect --wait-index PATH LINE COLUMN SHA256   Wait for Swift cross-file references
 aos compare BASE [TIP]                  Find branch divergence and shared paths
 aos hunks PATH staged                   Read line ranges and clipped change samples
 aos blame PATH LINE COUNT               Check commit origins and local changes
