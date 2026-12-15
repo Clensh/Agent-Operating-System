@@ -10,9 +10,9 @@
     "staging_bytes": 576277510
   },
   "claude": {
-    "version": "2.1.346",
-    "tree_sha256": "134dca906efaf0a0a5b384bf9580028480b008711913946f2231643d5cc8cf51",
-    "staging_bytes": 460665495
+    "version": "2.1.347",
+    "tree_sha256": "a1fb1a5628068324148f237058a319817e2ac74bf74c2dad6f083a05cbe7cb17",
+    "staging_bytes": 472020325
   },
   "gh": {
     "version": "2.107.0",

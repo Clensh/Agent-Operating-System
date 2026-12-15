@@ -6,6 +6,8 @@ import subprocess
 import tempfile
 from pathlib import Path
 
+from .signatures import pgp
+
 SWIFT_KEY = "52BB7E3DE28A71BE22EC05FFEF80A866B47A981F"
 ZIG_KEY = "RWSGOq2NVecA2UPNdBUZykf1CCb147pkmdtYxgb3Ti+JO/wCYvhbAb/U"
 
@@ -80,7 +82,6 @@ def authenticate(name, spec):
         sig = root / "signature"
         base = spec["url"]
         if name == "swift":
-            gpg = ["gpg", "--no-options", "--batch", "--homedir", work]
             keys = root / "keys.asc"
             subprocess.run(
                 [
@@ -103,19 +104,9 @@ def authenticate(name, spec):
                 check=True,
                 timeout=25,
             )
-            subprocess.run([*gpg, "--import", keys], check=True, timeout=30, capture_output=True)
             download(base + ".sig", sig, 8192)
             download(base, bundle, 1_500_000_000)
-            status = subprocess.check_output(
-                [*gpg, "--status-fd", "1", "--verify", sig, bundle], text=True, timeout=90
-            ).splitlines()
-            valid = [s.split() for s in status if s.startswith("[GNUPG:] VALIDSIG ")]
-            if (
-                len(valid) != 1
-                or SWIFT_KEY not in (valid[0][2], valid[0][-1])
-                or any(s.startswith(("[GNUPG:] EXP", "[GNUPG:] REV")) for s in status)
-            ):
-                raise ValueError("unexpected Swift release signature")
+            pgp(keys, sig, bundle, SWIFT_KEY)
         else:
             download(base + ".minisig", sig, 4096)
             download(base, bundle, 400_000_000)

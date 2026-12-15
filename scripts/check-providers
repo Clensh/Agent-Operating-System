@@ -71,11 +71,17 @@ def npm(package: str) -> dict:
     data = read(url + "latest")
     version = stable(data["version"])
     revision = version
-    if package == "pnpm":
-        # The platform package's own dist-tag can lag the main package.
-        package = "@pnpm/exe.linux-x64"
-        if data["name"] != "pnpm" or data["optionalDependencies"][package] != version:
-            raise ValueError("unexpected pnpm platform package")
+    # The platform package's own dist-tag can lag the parent release.
+    platform = {
+        "pnpm": "@pnpm/exe.linux-x64",
+        "@anthropic-ai/claude-code": "@anthropic-ai/claude-code-linux-x64",
+    }.get(package)
+    if data["name"] != package:
+        raise ValueError("unexpected npm package")
+    if platform:
+        if data["optionalDependencies"][platform] != version:
+            raise ValueError(f"unexpected {package} platform package")
+        package = platform
         data = read(NPM + package.replace("/", "%2F") + "/" + version)
     if package == "@openai/codex":
         revision = version + "-linux-x64"
@@ -118,7 +124,7 @@ def node(major: int) -> dict:
 PROVIDERS = {
     "t3": (github, "pingdotgg/t3code", "t3-{version}-linux-x64.tar.gz"),
     "codex": (npm, "@openai/codex"),
-    "claude": (npm, "@anthropic-ai/claude-code-linux-x64"),
+    "claude": (npm, "@anthropic-ai/claude-code"),
 }
 TOOLS = {
     "gh": (github, "cli/cli", "gh_{version}_linux_amd64.tar.gz"),
