@@ -1,6 +1,6 @@
 use super::capacity::{Limits, MIB};
 use serde::Serialize;
-use std::{fs, path::Path, time::Instant};
+use std::{path::Path, time::Instant};
 
 #[derive(Clone, Copy, Default, Serialize, Debug)]
 pub struct Metrics {
@@ -69,7 +69,7 @@ impl Metrics {
 }
 
 fn read(path: &str) -> String {
-    fs::read_to_string(path).unwrap_or_default()
+    super::counters::report(path).unwrap_or_default()
 }
 pub(crate) fn disk(path: &Path) -> rustix::io::Result<(u64, u64)> {
     let stat = rustix::fs::statvfs(path)?;

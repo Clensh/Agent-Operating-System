@@ -2,8 +2,8 @@
 //! have entirely different limits. Never size a local build from host RAM alone.
 use super::capacity::stalls::IoWindow;
 use super::capacity::{Limits, MIB};
+use super::counters;
 use serde::Serialize;
-use std::fs;
 
 #[derive(Debug, Clone, Copy, Serialize)]
 pub(crate) struct Budget {
@@ -59,7 +59,7 @@ impl Budget {
     }
 
     fn sample(ceiling: usize, limits: Limits, share: bool) -> Self {
-        let host = fs::read_to_string("/proc/meminfo").ok().and_then(|s| {
+        let host = counters::report("/proc/meminfo").ok().and_then(|s| {
             let line = s.lines().find(|line| line.starts_with("MemAvailable:"))?;
             line.split_whitespace()
                 .nth(1)?

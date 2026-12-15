@@ -4,7 +4,6 @@ use super::{SLICE, counter};
 use serde_json::{Value, json};
 use std::{
     cell::Cell,
-    fs,
     path::{Path, PathBuf},
     time::Instant,
 };
@@ -21,7 +20,7 @@ impl WorkerMeter {
     pub fn start() -> Option<Self> {
         let dir = Path::new(SLICE).join("agent-worker.service");
         let group = dir.strip_prefix("/sys/fs/cgroup").ok()?.to_str()?;
-        if !fs::read_to_string("/proc/self/cgroup")
+        if !crate::system::counters::report("/proc/self/cgroup")
             .ok()?
             .lines()
             .any(|line| line.strip_prefix("0::/") == Some(group))
@@ -62,6 +61,7 @@ impl WorkerMeter {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::fs;
     #[test]
     fn uses_job_delta_and_sampled_anonymous_memory_instead_of_lifetime_totals() {
         let tmp = tempfile::tempdir().unwrap();

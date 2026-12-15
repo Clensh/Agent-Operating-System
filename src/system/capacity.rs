@@ -1,7 +1,10 @@
 //! Estimate room for a new build at both the service and the enclosing slice.
 //! The kernel's limits remain authoritative. Do not count resident file cache
 //! twice, or a completed build can prevent the next one from ever starting.
-use std::{fs, path::Path};
+use super::counters;
+#[cfg(test)]
+use std::fs;
+use std::path::Path;
 pub(super) mod stalls;
 
 pub(super) const MIB: u64 = 1 << 20;
@@ -25,19 +28,22 @@ fn clean_cache(stat: &str) -> u64 {
     file.saturating_sub(busy)
 }
 
+fn number(path: &Path, key: &str) -> Option<u64> {
+    counters::value(path.join(key), |v| v.parse().ok())
+}
+
 fn headroom(path: &Path) -> Option<u64> {
-    let read = |key| fs::read_to_string(path.join(key)).ok();
     let ceiling = ["memory.high", "memory.max"]
         .iter()
-        .filter_map(|&key| read(key)?.trim().parse::<u64>().ok())
+        .filter_map(|&key| number(path, key))
         .min()?;
-    let used = read("memory.current").and_then(|v| v.trim().parse::<u64>().ok())?;
-    let cached = read("memory.stat").map_or(0, |stat| clean_cache(&stat));
+    let used = number(path, "memory.current")?;
+    let cached = counters::report(path.join("memory.stat")).map_or(0, |stat| clean_cache(&stat));
     Some(ceiling.saturating_sub(used.saturating_sub(cached)))
 }
 
 pub(super) fn stall(path: &Path, kind: &str) -> Option<(f64, Option<u64>)> {
-    let data = fs::read_to_string(path).ok()?;
+    let data = counters::report(path).ok()?;
     let fields = data.lines().find_map(|line| line.strip_prefix(kind))?;
     let value = |key| {
         fields
@@ -99,12 +105,10 @@ impl Limits {
         }
         for (i, suffix) in relative.ancestors().enumerate() {
             let path = mount.join(suffix);
-            let read = |key| fs::read_to_string(path.join(key)).ok();
-            let number = |key| read(key)?.trim().parse::<u64>().ok();
-            let tasks =
-                number("pids.max").and_then(|n| Some(n.saturating_sub(number("pids.current")?)));
+            let tasks = number(&path, "pids.max")
+                .and_then(|n| Some(n.saturating_sub(number(&path, "pids.current")?)));
             self.tasks = self.tasks.into_iter().chain(tasks).min();
-            let cpu = read("cpu.max").as_deref().and_then(quota);
+            let cpu = counters::value(path.join("cpu.max"), quota);
             self.millicores = self.millicores.into_iter().chain(cpu).min();
             self.memory = self.memory.into_iter().chain(headroom(&path)).min();
             self.memory_pressure = self
@@ -116,7 +120,7 @@ impl Limits {
 
     pub(super) fn current() -> Self {
         let mut limits = Self::host();
-        let Ok(group) = fs::read_to_string("/proc/self/cgroup") else {
+        let Ok(group) = counters::report("/proc/self/cgroup") else {
             return limits;
         };
         let Some(path) = group.lines().find_map(|s| s.strip_prefix("0::/")) else {

@@ -7,7 +7,7 @@ pub(crate) use ci::WorkerMeter;
 pub(crate) use cpu::CpuSample;
 use serde::Serialize;
 use serde_json::{Value, json};
-use std::{fs, os::unix::fs::MetadataExt, path::Path, time::Instant};
+use std::{os::unix::fs::MetadataExt, path::Path, time::Instant};
 
 const SERVICES: [&str; 4] = ["t3", "worker", "desktop", "console"];
 
@@ -33,10 +33,10 @@ pub(crate) struct Workload {
 }
 
 fn counter(dir: &Path, file: &str, name: &str) -> Option<u64> {
-    let value = fs::read_to_string(dir.join(file)).ok()?;
     if name.is_empty() {
-        return value.trim().parse().ok();
+        return super::counters::value(dir.join(file), |v| v.parse().ok());
     }
+    let value = super::counters::report(dir.join(file)).ok()?;
     value.lines().find_map(|line| {
         let (key, n) = line.split_once(' ')?;
         (key == name).then(|| n.trim().parse().ok())?

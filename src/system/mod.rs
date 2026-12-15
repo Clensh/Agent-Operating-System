@@ -1,6 +1,7 @@
 mod budget;
 mod capabilities;
 mod capacity;
+mod counters;
 pub(crate) use budget::Budget;
 pub use capabilities::capabilities;
 pub(crate) use capacity::stalls::IoWindow;
