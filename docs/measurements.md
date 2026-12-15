@@ -1,6 +1,14 @@
 # Agent OS validation notes
 
-Measured on 14 December 2026 on a small VPS shared with existing applications. These are engineering measurements for a particular build. They do not predict model latency, hosted token throughput or performance on another machine.
+Measured on 14 and 15 December 2026 on a small VPS shared with existing applications. Each section names the build it covers. They do not predict model latency, hosted token throughput or performance on another machine.
+
+## Execution and release checks in 0.9.0
+
+The Mac passed 156 Rust and 44 Python tests. The Linux worker passed 164 Rust and 44 Python tests. Both passed formatting, syntax checks and strict Clippy. The [measurement report](benchmarks/0.9.0.md) covers 288 complete project runs over two storage configurations and three separate timing intervals for every named test.
+
+The SDK tests compared aligned, unaligned and page-edge inputs from C, C++ and Python. Output checks covered matching, missing, changed and extra bytes, nonzero exits, timeouts and private diagnostics. The mixed fixture checks covered independent writes, reads, changes behind an existing descriptor, missing monitors and bounded copy slots. A separate low-quota run changed from waiting to computing while preserving timing history.
+
+The release tests used signed bytes and rejected changed metadata, broken signatures, expired proposals, sequence downgrades and conflicting versions, inconsistent detached files and altered payloads. The Claude Code proposal matched the signed native manifest. A different signing fingerprint, a changed manifest and a same-length executable modification each failed validation. Offline sealing of the previous pins reproduced the existing tree records byte for byte.
 
 ## CI and agent checks in 0.8.0
 

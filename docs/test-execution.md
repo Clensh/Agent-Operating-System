@@ -11,6 +11,8 @@ Start with `aos ci run` in a trusted checkout. Find the longest step and compare
 | A single CPU-bound function | Profile the function, choose a better algorithm or optimize the hot dependency | Measure CPU time for that named test and the extra build cost. |
 | A large compile before the first assertion | Capture test binaries once in discovery, or [prepare a build](ci.md) | Report the build and execution intervals separately. |
 
+For measured examples, see the [0.9.0 workload comparisons](benchmarks/0.9.0.md). They include the cases where scheduling helped the batch but increased time inside an individual check.
+
 ## Independent groups in any language
 
 This example belongs in `.aos/ci.json`. The project owns the program names and arguments. Only declare groups independent if they can overlap and run in either order.

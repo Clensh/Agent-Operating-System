@@ -2,6 +2,14 @@
 
 Agent OS runs on Ubuntu 24.04 LTS. The useful comparison is how quickly a specific job finishes on the same machine. Agent OS can schedule independent work, shorten a dependency chain's idle time, share file reads and move a build into review time. It cannot change a provider's response time or the CPU's peak throughput.
 
+## Agent OS 0.9.0 execution and CPU limits
+
+On the same two vCPUs, 208 tests finished in **4.16 s as sequential binaries, 3.19 s in a fixed pool, 2.74 s with adaptive scheduling and 2.28 s with adaptive scheduling plus private RAM**. The project already used the latter configuration on 0.8.1 and the two releases were close. With temporary storage held on RAM, adaptive scheduling cut the fixed pool’s 2.30 s to 2.06 s.
+
+We also timed every test body individually. In the combined comparison of two optimized dependencies and disposable RAM storage, 36 of 208 bodies consistently halved elapsed time on one CPU. Ten consistently halved CPU time. In the Go timer suite at half a CPU, 0.9.0 cut the median from 4.30 s to 1.39 s by overlapping real waits after learning. The 615-check mix was much closer at 5.87 s and 5.65 s.
+
+The [execution measurements](benchmarks/0.9.0.md) separate whole-job gains from time inside tests. They cover direct output checks across 17 languages, SQLite transactions, the optional native byte matcher, scheduling under pressure and cases where an optimization slowed individual checks. Download [per-test body timings](benchmarks/0.9.0-cases.csv), [concurrent timings](benchmarks/0.9.0-parallel.csv) or [workload comparisons](benchmarks/0.9.0-workloads.csv).
+
 ## Agent OS 0.8.1 project search
 
 Seven queries against this repository took **3.54 ms instead of 10.27 ms** on one VPS core. Server CPU time fell from 9.66 ms to 3.09 ms. All 48 pairs finished in less than half the time. A search for absent names in 880 files split the wins evenly. The [51 workloads](benchmarks/0.8.1.md) include clustered and dense matches, duplicate calls, full result paging and a busy Mac.
