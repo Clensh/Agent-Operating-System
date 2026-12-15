@@ -18,6 +18,9 @@ use std::{
 use tokio::{process::Command, time};
 pub(crate) use usage::Cost;
 
+// The largest per-stream suffix a rolling observer may retain.
+pub(crate) const LOG_WINDOW: usize = 4096;
+
 #[derive(Serialize)]
 pub(crate) struct Output {
     pub ok: bool,
@@ -78,6 +81,8 @@ pub(crate) async fn discover(
     Ok(out.stdout)
 }
 
+/// Observers receive rolling updates. The interior of a clipped log may
+/// be omitted once an entire replacement window is available.
 pub(crate) async fn step_observed(
     command: Command,
     root: &Path,

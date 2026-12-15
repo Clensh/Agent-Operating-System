@@ -1,4 +1,7 @@
+use super::LOG_WINDOW as HALF;
 use tokio::io::{AsyncRead, AsyncReadExt};
+#[cfg(target_os = "linux")]
+mod trim;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Format {
@@ -33,7 +36,11 @@ pub(super) async fn collect(
     if format == Format::Discovery {
         return discovery(pipe).await;
     }
-    log(pipe, observe, |pipe| producer.bulk(pipe)).await
+    #[cfg(target_os = "linux")]
+    let trim = trim::backlog();
+    #[cfg(not(target_os = "linux"))]
+    let trim = |_: &mut _| false;
+    log(pipe, observe, |pipe| producer.bulk(pipe), trim).await
 }
 
 // The prefix stays in place. After the buffer fills, read directly into the
@@ -42,11 +49,24 @@ async fn log<P: AsyncRead + Unpin>(
     mut pipe: P,
     observe: impl Fn(&[u8]),
     burst: impl Fn(&P) -> bool,
+    mut trim: impl FnMut(&mut P) -> bool,
 ) -> std::io::Result<(String, bool)> {
-    const HALF: usize = 4096;
     let mut bytes = vec![0; HALF * 2];
+    // Only sizes before clipping and the two growth thresholds matter.
     let (mut cursor, mut total) = (0, 0usize);
     loop {
+        // Once a bulk stream is clipped, a skip must be followed by a
+        // full window. Never join two discontinuous parts of the log.
+        if bytes.len() > HALF * 2 && trim(&mut pipe) {
+            let tail = &mut bytes[HALF..HALF * 2];
+            pipe.read_exact(tail).await?;
+            observe(tail);
+            // Recheck the backlog after at most two windows. The old
+            // contents beyond the new suffix are no longer relevant.
+            bytes.truncate(HALF * 3);
+            cursor = HALF * 2;
+            continue;
+        }
         let n = pipe.read(&mut bytes[cursor..]).await?;
         if n == 0 {
             break;
@@ -116,6 +136,7 @@ mod tests {
                 reads.set(reads.get() + 1);
             },
             |_| seen.get() == grow_at,
+            |_| false,
         )
         .await
         .unwrap();
@@ -140,6 +161,45 @@ mod tests {
         let input = b"abcdefghijklmnopqrstuvw".repeat(26_000);
         for size in [0, 4095, 8192, 8193, 24512, 513_377, input.len()] {
             checked_log(&input[..size], 0).await;
+        }
+    }
+
+    #[tokio::test]
+    async fn trimmed_bursts_replace_the_whole_live_window_or_fail_closed() {
+        let input = b"abcdefghijklmnopqrstuvwxyz0123456789!".repeat(25_000);
+        for keep in [4095, 4096, 4097, 8191, 8192, 8193, 12_289, 91_777] {
+            let mut trimmed = false;
+            let live = std::cell::RefCell::new(Vec::new());
+            let result = log(
+                &input[..],
+                |chunk| live.borrow_mut().extend_from_slice(chunk),
+                |_| true,
+                |remaining| {
+                    if trimmed || remaining.len() <= keep {
+                        return false;
+                    }
+                    *remaining = &remaining[remaining.len() - keep..];
+                    trimmed = true;
+                    true
+                },
+            )
+            .await;
+            assert!(trimmed);
+            if keep < 4096 {
+                assert_eq!(
+                    result.unwrap_err().kind(),
+                    std::io::ErrorKind::UnexpectedEof
+                );
+                continue;
+            }
+            let (output, clipped) = result.unwrap();
+            let tail = &input[input.len() - 4096..];
+            assert!(clipped);
+            assert_eq!(
+                output.as_bytes(),
+                [&input[..4096], b"\n[output truncated]\n", tail].concat()
+            );
+            assert!(live.into_inner().ends_with(tail));
         }
     }
 

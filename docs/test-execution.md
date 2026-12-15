@@ -94,9 +94,11 @@ Suites that opt in share a pool within one pipeline. Each group gets a different
 
 All runners and custom commands use the same log reader. Each stream starts with an 8 KiB buffer. For long logs it keeps the first and last 4 KiB plus a truncation marker. The live view has its own rolling window. Discovery and binary stdout checks read their inputs in full, with separate limits.
 
-On Linux the reader can check the running command's [write counters](https://man7.org/linux/man-pages/man5/proc_pid_io.5.html) after 512 KiB and, if needed, 2 MiB. A large write can still be in progress at the first check. At least 128 KiB of completed writes averaging 16 KiB or more enable a 64 KiB ring behind the 4 KiB prefix. The worker also asks for up to 256 KiB of [pipe capacity](https://man7.org/linux/man-pages/man2/F_GETPIPE_SZ.2const.html) without shrinking a larger pipe. The counters cover all descriptors and can include completed children. They only affect buffer sizing.
+On Linux the reader can check the running command's [write counters](https://man7.org/linux/man-pages/man5/proc_pid_io.5.html) after 512 KiB and, if needed, 2 MiB. A large write can still be in progress at the first check. At least 128 KiB of completed writes averaging 16 KiB or more enable a 64 KiB ring behind the 4 KiB prefix. The worker also asks for up to 256 KiB of [pipe capacity](https://man7.org/linux/man-pages/man2/F_GETPIPE_SZ.2const.html) without shrinking a larger pipe. The counters cover all descriptors and can include completed children. They decide whether to enter the bulk path.
 
 Small lines and bulk output can have the same backlog. Growing every busy pipe can slow a producer writing small blocks. Missing counters keep the compact reader, and a denied resize leaves the kernel limit in force. Both streams drain through EOF even when the final log is clipped.
+
+When a bulk log has at least 36 KiB [already queued](https://man7.org/linux/man-pages/man7/pipe.7.html), Linux can [move the interior directly](https://man7.org/linux/man-pages/man2/splice.2.html) to a verified [null device](https://man7.org/linux/man-pages/man4/null.4.html). The worker leaves at least 4 KiB in the pipe, reads an entire replacement window before updating the display and rechecks the backlog after at most 8 KiB of ordinary reads. A short transfer leaves more data for the reader. A missing operation falls back to ordinary reads. Neither discovery stdout nor an `expect_stdout` stream can take this path.
 
 ## Share an input without sharing writes
 

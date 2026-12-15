@@ -1,10 +1,10 @@
 //! One rolling window per exclusive CI run. A command never waits for a
 //! browser, a database write or a network client while draining its pipes.
+use crate::command::LOG_WINDOW as LIMIT;
 use serde::{Deserialize, Serialize};
 use std::{cell::RefCell, collections::VecDeque};
 
 pub(super) const FILE: &str = "pipeline-log.json";
-const LIMIT: usize = 4096;
 
 #[derive(Default)]
 pub(super) struct Log(RefCell<Buffer>);
