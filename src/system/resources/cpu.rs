@@ -11,6 +11,7 @@ struct Reading {
     used: u64,
     throttled: u64,
     blocked_us: Option<u64>,
+    local_delay_us: Option<u64>,
     runnable_stall_us: Option<u64>,
 }
 
@@ -24,15 +25,19 @@ pub(crate) struct Load {
 impl Reading {
     fn at(path: &Path) -> Option<Self> {
         let fields = counters::report(path).ok()?;
-        let get = |key: &str| {
-            fields
-                .lines()
+        let get = |data: &str, key: &str| {
+            data.lines()
                 .find_map(|line| line.strip_prefix(key)?.trim().parse::<u64>().ok())
         };
         Some(Self {
-            used: get("usage_usec ")?,
-            throttled: get("nr_throttled ").unwrap_or(0),
-            blocked_us: get("throttled_usec "),
+            used: get(&fields, "usage_usec ")?,
+            throttled: get(&fields, "nr_throttled ").unwrap_or(0),
+            blocked_us: get(&fields, "throttled_usec "),
+            // cpu.stat covers this group's quota. cpu.stat.local can
+            // also show delays imposed by an enclosing service or slice.
+            local_delay_us: counters::report(path.with_file_name("cpu.stat.local"))
+                .ok()
+                .and_then(|v| get(&v, "throttled_usec ")),
             runnable_stall_us: crate::system::capacity::stall(
                 &path.with_file_name("cpu.pressure"),
                 "some ",
@@ -41,12 +46,20 @@ impl Reading {
         })
     }
 
-    fn stalled(self, old: Self) -> Option<u64> {
-        match (self.runnable_stall_us, old.runnable_stall_us) {
-            (None, None) => Some(0), // Kernel without PSI.
+    fn counter(now: Option<u64>, old: Option<u64>) -> Option<u64> {
+        match (now, old) {
+            (None, None) => Some(0), // Older kernels may lack a counter.
             (Some(now), Some(then)) => now.checked_sub(then),
             _ => None,
         }
+    }
+
+    fn stalled(self, old: Self) -> Option<u64> {
+        Self::counter(self.runnable_stall_us, old.runnable_stall_us)
+    }
+
+    fn local_delay(self, old: Self) -> Option<u64> {
+        Self::counter(self.local_delay_us, old.local_delay_us)
     }
 
     fn throttled_us(self, old: Self) -> Option<u64> {
@@ -63,11 +76,14 @@ impl Reading {
             }
         };
         // PSI and quota counters can cover the same interval.
-        Some(blocked.max(self.stalled(old)?))
+        Some(blocked.max(self.local_delay(old)?).max(self.stalled(old)?))
     }
 
     fn measure(self, old: Self, micros: u128, millicores: usize) -> Option<Load> {
         let events = self.throttled.checked_sub(old.throttled)?;
+        let local = self.local_delay(old)?;
+        let free =
+            events == 0 && local == 0 && Self::counter(self.blocked_us, old.blocked_us) == Some(0);
         let delta = self.used.checked_sub(old.used)? as u128;
         let capacity = micros.checked_mul(millicores as u128)?;
         let percent = u32::try_from((delta * 100_000).checked_div(capacity)?).ok()?;
@@ -76,13 +92,13 @@ impl Reading {
         // overlap only when total throttled time is at most 5% of wall.
         let brief = self
             .throttled_us(old)
-            .is_some_and(|us| u128::from(us) * 20 <= micros);
+            .is_some_and(|us| u128::from(us.max(local)) * 20 <= micros);
         // A runnable group that lost its CPU to a neighbour is not idle.
         // Detect that within this sample, without waiting for a 10 s average.
         let contended = u128::from(self.stalled(old)?) * 5 > micros;
         Some(Load {
-            percent: (events == 0).then_some(percent),
-            can_pair: events == 0 || brief,
+            percent: free.then_some(percent),
+            can_pair: free || brief,
             contended,
         })
     }
@@ -133,18 +149,64 @@ impl CpuSample {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_parent_quota_can_stall_the_group_without_a_local_quota_event() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("cpu.stat");
+        let local = root.path().join("cpu.stat.local");
+        let snapshot = |cpu, delay| {
+            std::fs::write(
+                &path,
+                format!("usage_usec {cpu}\nnr_throttled 0\nthrottled_usec 0\n"),
+            )
+            .unwrap();
+            std::fs::write(&local, format!("throttled_usec {delay}\n")).unwrap();
+            Reading::at(&path).unwrap()
+        };
+        let start = snapshot(1_000, 20);
+        let busy = snapshot(1_200, 24_020);
+        let load = busy.measure(start, 30_000, 1_000).unwrap();
+        assert_eq!(load.percent, None);
+        assert!(!load.can_pair);
+        assert_eq!(busy.lost_us(start), Some(24_000));
+        // A time update can straddle two observations of the event count.
+        let late = Reading {
+            blocked_us: Some(20_000),
+            ..busy
+        };
+        let observed = late.measure(busy, 30_000, 1_000).unwrap();
+        assert_eq!(observed.percent, None);
+        assert!(!observed.can_pair);
+        let brief = snapshot(1_300, 24_120);
+        let load = brief.measure(busy, 30_000, 1_000).unwrap();
+        assert!(load.can_pair);
+        assert_eq!(load.percent, None);
+        let reset = snapshot(1_400, 0);
+        assert!(reset.measure(brief, 30_000, 1_000).is_none());
+        std::fs::remove_file(local).unwrap();
+        let missing = Reading::at(&path).unwrap();
+        assert!(missing.measure(reset, 30_000, 1_000).is_none());
+        assert_eq!(
+            missing.measure(missing, 30_000, 1_000).unwrap().percent,
+            Some(0)
+        );
+    }
+
     #[test]
     fn stalls_can_overlap_and_must_not_be_deducted_twice() {
         let start = Reading {
             used: 100,
             throttled: 1,
             blocked_us: Some(100),
+            local_delay_us: Some(50),
             runnable_stall_us: Some(20),
         };
         let end = Reading {
             used: 200,
             throttled: 2,
             blocked_us: Some(75_100),
+            local_delay_us: Some(34_550),
             runnable_stall_us: Some(15_020),
         };
         assert_eq!(end.lost_us(start), Some(75_000));
@@ -160,6 +222,7 @@ mod tests {
         assert_eq!(
             Reading {
                 blocked_us: Some(200),
+                local_delay_us: Some(60),
                 ..end
             }
             .lost_us(start),
@@ -173,12 +236,14 @@ mod tests {
             used: 25_000,
             throttled: 0,
             blocked_us: Some(50),
+            local_delay_us: None,
             runnable_stall_us: None,
         };
         let end = Reading {
             used: 55_000,
             throttled: 0,
             blocked_us: Some(50),
+            local_delay_us: None,
             runnable_stall_us: None,
         };
         assert_eq!(end.measure(start, 40_000, 1500).unwrap().percent, Some(50));
