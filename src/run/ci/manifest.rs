@@ -149,6 +149,8 @@ impl Pipeline {
             );
             let mut target = Target::build(MAX_LANES);
             if let Some(suite) = &decl.suite {
+                // Bound estimates before calculating combined group reservations.
+                step.validate()?;
                 ensure!(
                     step.cpu_millicores.is_none(),
                     "suites need whole thread slots"

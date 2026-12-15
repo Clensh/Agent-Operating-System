@@ -77,6 +77,7 @@ fn peek(pid: u32) -> io::Result<Option<Cost>> {
     Ok(total.map(|us| Cost {
         cpu_ms: Some(us / 1000),
         cpu_us: Some(us),
+        peak_rss_kib: u64::try_from(usage.ru_maxrss).ok().filter(|&n| n > 0),
         blocked: usage.ru_nvcsw > 0,
     }))
 }
@@ -89,7 +90,10 @@ mod tests {
 
     #[test]
     fn observing_an_exit_repeatedly_preserves_the_original_wait_status() {
-        let mut child = Command::new("sh").args(["-c", "exit 19"]).spawn().unwrap();
+        let mut child = Command::new("python3")
+            .args(["-IB", "-c", "data=bytearray(4<<20);raise SystemExit(19)"])
+            .spawn()
+            .unwrap();
         let id = child.id();
         let process = WaitId::Pid(Pid::from_raw(id as i32).unwrap());
         let observed = waitid(process, WaitIdOptions::EXITED | WaitIdOptions::NOWAIT);
@@ -104,7 +108,9 @@ mod tests {
             assert_eq!(cost.cpu_ms, Some(us / 1000));
             us
         };
-        let before = micros(first.unwrap().unwrap());
+        let first = first.unwrap().unwrap();
+        assert!(first.peak_rss_kib.is_some_and(|kib| kib >= 4096));
+        let before = micros(first);
         let after = micros(again.unwrap().unwrap());
         assert!(
             after >= before,

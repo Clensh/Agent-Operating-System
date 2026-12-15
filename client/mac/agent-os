@@ -143,6 +143,9 @@ def report_steps(steps, previous):
                     metrics += f" ({slow['cpu_ms']} ms CPU)"
                 elif type(slow.get("cpu_us")) is int and 0 < slow["cpu_us"] < 1000:
                     metrics += f" ({slow['cpu_us']} µs CPU)"
+                kib = slow.get("peak_rss_kib")
+                if type(kib) is int and kib > 0:
+                    metrics += f" · {(kib + 1023) // 1024} MiB peak RSS"
         print(f"{state:<8} {name}{elapsed}{metrics}", flush=True)
         previous[name] = state
 

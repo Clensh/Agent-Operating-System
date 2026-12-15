@@ -190,7 +190,7 @@ impl Execution<'_, '_> {
             self,
             recipe.elastic,
             early,
-            budget,
+            &budget,
             seed.as_ref()
                 .map_or(count, |seed| seed.capacity(count))
                 .min(limit),
@@ -204,6 +204,9 @@ impl Execution<'_, '_> {
             copy_slots.unwrap_or(0),
             |i| copy_slots.is_some() && seed.as_ref().is_some_and(|s| s.needs_copy(&cases[i])),
         );
+        if !budget.costs.is_empty() {
+            ready.weigh(&budget.costs, self.memory_mib - budget.shared);
+        }
         let start = Instant::now();
         let mut outcomes = self
             .dispatch(
@@ -234,8 +237,14 @@ impl Execution<'_, '_> {
                 std::mem::take(&mut outcomes.waits),
             );
         }
+        let peak = if budget.costs.is_empty() {
+            budget.group * outcomes.peak as u64
+        } else {
+            ready.peak_mib
+        };
         let hints = outcomes.cpu_hints;
         let mut page = outcomes.finish(&cases, setup, elapsed, lanes.increases, learned);
+        suite.report_memory(&cases, peak, &mut page["suite"]);
         if suite.spread_cpus {
             page["suite"]["cpu_hints"] = json!(hints);
         }
@@ -273,6 +282,7 @@ impl Execution<'_, '_> {
                 seed.check()?;
             }
             let waiting = ready.eligible() > 0 && Instant::now() < self.deadline;
+            let mut blocked = false;
             if waiting {
                 // A completion can coincide with a sampling deadline. The
                 // just-finished process occupied its slot during that sample.
@@ -280,17 +290,19 @@ impl Execution<'_, '_> {
                 let tail = mixed.then_some(active.len() + ready.len());
                 lanes.refresh(
                     active.len(),
+                    ready.used_mib,
                     running,
                     slots.solo(),
                     tail,
                     ready.only_waits(active.len()),
                 )?;
-                // Spending the last copy slot can also invalidate a predicted pair.
-                while active.len() < ready.limit(active.len(), lanes) {
-                    if !slots.reserve(active.len()) {
-                        break;
+                while let Some(ticket) = ready.claim(active.len(), lanes.live_mib, |pairs| {
+                    if active.len() >= lanes.allowed(pairs) {
+                        return false;
                     }
-                    let ticket = ready.take(active.len()).context("no eligible test group")?;
+                    blocked = !slots.reserve(active.len());
+                    !blocked
+                }) {
                     let hint = self.cpus.and_then(affinity::Pool::take);
                     results.cpu_hints += usize::from(hint.is_some());
                     active.push(async move {
@@ -306,12 +318,12 @@ impl Execution<'_, '_> {
             running = active.len();
             results.peak = results.peak.max(running);
             if active.is_empty() {
+                ensure!(!waiting, "not enough memory for any remaining test group");
                 break;
             }
             // Drop a newly reserved slot if a pressure sample lowered the cap.
             slots.release(running);
             let queued = waiting && ready.eligible() > 0;
-            let blocked = queued && running < ready.limit(running, lanes);
             let wake = if queued { lanes.wake_after() } else { None };
             let Some(finished) = slots.wait(active.next(), blocked, wake).await? else {
                 continue;

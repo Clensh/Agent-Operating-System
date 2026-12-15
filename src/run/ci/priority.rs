@@ -25,7 +25,7 @@ pub(super) fn order(pipeline: &Pipeline) -> Vec<usize> {
 /// check beside a large compile can strand a core when the check exits. Only
 /// defer a suffix of costed leaf checks with no CPU, dependency or lock claims.
 pub(super) fn threads(p: &Pipeline, order: &[usize]) -> ThreadPlan {
-    let targets = p.recipes.iter().map(|r| r.target).collect();
+    let targets = p.recipes.iter().map(|r| r.target.clone()).collect();
     let mut policy = ThreadPlan {
         targets,
         early: None,
@@ -64,7 +64,7 @@ pub(super) fn threads(p: &Pipeline, order: &[usize]) -> ThreadPlan {
             .iter()
             .map(|r| {
                 let cost = r.estimate_ms.or(r.observed_ms).unwrap_or_default();
-                let mut target = r.target;
+                let mut target = r.target.clone();
                 if !r.elastic || cost == 0 {
                     target.max = 1;
                     return target;
@@ -137,6 +137,14 @@ mod tests {
             assert_eq!(plan["thread_plan"]["verify"], lanes);
             assert_eq!(plan["memory_plan_mib"]["verify"], charged);
         }
+        // Only one reader needs the 5 MiB stream. Two ordinary groups
+        // fit beside it, with both shared reservations still charged.
+        for i in 1..6 {
+            step["suite"]["cases"][i]["fixture_access"] = json!("none");
+        }
+        let mixed = allocation(json!([step]), 260, 3, 16);
+        assert_eq!(mixed["thread_plan"]["verify"], 3);
+        assert_eq!(mixed["memory_plan_mib"]["verify"], 260);
         step["suite"]["fixture"] = json!({"argv":["build-reference"],"max_mib":5});
         assert_eq!(
             allocation(json!([step]), 564, 2, 16)["thread_plan"]["verify"],

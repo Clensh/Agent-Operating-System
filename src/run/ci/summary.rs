@@ -100,6 +100,9 @@ pub(crate) fn summary(page: &Value) -> String {
                 } else if let Some(us @ 1..=999) = slow["cpu_us"].as_u64() {
                     let _ = write!(log, " ({us} µs CPU)");
                 }
+                if let Some(kib) = slow["peak_rss_kib"].as_u64() {
+                    let _ = write!(log, "  {} MiB peak RSS", kib.div_ceil(1024));
+                }
             }
         }
         if let Some(scratch) = step["scratch"].as_str() {

@@ -16,6 +16,9 @@ pub(crate) struct Cost {
     pub cpu_ms: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub cpu_us: Option<u64>,
+    /// Highest single-process resident set, including waited-for children.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub peak_rss_kib: Option<u64>,
     #[serde(skip)]
     pub blocked: bool,
 }
@@ -36,6 +39,10 @@ impl Cost {
         Self {
             cpu_ms,
             cpu_us,
+            peak_rss_kib: self
+                .peak_rss_kib
+                .zip(next.peak_rss_kib)
+                .map(|(a, b)| a.max(b)),
             blocked: self.blocked || next.blocked,
         }
     }
@@ -101,17 +108,38 @@ fn cpu_millis(stat: &[u8], hz: u64) -> Option<u64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn memory_peak_is_the_largest_measured_process_across_commands() {
+        let measured = |kib| Cost {
+            peak_rss_kib: Some(kib),
+            ..Cost::default()
+        };
+        let pair = measured(5480).add(measured(7204));
+        assert_eq!(pair.peak_rss_kib, Some(7204));
+        assert_eq!(pair.add(measured(7000)).peak_rss_kib, Some(7204));
+        let unknown = pair.add(Cost::default());
+        assert_eq!(unknown.peak_rss_kib, None);
+        assert!(
+            serde_json::to_value(unknown)
+                .unwrap()
+                .get("peak_rss_kib")
+                .is_none()
+        );
+    }
     #[test]
     fn combine_whole_command_sequences_before_truncating_the_cost() {
         let half = Cost {
             cpu_ms: Some(0),
             cpu_us: Some(560),
             blocked: true,
+            ..Cost::default()
         };
         let other = Cost {
             cpu_ms: Some(0),
             cpu_us: Some(580),
             blocked: false,
+            ..Cost::default()
         };
         let both = half.add(other);
         assert!(both.blocked);

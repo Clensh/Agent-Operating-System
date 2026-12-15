@@ -120,6 +120,9 @@ impl Outcomes {
         if let Some(us) = cost.cpu_us {
             row["cpu_us"] = json!(us);
         }
+        if let Some(kib) = cost.peak_rss_kib {
+            row["peak_rss_kib"] = json!(kib);
+        }
         if let Some(n) = count {
             row["reported_tests"] = json!(n);
         }

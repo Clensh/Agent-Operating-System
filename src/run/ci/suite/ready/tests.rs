@@ -1,5 +1,56 @@
 use super::*;
 
+#[test]
+fn mixed_costs_follow_priority_and_return_memory_with_the_copy_slot() {
+    // Writers 0 and 1 need the only copy slot. Group 2 needs too much
+    // memory next to 0. Passing 2 must not discard its original priority.
+    let mut q = Ready::new((0..5).collect(), &[], 0, 1, |i| i < 2);
+    q.weigh(&[72, 16, 56, 24, 12], 96);
+    let first = q.take(0).unwrap();
+    assert_eq!(first.index, 0);
+    assert!(
+        q.claim(1, 80, |_| panic!("no group fits the live budget"))
+            .is_none()
+    );
+    assert!(q.claim(1, 96, |_| false).is_none());
+    let small = q.take(1).unwrap();
+    assert_eq!(small.index, 3);
+    assert!(q.take(2).is_none());
+    assert_eq!(q.used_mib, 96);
+    q.finish(first, false);
+    let writer = q.take(1).unwrap();
+    let large = q.take(2).unwrap();
+    assert_eq!((writer.index, large.index), (1, 2));
+    assert_eq!(q.used_mib, 96);
+    assert!(q.take(3).is_none());
+    for ticket in [small, writer, large] {
+        q.finish(ticket, false)
+    }
+    let last = q.take(0).unwrap();
+    assert_eq!(last.index, 4);
+    q.finish(last, false);
+    assert_eq!((q.len(), q.used_mib, q.peak_mib, q.slots), (0, 0, 96, 1));
+}
+
+#[test]
+fn a_waiter_that_cannot_fit_never_funds_extra_cpu_work() {
+    let mut q = Ready::new(vec![0, 1, 2, 3], &[1], 1, 0, |_| false);
+    q.weigh(&[64, 72, 8, 8], 96);
+    let first = q.take(0).unwrap();
+    assert!(q.claim(1, 96, |pairs| pairs > 0).is_none());
+    q.finish(first, false);
+    let cpu = q.take(0).unwrap();
+    let wait = q.claim(1, 96, |pairs| pairs == 1).unwrap();
+    assert_eq!((cpu.index, wait.index), (2, 1));
+    q.finish(wait, false);
+    assert!(q.claim(1, 96, |pairs| pairs > 0).is_none());
+    q.finish(cpu, false);
+    let last = q.take(0).unwrap();
+    assert_eq!(last.index, 3);
+    q.finish(last, false);
+    assert_eq!(q.used_mib, 0);
+}
+
 fn waiting(group_us: u128, command_ms: u128, cost: Cost) -> bool {
     waiting_after(group_us, command_ms, cost, || Some(0))
 }
@@ -10,6 +61,7 @@ fn quota_pauses_are_not_evidence_of_a_wait() {
         cpu_ms: Some(7),
         cpu_us: Some(7_000),
         blocked: true,
+        ..Cost::default()
     };
     assert!(waiting_after(82_100, 82, cost, || Some(47_000)));
     assert!(!waiting_after(82_100, 82, cost, || Some(75_000)));
@@ -26,6 +78,7 @@ fn short_predictions_need_precise_blocking_time_inside_the_command() {
         cpu_ms: Some(1),
         cpu_us: Some(1600),
         blocked: true,
+        ..Cost::default()
     };
     assert!(waiting(8_500, 8, cost));
     assert!(!waiting(7_999, 7, cost));

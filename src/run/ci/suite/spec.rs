@@ -1,6 +1,7 @@
 //! Independent, trusted test commands. Static lists and process discovery
 //! share validation. No globbing, shell interpolation or inferred independence.
 mod fixture;
+mod memory;
 use super::super::{MAX_TEST_MS, manifest::MAX_LANES};
 use crate::jobs::Task;
 use crate::run::{
@@ -9,6 +10,7 @@ use crate::run::{
 };
 use anyhow::{Result, ensure};
 pub(super) use fixture::{Access, Fixture, IndexKind};
+pub(super) use memory::Reservation;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
@@ -48,6 +50,12 @@ pub(super) struct Case {
         skip_serializing_if = "Option::is_none"
     )]
     pub fixture_access: Option<Access>,
+    #[serde(
+        default,
+        deserialize_with = "provided",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub memory_mib: Option<u64>,
 }
 
 // Omitting the field inherits the suite policy. Reject explicit nulls.
@@ -74,34 +82,7 @@ pub(super) enum Reporter {
     Tap,
 }
 
-pub(super) struct Reservation {
-    pub shared: u64,
-    pub group: u64,
-    pub index: Option<IndexKind>,
-}
-
 impl Suite {
-    pub(super) fn reserve(&self, cases: &[Case], memory: u64, scratch: u64) -> Result<Reservation> {
-        let mut budget = Reservation {
-            shared: scratch,
-            group: self.case_memory_mib,
-            index: None,
-        };
-        if let Some(fixture) = &self.fixture
-            && let Some(kind) = fixture.index(cases)?
-        {
-            budget.index = Some(kind);
-            let (shared, stream) = kind.memory(fixture.max_mib);
-            budget.shared += shared;
-            budget.group += stream;
-            ensure!(
-                budget.shared + budget.group <= memory,
-                "memory_mib must cover the fixture index, scratch_mib and one case"
-            );
-        }
-        Ok(budget)
-    }
-
     pub fn preview(&self) -> Value {
         let mut plan = json!({
             "cases":self.len(),"dynamic":self.cases.is_none(),
@@ -109,6 +90,14 @@ impl Suite {
         });
         if self.fixture.as_ref().is_some_and(|f| f.path.is_some()) {
             plan["fixture_path"] = json!(true);
+        }
+        if let Some(cases) = &self.cases
+            && cases.iter().any(|c| c.memory_mib.is_some())
+        {
+            let estimates = cases
+                .iter()
+                .map(|c| c.memory_mib.unwrap_or(self.case_memory_mib));
+            plan["group_memory_mib"] = json!({"min":estimates.clone().min(),"max":estimates.max()});
         }
         if self.spread_cpus {
             plan["spread_cpus"] = json!(true);
@@ -159,10 +148,9 @@ impl Suite {
                 if self.fixture.as_ref().is_some_and(|f| f.argv.is_some()) {
                     return Ok(Target::build(max));
                 }
-                Ok(Target::suite(
+                Ok(budget.target(
                     max.min(cases.len()),
                     memory_mib - budget.shared,
-                    budget.group,
                     self.adaptive.unwrap_or(true),
                 ))
             }

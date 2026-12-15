@@ -69,9 +69,11 @@ function groupSummary(step,elapsed) {
   const cpu=slow?.cpu_ms>0 ? timing(slow.cpu_ms)
     : Number.isSafeInteger(slow?.cpu_us) && slow.cpu_us>0 && slow.cpu_us<1000
       ? `${slow.cpu_us} µs` : '';
+  const peak=Number.isSafeInteger(slow?.peak_rss_kib) && slow.peak_rss_kib>0
+    ? ` · ${Math.ceil(slow.peak_rss_kib/1024)} MiB peak RSS` : '';
   const detail=slow && Number.isFinite(slow.elapsed_us)
     ? `Slowest ${slow.id} ${timing(Math.ceil(slow.elapsed_us/1000))}`+
-      (cpu ? ` (${cpu} CPU)` : '') : '';
+      (cpu ? ` (${cpu} CPU)` : '')+peak : '';
   const fixture=data.fixture;
   const kind=fixture?.read_only
     ? (fixture.shared?'shared read-only fixture':'private read-only fixture')

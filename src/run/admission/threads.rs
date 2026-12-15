@@ -16,17 +16,23 @@ pub(in crate::run) struct ThreadPlan {
     pub early: Option<(usize, Vec<Target>)>,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub(in crate::run) struct Target {
     pub max: usize,
     groups: Option<Groups>,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 struct Groups {
     paid_mib: u64,
-    per_group_mib: u64,
+    cost: Cost,
     adaptive: bool,
+}
+
+#[derive(Clone)]
+enum Cost {
+    Same(u64),
+    Mixed(std::sync::Arc<[[u64; 3]]>),
 }
 
 impl Target {
@@ -39,17 +45,51 @@ impl Target {
             max,
             groups: Some(Groups {
                 paid_mib,
-                per_group_mib,
+                cost: Cost::Same(per_group_mib),
                 adaptive,
             }),
         }
     }
 
-    fn extra_mib(self, n: usize) -> u64 {
-        match self.groups {
-            Some(g) => (n as u64 * g.per_group_mib).saturating_sub(g.paid_mib),
-            None => (n - 1) as u64 * COMPILER_MIB,
+    /// Try room for any n groups, the largest with small companions,
+    /// then the n smallest. Store only the widths this step could use.
+    /// The dispatcher still checks each actual combination at launch.
+    pub fn mixed(max: usize, paid_mib: u64, costs: &[u64], adaptive: bool) -> Self {
+        let mut sizes = costs.to_vec();
+        sizes.sort_unstable();
+        let max = max.min(sizes.len());
+        let largest = sizes[sizes.len() - 1];
+        let (mut light, mut heavy) = (0, 0);
+        let rows = sizes
+            .iter()
+            .zip(sizes.iter().rev())
+            .take(max)
+            .map(|(&small, &big)| {
+                let companion = largest + light;
+                light += small;
+                heavy += big;
+                [heavy, companion, light]
+            })
+            .collect();
+        Self {
+            max,
+            groups: Some(Groups {
+                paid_mib,
+                cost: Cost::Mixed(rows),
+                adaptive,
+            }),
         }
+    }
+
+    fn extra_mib(&self, n: usize) -> [u64; 3] {
+        let Some(g) = &self.groups else {
+            return [(n - 1) as u64 * COMPILER_MIB; 3];
+        };
+        let options = match &g.cost {
+            Cost::Same(mib) => [n as u64 * mib; 3],
+            Cost::Mixed(rows) => rows[n - 1],
+        };
+        options.map(|mib| mib.saturating_sub(g.paid_mib))
     }
 }
 
@@ -60,6 +100,33 @@ struct Room {
 }
 
 impl Room {
+    fn expand_slot(
+        &mut self,
+        pool: &mut Pool<'_>,
+        i: usize,
+        target: &Target,
+        width: usize,
+        loan: Option<u64>,
+    ) -> bool {
+        let mut last = None;
+        for wanted in target.extra_mib(width) {
+            if Some(wanted) == last || loan.is_some_and(|cap| wanted > cap) {
+                continue;
+            }
+            last = Some(wanted);
+            let cost = Reservation {
+                memory_mib: wanted.saturating_sub(pool.extra[i].memory_mib),
+                tasks: u64::from(loan.is_none()),
+                // Extra compiler threads don't take command permits.
+                commands: usize::from(loan.is_none() && target.groups.is_some()),
+            };
+            if self.charge(pool, i, cost) {
+                return true;
+            }
+        }
+        false
+    }
+
     fn charge(&mut self, pool: &mut Pool<'_>, i: usize, cost: Reservation) -> bool {
         let mut total = self.total;
         let mut fresh = self.fresh;
@@ -120,23 +187,21 @@ impl Pool<'_> {
             return;
         }
         let mut room = self.room();
-        let max = self.current.command_parallelism;
-        for _ in 1..max {
+        let commands = self.current.command_parallelism;
+        let groups = self.current.group_parallelism();
+        for _ in 1..commands.max(groups) {
             let mut placed = false;
             for &i in pending {
                 let n = self.threads(i);
+                let max = if targets[i].groups.is_some() {
+                    groups
+                } else {
+                    commands
+                };
                 if room.cpu < 1000 || n >= targets[i].max.min(max) {
                     continue;
                 }
-                let cost = Reservation {
-                    memory_mib: targets[i].extra_mib(n + 1) - self.extra[i].memory_mib,
-                    tasks: 1,
-                    // Another test group takes a command permit. Another
-                    // thread inside the same compiler does not.
-                    commands: usize::from(targets[i].groups.is_some()),
-                };
-                // A compiler may be too expensive while a small test fits.
-                if room.charge(self, i, cost) {
+                if room.expand_slot(self, i, &targets[i], n + 1, None) {
                     room.cpu -= 1000;
                     placed = true;
                 }
@@ -151,22 +216,14 @@ impl Pool<'_> {
         // Only after admitting the real CPU slots, retain room for measured
         // waits. A loan cannot exceed the previous compiler allowance.
         for &i in pending {
-            let target = targets[i];
-            if !target.groups.is_some_and(|g| g.adaptive) {
+            let target = &targets[i];
+            if !target.groups.as_ref().is_some_and(|g| g.adaptive) {
                 continue;
             }
             let n = self.threads(i);
             let ceiling = (n - 1) as u64 * COMPILER_MIB;
             for width in n + 1..=target.max.min(n * 4).min(self.command_limit()) {
-                let wanted = target.extra_mib(width);
-                if wanted <= self.extra[i].memory_mib {
-                    continue;
-                }
-                let more = Reservation {
-                    memory_mib: wanted - self.extra[i].memory_mib,
-                    ..Reservation::default()
-                };
-                if wanted > ceiling || !room.charge(self, i, more) {
+                if !room.expand_slot(self, i, target, width, Some(ceiling)) {
                     break;
                 }
             }

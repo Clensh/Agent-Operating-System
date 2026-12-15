@@ -5,6 +5,67 @@ use serde_json::json;
 use std::{fs, path::Path};
 
 #[test]
+fn discovered_costs_are_checked_before_starting_any_group() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    write(
+        root,
+        json!({"version":1,"steps":[{
+            "id":"mix","memory_mib":56,"threads":1,"scratch_mib":8,
+            "suite":{"case_memory_mib":32,"discover":["cat","list"]}
+        }]}),
+    );
+    let list = |cost: serde_json::Value| {
+        let cases = json!([
+            {"id":"first","argv":["touch","ran"]},
+            {"id":"last","argv":["true"],"memory_mib":cost}
+        ]);
+        fs::write(root.join("list"), cases.to_string()).unwrap();
+    };
+    for bad in [json!(0), json!(null), json!(49), json!(u64::MAX)] {
+        list(bad);
+        let run = invoke(root, &["run"], false);
+        assert_eq!(run["steps"][0]["ok"], false);
+        assert!(!root.join("ran").exists());
+    }
+    list(json!(48));
+    let run = invoke(root, &["run"], true);
+    let suite = &run["steps"][0]["suite"];
+    assert_eq!(suite["passed"], 2);
+    assert_eq!(suite["peak_group_mib"], 48);
+    assert_eq!(suite["results"][0]["memory_mib"], 32);
+    assert_eq!(suite["results"][1]["memory_mib"], 48);
+    assert!(root.join("ran").exists());
+}
+
+#[test]
+fn mixed_groups_report_their_costs_and_preserve_every_outcome() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    // An explicit pool keeps the declared step budget even on a large host.
+    let mut config = json!({"version":1,"steps":[{
+    "id":"mix","memory_mib":64,"threads":1,"suite":{"case_memory_mib":48,"cases":[
+        {"id":"large","argv":["true"]},
+        {"id":"smaller","memory_mib":16,"argv":["sh","-c","exit 5"]},
+        {"id":"last","memory_mib":16,"argv":["touch","done"]}
+    ]}}]});
+    write(root, config.clone());
+    let plan = invoke(root, &["plan"], true);
+    let limits = &plan["steps"][0]["suite"]["group_memory_mib"];
+    assert_eq!(limits["min"], 16);
+    assert_eq!(limits["max"], 48);
+    let run = invoke(root, &["run"], false);
+    let suite = &run["steps"][0]["suite"];
+    assert_eq!(suite["passed"], 2);
+    assert_eq!(suite["first_failure"], "smaller");
+    assert_eq!(suite["peak_group_mib"], 48);
+    assert!(root.join("done").exists());
+    config["steps"][0]["suite"]["cases"][1]["memory_mib"] = json!(65);
+    write(root, config);
+    invoke(root, &["plan"], false);
+}
+
+#[test]
 fn discovery_never_runs_at_preview_and_bad_lists_start_no_cases() {
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path();

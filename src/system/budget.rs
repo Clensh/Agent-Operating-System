@@ -29,7 +29,19 @@ pub(super) fn affinity() -> usize {
     std::thread::available_parallelism().map_or(1, |n| n.get())
 }
 
+fn cpu_slots(millicores: usize, share: bool) -> usize {
+    (millicores / 1000 + usize::from(share)).max(1)
+}
+
 impl Budget {
+    /// A suite charges each group by its own estimate. Apply the same
+    /// CPU, pressure, task and 16 MiB minimum as other hinted commands,
+    /// without also charging the generic 128 MiB estimate per command.
+    pub(crate) fn group_parallelism(&self) -> usize {
+        self.hinted_parallelism
+            .min(cpu_slots(self.cpu_millicores, self.share_cpu_remainder))
+    }
+
     pub fn local() -> Self {
         Self::sample(8, Limits::current(), false)
     }
@@ -132,11 +144,7 @@ impl Budget {
             memory_pressure_10s: l.memory_pressure,
             io_pressure_10s: l.io_pressure,
             read_parallelism: cap(4, 48, cpu_millicores / 1000),
-            command_parallelism: cap(
-                ceiling,
-                128,
-                cpu_millicores / 1000 + usize::from(share_cpu_remainder),
-            ),
+            command_parallelism: cap(ceiling, 128, cpu_slots(cpu_millicores, share_cpu_remainder)),
             // Even explicitly tiny I/O reservations need process space.
             hinted_parallelism: max_procs
                 .min(memory.map_or(ceiling, |n| (n / 16) as usize))

@@ -34,6 +34,8 @@ struct Slowest {
     cpu_ms: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     cpu_us: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    peak_rss_kib: Option<u64>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -60,6 +62,8 @@ struct SuiteProgress {
     reported_tests: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     execution_ms: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    peak_group_mib: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     discovery_ms: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -257,4 +261,19 @@ pub(crate) fn tail(paths: &Paths, id: &str) -> Option<Value> {
         return None;
     }
     serde_json::to_value(tail).ok()
+}
+
+#[test]
+fn the_slowest_group_keeps_peak_memory_when_detailed_rows_are_removed() {
+    let report = serde_json::json!({"steps":[{"id":"test","ok":true,"elapsed_ms":10,"suite":{
+        "groups":2,"finished":2,"passed":2,"peak_group_mib":90,
+        "slowest":{"id":"compile","elapsed_us":6200,"cpu_us":5130,"peak_rss_kib":2049},
+        "results":[{"id":"compile","stdout":"private"}]
+    }}]});
+    let view = Progress::finished(&report).unwrap();
+    let suite = &view[0]["suite"];
+    assert_eq!(suite["slowest"]["peak_rss_kib"], 2049);
+    assert_eq!(suite["peak_group_mib"], 90);
+    assert!(suite.get("results").is_none());
+    assert!(super::summary::summary(&report).contains("3 MiB peak RSS"));
 }

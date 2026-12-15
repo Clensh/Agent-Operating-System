@@ -100,6 +100,7 @@ pub fn capabilities(root: &Path) -> Value {
             "suites":{"inputs":["cases","discover"],"commands":["runner","argv"],
                 "reports":["libtest","unittest","tap"],"max_groups":4096,
                 "memory":"case_memory_mib","disposable":"scratch_mib",
+                "group_memory":"Optional memory_mib overrides case_memory_mib per group in static or discovered lists. Include descendants. Linux peak_rss_kib measures the largest process. peak_group_mib sums concurrent reservations including stream buffers.",
                 "spread_cpus":"Opt in only for independent, single-threaded groups. Linux can narrow each group's CPU mask. cpu_hints counts assignments even if the kernel refuses.",
                 "fixture":"Provide max_mib and exactly one of argv or path relative to the step. The default gives each group a fresh writable copy via AOS_FIXTURE.",
                 "fixture_access":["private","read_only","none","expect_stdout","expect_lines","expect_nul","expect_json"],

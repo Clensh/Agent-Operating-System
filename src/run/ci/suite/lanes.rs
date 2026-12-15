@@ -48,6 +48,8 @@ pub(super) struct Lanes {
     requested: usize,
     ceiling: usize,
     cost: u64,
+    largest_mib: u64,
+    pub live_mib: u64,
     allowed: usize,
     pair_cap: usize,
     previous: Instant,
@@ -67,7 +69,7 @@ impl Lanes {
         task: &super::Execution<'_, '_>,
         elastic: bool,
         early: Option<Launch>,
-        reservation: Reservation,
+        reservation: &Reservation,
         count: usize,
     ) -> Result<Self> {
         let Launch { budget, stalls, .. } = early
@@ -101,6 +103,8 @@ impl Lanes {
             requested: base,
             ceiling,
             cost,
+            largest_mib: reservation.costs.iter().max().copied().unwrap_or(0),
+            live_mib: u64::MAX,
             allowed: base,
             pair_cap: 0,
             previous: Instant::now(),
@@ -112,7 +116,7 @@ impl Lanes {
             recoveries: 0,
             increases: 0,
         };
-        this.cap(budget, 0, true)?;
+        this.cap(budget, 0, 0, true)?;
         Ok(this)
     }
 
@@ -133,6 +137,7 @@ impl Lanes {
     pub fn refresh(
         &mut self,
         active: usize,
+        active_mib: u64,
         running_before_wake: usize,
         solo: bool,
         mixed_remaining: Option<usize>,
@@ -164,14 +169,18 @@ impl Lanes {
         {
             self.interval = FIRST;
         }
-        if self.previous.elapsed() >= self.interval || (active == 0 && self.allowed == 0) {
+        // An idle pool can have space for a small group but only large
+        // groups left. Recheck live memory after the previous group exits.
+        let retry =
+            self.allowed == 0 || (running_before_wake > 0 && self.live_mib < self.largest_mib);
+        if self.previous.elapsed() >= self.interval || (active == 0 && retry) {
             let (budget, recovered) = Budget::tests(&mut self.stalls);
             // While another step owns CPU, measure against our reservation.
             // Once it finishes, a busy group using one of two available
             // cores is only at half capacity. Expansion still needs measured
             // slack, a command permit and memory for every additional group.
             let capacity = if solo {
-                self.ceiling.min(budget.command_parallelism).max(self.base)
+                self.ceiling.min(budget.group_parallelism()).max(self.base)
             } else {
                 self.base
             };
@@ -221,7 +230,7 @@ impl Lanes {
                 Duration::from_millis(100)
             };
             let old = self.allowed;
-            self.cap(budget, active, load.can_pair)?;
+            self.cap(budget, active, active_mib, load.can_pair)?;
             // Count a transition out of a pressure cap only once. More
             // loans under the same quiet window are ordinary increases.
             if self.io_constrained && recovered && self.allowed > old {
@@ -249,11 +258,14 @@ impl Lanes {
             .then(|| self.interval.saturating_sub(self.previous.elapsed()))
     }
 
-    fn cap(&mut self, b: Budget, active: usize, reliable: bool) -> Result<()> {
+    fn cap(&mut self, b: Budget, active: usize, active_mib: u64, reliable: bool) -> Result<()> {
+        // Live headroom excludes work already in progress. Keep both
+        // the command count cap and a byte budget until the next sample.
+        self.live_mib = active_mib.saturating_add(b.command_memory_mib.unwrap_or(u64::MAX));
         let free = b
             .command_memory_mib
             .map_or(self.ceiling, |m| (m / self.cost) as usize);
-        let default = self.base.min(b.command_parallelism);
+        let default = self.base.min(b.group_parallelism());
         let insufficient =
             b.cpu_millicores < 1000 && !(self.waiting_only && b.cpu_millicores >= MIN_MILLICORES);
         let goal = if default < self.base || insufficient {
