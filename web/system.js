@@ -128,11 +128,13 @@ export function systemStatus(data) {
     (Number.isFinite(m.build_memory)?row('Build headroom',bytes(m.build_memory)):'')+
     (Number.isInteger(data.buildSlots)?row('Build slots',data.buildSlots):'')+
     row('T3 Code',data.roles?.agents===false?'Disabled':data.t3?'Running · '+data.versions.t3:'Unavailable')+row('Job worker',data.roles?.ci===false?'Disabled':data.worker?'Running':'Unavailable'));
-  const checking=['Checking','Preparing','Updating tools'].includes(u?.status);
+  const activating=u?.status==='Activating';
+  const checking=activating || ['Checking','Preparing','Updating tools'].includes(u?.status);
   const control=$('[data-action="update"]');
   control.disabled=Boolean(data.drain || control.dataset.busy || checking || u?.requested);
-  const summary=u?.requested ? 'Check queued' : u?.status;
-  const note=u?.requested ? 'Repeated checks are grouped for two minutes.' : u?.detail;
+  const queued=u?.requested && !activating;
+  const summary=queued ? 'Check queued' : u?.status;
+  const note=queued ? 'Repeated checks are grouped for two minutes.' : u?.detail;
   const profile=u?.development;
   const packages=$('#package-info');
   packages.hidden=!profile;
@@ -147,7 +149,7 @@ export function systemStatus(data) {
     (profile.checked ? row('Package check',date(profile.checked)):'') : '';
   update($('#updates'),u ? `<dl>${row('Channel',u.channel)}${row('Last verified',u.checked ? date(u.checked):'Waiting for first check')}
     ${row('Status',summary)}${u.pending?row('Pending release',u.pending):''}
-    ${u.pending?row('Apply',u.reboot?'Reboot when idle':u.activation==='live'?'Live':'When idle'):''}${tools}</dl>
+    ${u.pending && !activating?row('Apply',u.reboot?'Reboot when idle':u.activation==='live'?'Live':'When idle'):''}${tools}</dl>
     <p class="subtle">${esc(note)}</p>` : '<p class="empty">Waiting for the update service to report its status.</p>');
   releaseInfo(u);
   workloads(data.services);

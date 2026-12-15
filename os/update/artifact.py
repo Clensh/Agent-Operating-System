@@ -6,15 +6,15 @@ import hashlib
 import json
 import os
 import re
-import stat
 import subprocess
 import tarfile
 import tempfile
 import time
-from contextlib import contextmanager, nullcontext
+from contextlib import nullcontext
 from pathlib import Path, PurePosixPath
 
 from common import CHANNEL, TRUST
+from integrity import regular_file
 
 REPOSITORY = "Clensh/Agent-Operating-System"
 RELEASES_URL = f"https://github.com/{REPOSITORY}/releases"
@@ -84,10 +84,15 @@ def split_signed(packet: bytes) -> tuple[bytes, bytes]:
     return body, header + armor
 
 
-def fetch_signed(prefix: str, directory: Path, trust: Path = TRUST) -> dict:
+def fetch_signed(
+    prefix: str, directory: Path, trust: Path = TRUST, *, check_window: int | None = None
+) -> dict:
     """Download one coherent proposal into a fresh private staging directory."""
     packet = directory / SIGNED
-    fetch(f"{prefix}/{SIGNED}", packet, MAX_SIGNED)
+    url = f"{prefix}/{SIGNED}"
+    if check_window is not None:
+        url += f"?check={check_window:d}"
+    fetch(url, packet, MAX_SIGNED)
     body, signature = split_signed(read_metadata(packet, MAX_SIGNED))
     return authenticate(body, signature, trust)
 
@@ -132,19 +137,6 @@ def unique_fields(pairs):
     if len(result) != len(pairs):
         raise ValueError("duplicate signed metadata field")
     return result
-
-
-@contextmanager
-def regular_file(path: Path):
-    # Refuse special files before opening. If the name is exchanged,
-    # never follow a link, wait for a FIFO writer or trust the earlier stat.
-    if not stat.S_ISREG(path.lstat().st_mode):
-        raise ValueError("expected a regular file")
-    flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_NOCTTY
-    with os.fdopen(os.open(path, flags), "rb") as stream:
-        if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode):
-            raise ValueError("expected a regular file")
-        yield stream
 
 
 def read_metadata(path: Path, limit: int) -> bytes:

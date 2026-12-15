@@ -47,6 +47,31 @@ class Channel(unittest.TestCase):
             updater.check_remote()
         refresh.assert_called_once()
 
+    def test_manual_check_fetches_once_in_a_fresh_time_window(self):
+        # Use the real marker, floor it to the public cooldown window and
+        # exercise the full remote check down to the network boundary.
+        self.enterContext(patch.multiple(updater, DATA=self.root, PENDING=self.root / "pending"))
+        self.enterContext(patch.object(channel, "report"))
+        user = SimpleNamespace(pw_uid=os.geteuid())
+        self.enterContext(patch.object(channel.pwd, "getpwnam", return_value=user))
+        refresh = self.enterContext(patch.object(updater.toolchain, "refresh"))
+        download = self.enterContext(patch.object(artifact, "fetch", side_effect=OSError("offline")))
+        url = f"{artifact.RELEASES_URL}/latest/download/agent-os.signed"
+        for interval in (4, 5):
+            channel.REQUEST.touch()
+            with (
+                patch.object(channel.time, "time", return_value=interval * channel.COOLDOWN + 35),
+                self.assertRaisesRegex(OSError, "offline"),
+            ):
+                updater.check_remote()
+            self.assertFalse(channel.REQUEST.exists())
+            download.assert_called_once()
+            self.assertEqual(download.call_args.args[0], f"{url}?check={interval}")
+            self.assertEqual(download.call_args.args[2], artifact.MAX_SIGNED)
+            refresh.assert_called_once_with(manual=True)
+            download.reset_mock()
+            refresh.reset_mock()
+
     def test_only_empty_owned_files_schedule_a_rate_limited_check(self):
         lookup = self.enterContext(patch.object(channel.pwd, "getpwnam"))
         lookup.return_value = SimpleNamespace(pw_uid=os.geteuid())

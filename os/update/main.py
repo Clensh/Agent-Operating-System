@@ -48,7 +48,7 @@ def check_remote() -> None:
     channel.begin()
     try:
         with tempfile.TemporaryDirectory(dir=DATA) as work:
-            stage.stage(Path(work), remote=True)
+            stage.stage(Path(work), remote=True, manual=manual)
     finally:
         # A GitHub outage or expired release must not freeze package fixes.
         # Only the already installed release supplies this package list.

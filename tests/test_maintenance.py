@@ -4,6 +4,7 @@ import sys
 import tempfile
 import time
 import unittest
+from functools import partial
 from pathlib import Path
 from unittest.mock import patch
 
@@ -117,6 +118,63 @@ class Maintenance(unittest.TestCase):
             toolchain.refresh()
         self.assertEqual(common.load(toolchain.PROFILE)["sequence"], 87)
         self.assertEqual(common.load(toolchain.PROFILE)["status"], "Up to date")
+
+    def test_bad_ci_sdk_switch_restores_the_prior_worker_without_restarting_t3(self):
+        base = self.slot.parent.parent
+        current = base / "current"
+        old = self.slot.with_name("86")
+        self.enterContext(
+            patch.multiple(common, CURRENT=current, RELEASES=self.slot.parent, DATA=base)
+        )
+        self.enterContext(
+            patch.multiple(
+                activate, BASE=base, CURRENT=current, TRANSACTION=base / "switch", BOOT=gate.BOOT
+            )
+        )
+        self.enterContext(patch.object(stage, "kind", partial(stage.kind, active=current)))
+        self.enterContext(patch.object(idle, "permitted", return_value=True))
+        self.enterContext(patch.object(idle, "reason", return_value=None))
+        self.enterContext(patch.object(roles, "enabled", return_value=True))
+
+        for folder in (old, self.slot):
+            (folder / "os/runtime/ci").mkdir(parents=True)
+            (folder / "os/runtime/ci/bytes.wasm").write_text(folder.name)
+            (folder / "os/providers.json").write_text("{}")
+            (folder / "bin").mkdir()
+            (folder / "bin/aos-worker").write_bytes(b"identical")
+            signed = dict(
+                version=folder.name, sequence=int(folder.name), expires=time.time() + 60,
+                reboot=False,
+            )
+            common.save(folder / "metadata.json", signed)
+        activate.select(old)
+        common.save(stage.LEDGER, signed)
+        common.save(
+            activate.PENDING,
+            dict(signed, activation="worker", fingerprint=stage.slots.fingerprint(self.slot)),
+        )
+
+        seen = []
+
+        def check(version):
+            self.assertEqual((current / "os/runtime/ci/bytes.wasm").read_text(), version)
+            seen.append((version, common.load(common.STATUS).get("status")))
+            if version == "87":
+                raise RuntimeError("unhealthy worker")
+
+        with (
+            patch.object(activate.health, "healthy", check),
+            patch.object(activate, "configure", side_effect=AssertionError("runtime reinstall")),
+            self.assertRaisesRegex(RuntimeError, "unhealthy worker"),
+        ):
+            activate.apply()
+        self.assertEqual([version for version, _ in seen], ["87", "86"])
+        self.assertEqual(seen[0][1], "Activating")
+        self.assertEqual(current.resolve(), old.resolve())
+        self.assertTrue((base / "failed-87").exists())
+        self.assertFalse(activate.PENDING.exists() or activate.TRANSACTION.exists())
+        self.assertEqual(common.load(common.STATUS)["status"], "Rolled back")
+        self.assertTrue(all(activate.T3 not in call.args for call in self.service.call_args_list))
 
     def test_a_missing_required_tool_forces_provisioning_on_an_unchanged_runtime(self):
         self.native_profile()

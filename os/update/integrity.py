@@ -4,7 +4,46 @@ import hashlib
 import json
 import os
 import stat
+from contextlib import contextmanager
 from pathlib import Path
+
+
+def _identity(st: os.stat_result) -> tuple:
+    # Reading alone can change atime. Do not compare it or trust size alone.
+    return (
+        st.st_dev, st.st_ino, st.st_mode, st.st_uid, st.st_gid, st.st_nlink,
+        st.st_size, st.st_mtime_ns, st.st_ctime_ns,
+    )
+
+
+@contextmanager
+def regular_file(path: Path | str, info: os.stat_result | None = None, *, buffering=-1):
+    """Use the same file for the permission check and the complete read."""
+    info = info if info is not None else os.lstat(path)
+    if not stat.S_ISREG(info.st_mode):
+        raise ValueError("expected a regular file")
+    # Refuse a replacement link or pipe before it can redirect or block a read.
+    flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_NOCTTY
+    expected = _identity(info)
+    with os.fdopen(os.open(path, flags), "rb", buffering=buffering) as stream:
+        if _identity(os.fstat(stream.fileno())) != expected:
+            raise ValueError("file changed before verification")
+        yield stream
+        if _identity(os.lstat(path)) != expected:
+            raise ValueError("file changed during verification")
+
+
+def _hash(path: str, info: os.stat_result, buffer: memoryview) -> str:
+    digest = hashlib.sha256()
+    remaining = info.st_size
+    with regular_file(path, info, buffering=0) as stream:
+        while remaining:
+            size = stream.readinto(buffer)
+            if not size or size > remaining:
+                raise ValueError("file size changed during verification")
+            digest.update(buffer[:size])
+            remaining -= size
+    return digest.hexdigest()
 
 
 def fingerprint(root: Path, *, internal_links: bool = False) -> str:
@@ -15,35 +54,38 @@ def fingerprint(root: Path, *, internal_links: bool = False) -> str:
     """
     digest = hashlib.sha256()
     owner = os.geteuid()
+    encode = json.JSONEncoder(separators=(",", ":")).encode
+    # Allocate one window per verification, not one per header or source file.
+    window = memoryview(bytearray(256 * 1024))
 
-    def visit(path: Path) -> None:
-        info = path.lstat()
+    def visit(path: str, relative: str, info: os.stat_result) -> None:
         mode = info.st_mode
         if info.st_uid != owner:
             raise ValueError("unexpected owner or unsafe release permissions")
-        if internal_links and path != root and stat.S_ISLNK(mode):
-            target = path.readlink()
-            if target.is_absolute() or not path.resolve(strict=True).is_relative_to(root.resolve()):
+        if internal_links and relative and stat.S_ISLNK(mode):
+            link = Path(path)
+            target = link.readlink()
+            if target.is_absolute() or not link.resolve(strict=True).is_relative_to(root.resolve()):
                 raise ValueError("external tool link")
-            record = [path.relative_to(root).as_posix(), "link", str(target)]
-            digest.update(json.dumps(record, separators=(",", ":")).encode())
+            digest.update(encode([relative, "link", str(target)]).encode())
             return
         if mode & 0o7022:
             raise ValueError("unexpected owner or unsafe release permissions")
         directory = stat.S_ISDIR(mode)
         if directory:
             content = None
-        elif stat.S_ISREG(mode) and info.st_nlink == 1 and path != root:
-            with path.open("rb") as stream:
-                content = hashlib.file_digest(stream, "sha256").hexdigest()
+        elif stat.S_ISREG(mode) and info.st_nlink == 1 and relative:
+            content = _hash(path, info, window)
         else:
             raise ValueError("unexpected release file type or link")
-        if path != root:
-            record = [path.relative_to(root).as_posix(), stat.S_IMODE(mode), content]
-            digest.update(json.dumps(record, separators=(",", ":")).encode())
+        if relative:
+            digest.update(encode([relative, stat.S_IMODE(mode), content]).encode())
         if directory:
-            for child in sorted(path.iterdir()):
-                visit(child)
+            with os.scandir(path) as entries:
+                children = sorted(entries, key=lambda e: e.name)
+            prefix = relative + "/" if relative else ""
+            for child in children:
+                visit(child.path, prefix + child.name, child.stat(follow_symlinks=False))
 
-    visit(root)
+    visit(os.fspath(root), "", root.lstat())
     return digest.hexdigest()

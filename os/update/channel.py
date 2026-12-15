@@ -51,6 +51,11 @@ def begin() -> None:
     report("Checking", "Checking the signed stable channel on GitHub.")
 
 
-def fetch(directory: Path, trust: Path = artifact.TRUST) -> dict:
+def fetch(directory: Path, trust: Path = artifact.TRUST, *, manual=False) -> dict:
     """Resolve the moving latest tag only once per check."""
-    return artifact.fetch_signed(f"{artifact.RELEASES_URL}/latest/download", directory, trust)
+    # A previous poll can leave a cached redirect to a previous release.
+    # Group manual requests across machines without accepting any client input.
+    window = int(time.time()) // COOLDOWN if manual else None
+    return artifact.fetch_signed(
+        f"{artifact.RELEASES_URL}/latest/download", directory, trust, check_window=window
+    )

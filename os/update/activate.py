@@ -221,6 +221,12 @@ def apply(*, initial: bool = False) -> None:
                 clear(TRANSACTION)
                 report("Waiting for idle", "Work resumed during the final check.")
                 return
+            report(
+                "Activating",
+                "Switching CI files and checking the console."
+                if kind == "worker"
+                else "Applying runtime changes and checking enabled services.",
+            )
             service("stop", WORKER)
             if kind == "runtime":
                 service("stop", T3)

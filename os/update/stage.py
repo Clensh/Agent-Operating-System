@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import shutil
+import stat
 import subprocess
 import tempfile
 import time
@@ -43,32 +44,45 @@ def components(root: Path, prepare: bool) -> None:
     subprocess.run(argv, check=True, timeout=1700)
 
 
-def equal_files(a: Path, b: Path) -> bool:
-    if not b.exists():
+def equal_files(a: Path, b: Path, *, defer: Path | None = None) -> bool:
+    """Compare modes and contents. Only defer an existing ordinary directory."""
+    try:
+        mode = a.lstat().st_mode
+        if mode != b.lstat().st_mode:
+            return False
+    except FileNotFoundError:
         return False
-    if a.is_file():
-        return b.is_file() and a.read_bytes() == b.read_bytes()
-    if not b.is_dir():
+    if stat.S_ISREG(mode):
+        return a.read_bytes() == b.read_bytes()
+    if not stat.S_ISDIR(mode):
         return False
-    return {p.name for p in a.iterdir()} == {p.name for p in b.iterdir()} and all(
-        equal_files(p, b / p.name) for p in a.iterdir()
+    if a == defer:
+        return True
+    children = list(a.iterdir())
+    return {p.name for p in children} == {p.name for p in b.iterdir()} and all(
+        equal_files(p, b / p.name, defer=defer) for p in children
     )
 
 
 def kind(root: Path, active: Path = CURRENT) -> str:
+    # CI commands resolve their SDK relative to the running executable.
+    # Reload both together. T3 and the system installer never load this tree.
+    sdk = root / "os/runtime/ci"
     if (
         not active.exists()
-        or not equal_files(root / "os", active / "os")
+        or not equal_files(root / "os", active / "os", defer=sdk)
         or toolchain.needs_provisioning(root)
     ):
         return "runtime"
-    if not equal_files(root / "bin/aos-worker", active / "bin/aos-worker"):
+    if not equal_files(root / "bin/aos-worker", active / "bin/aos-worker") or (
+        sdk.is_dir() and not equal_files(sdk, active / "os/runtime/ci")
+    ):
         return "worker"
     return "live"
 
 
-def stage(directory: Path, *, remote: bool = False) -> dict | None:
-    meta = channel.fetch(directory) if remote else artifact.verify(directory)
+def stage(directory: Path, *, remote: bool = False, manual: bool = False) -> dict | None:
+    meta = channel.fetch(directory, manual=manual) if remote else artifact.verify(directory)
     ledger = load(LEDGER)
     if not artifact.newer(meta, ledger):
         if (DATA / f"failed-{meta['sequence']}").exists():
