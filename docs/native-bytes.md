@@ -217,7 +217,7 @@ printf '\000\000\000\003A\000B' | aos ci reduce sum,count=0,first-out=32..126 1 
 
 ## Check the benefit
 
-Start with [the batch measurements](benchmarks/0.9.10.md) for the time spent inside each test and the total cost of each job. Several full scans of large buffers benefited most. On short inputs or when a match is usually near the edge, try individual calls or the original method first.
+For a stream, compare [whole and fragmented writes](benchmarks/0.9.11.md#large-frames-over-a-pipe). Large individual writes worked best on the two-vCPU test host. For checks inside a program, start with [the batch measurements](benchmarks/0.9.10.md) for the time spent inside each test and the total cost of each job. Several full scans of large buffers benefited most. On short inputs or when a match is usually near the edge, try individual calls or the original method first.
 
 Compare [byte searches](benchmarks/0.9.9.md#inside-javascript-and-typescript-tests) and [reductions](benchmarks/0.9.7.md) for JavaScript, TypeScript and ten other languages. The trials also checked outputs from 17 programs over a pipe.
 

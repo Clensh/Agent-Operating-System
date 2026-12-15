@@ -2,6 +2,10 @@
 
 Agent OS runs on Ubuntu 24.04 LTS. The useful comparison is how quickly a specific job finishes on the same machine. Agent OS can schedule independent work, shorten a dependency chain's idle time, share file reads and move a build into review time. It cannot change a provider's response time or the CPU's peak throughput.
 
+## Agent OS 0.9.11 independent steps and streams
+
+With two vCPUs, a Go timer and Python CSV job took **1,016 ms** after the scheduler started returning unused suite slots. The original graph took 1,263 ms. Overlapping work often increased CPU time and the time inside individual tests. The warm project build finished first in 12 of 20 pairs. For large frames sent to `aos ci reduce` in whole writes, the median time per batch fell from 12.58 to 7.48 ms. See [the results, costs and controls](benchmarks/0.9.11.md).
+
 ## Agent OS 0.9.10 repeated checks
 
 When a test needs several byte calculations on the same input, [group them in one call](native-bytes.md#several-checks-on-one-buffer). A 144-test JavaScript, TypeScript and Python job with 96 alternating calls per test took **1,260 ms on one CPU and 851 ms on two**. With the earlier native adapter it took 2,237 and 1,384 ms respectively. The batch saved CPU in all 24 pairs. With just one input per test, there was little difference in total time. See [measurements by test and language](benchmarks/0.9.10.md).
