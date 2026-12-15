@@ -74,6 +74,8 @@ Leave this option out for crash recovery, power loss, storage benchmarks, cross-
 
 Run `scripts/benchmark-tests /path/to/aos --trials 20 --commits 256` for an alternating SQLite comparison. Each trial commits transfers with full synchronization, exercises rollback, reopens the database, checks integrity and compares every row. The report separates loop time from whole-command latency and records the backend that actually ran.
 
+For a breakdown of time spent inside tests, running the whole suite and verifying a checkout, see the [execution measurements](benchmarks/0.9.1.md).
+
 ### How timing estimates help
 
 Long downstream chains go first. `estimate_ms` takes precedence over observed times. Without either, the scheduler starts with 100 ms. After a successful full run, it can reuse smoothed timings on the same checkout and manifest. Up to 256 small records contain a key, costs in declaration order and the indices of groups that spent most of their time waiting. A collision, invalid record or full cache only loses a hint. Timings never skip a test or certify a result.

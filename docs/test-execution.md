@@ -11,7 +11,7 @@ Start with `aos ci run` in a trusted checkout. Find the longest step and compare
 | A single CPU-bound function | Profile the function, choose a better algorithm or optimize the hot dependency | Measure CPU time for that named test and the extra build cost. |
 | A large compile before the first assertion | Capture test binaries once in discovery, or [prepare a build](ci.md) | Report the build and execution intervals separately. |
 
-For measured examples, see the [0.9.0 workload comparisons](benchmarks/0.9.0.md). They include the cases where scheduling helped the batch but increased time inside an individual check.
+See the [210-test breakdown](benchmarks/0.9.1.md) for time inside tests, CPU cost and cases where the batch finished sooner but individual checks took longer. The [0.9.0 measurements](benchmarks/0.9.0.md) include cross-language comparisons and fractional CPU quotas.
 
 ## Independent groups in any language
 
@@ -134,6 +134,8 @@ With two or more readers on Linux, the worker makes one new file with mode `0400
 Choose private writable copies for database journals, lock files or any test that might modify the input or its directory. A detected write, permission change, file replacement, sidecar or loss of monitoring during a shared run fails the suite, blocks dependents and prevents a successful result even if the file was restored. The check assumes trusted programs running as the same user. It cannot isolate malicious code or detect every filesystem operation. Do not rely on it for remote filesystems, memory-mapped writes or background processes that outlive the test.
 
 Sharing is optional. A single group, a host without Linux watches or a failed watch setup gets private `0400` files. No tests run twice. In a result, `suite.fixture.read_only` means all consumers requested read access. `suite.fixture.shared` tells you if readers actually used one file. Setup time includes the initial copy for sharing. Both `copies` and `sum_copy_us` include that copy even if it had to be discarded before dispatch. Compare total wall and CPU time including setup. Small files and files that mostly contain holes may see little benefit.
+
+A parser can read a shared file and still change a private buffer. The [in-memory examples](test-inputs.md) show how to isolate each test and avoid copying a large input for a small edit.
 
 ### Combine readers and writers
 

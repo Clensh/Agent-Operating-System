@@ -2,6 +2,12 @@
 
 Agent OS runs on Ubuntu 24.04 LTS. The useful comparison is how quickly a specific job finishes on the same machine. Agent OS can schedule independent work, shorten a dependency chain's idle time, share file reads and move a build into review time. It cannot change a provider's response time or the CPU's peak throughput.
 
+## Agent OS 0.9.1 execution, output and Git
+
+On two vCPUs the same **210 checks took 4.33 s as sequential binaries, 3.24 s in a fixed pool and 2.24 s with adaptive scheduling and private RAM**. The private RAM run used 17% less CPU than the sequential run. Changing only the runner from 0.9.0 to 0.9.1 made a small difference in either direction.
+
+On one vCPU a checked byte assertion ran about 15× faster and its integration test about 2× faster. For sustained large writes, the time inside the producing program fell 37.5% in aggregate. The seven-command mix was flat. The [full comparison](benchmarks/0.9.1.md) includes the [individual tests](benchmarks/0.9.1-cases.csv), [ordinary commands](benchmarks/0.9.1-commands.csv), [Git checks](benchmarks/0.9.1-git.csv) and [input strategies](test-inputs.md).
+
 ## Agent OS 0.9.0 execution and CPU limits
 
 On the same two vCPUs, 208 tests finished in **4.16 s as sequential binaries, 3.19 s in a fixed pool, 2.74 s with adaptive scheduling and 2.28 s with adaptive scheduling plus private RAM**. The project already used the latter configuration on 0.8.1 and the two releases were close. With temporary storage held on RAM, adaptive scheduling cut the fixed pool’s 2.30 s to 2.06 s.
