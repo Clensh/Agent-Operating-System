@@ -86,6 +86,12 @@ if (c.CURRENT / "os/runtime/sdk_bundle.py").exists():
     print(f"Verified {len(versions)} Ubuntu development packages and daily package timers.")
     pinned=providers.prepare(c.CURRENT / "os/providers.json",Path("/"),offline=True)
     print(f"Verified the installed files for {len(pinned)} pinned components.")
+sdk=c.CURRENT.resolve() / "os/runtime/ci"
+if sdk.is_dir():
+    info=json.loads(c.run_agent("/usr/local/bin/aos","ci","sdk"))
+    if info.get("abi")!=1 or info.get("include")!=str(sdk):
+        sys.exit("Inconsistent test SDK")
+    print("Verified the installed test SDK paths.")
 summary=json.loads(c.run_agent("/usr/local/bin/aos","activity"))
 for label,count in summary.items():
     print(label,count)

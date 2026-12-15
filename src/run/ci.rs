@@ -12,6 +12,7 @@ mod priority;
 pub(crate) mod progress;
 mod records;
 mod scratch;
+mod sdk;
 mod select;
 mod suite;
 mod summary;
@@ -229,7 +230,10 @@ pub fn terminal(args: &[String]) -> Result<()> {
     let paths = Paths::from_env();
     let (action, options) = args
         .split_first()
-        .context("expected aos ci init, plan, prime or run")?;
+        .context("expected aos ci init, plan, prime, run or sdk")?;
+    if action == "sdk" {
+        return sdk::show(options);
+    }
     if action == "init" {
         ensure!(paths.mode().ci && !paths.draining(), "CI unavailable");
         println!("{}", init::init(&root, options)?);
@@ -280,7 +284,7 @@ pub fn terminal(args: &[String]) -> Result<()> {
             }
             ensure!(value["ok"] == true, "CI failed");
         }
-        _ => bail!("expected aos ci init, plan, prime or run"),
+        _ => bail!("expected aos ci init, plan, prime, run or sdk"),
     }
     Ok(())
 }

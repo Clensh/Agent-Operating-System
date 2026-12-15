@@ -73,9 +73,17 @@ pub(crate) fn summary(page: &Value) -> String {
             if let Some(n) = suite["reported_tests"].as_u64() {
                 let _ = write!(log, "  {n} tests reported");
             }
+            let checks = get(suite, "stdout_checks");
+            if checks > 0 {
+                let suffix = if checks == 1 { "" } else { "s" };
+                let _ = write!(log, "  {checks} output check{suffix}");
+            }
             let slow = &suite["slowest"];
             if let Some(name) = suite["first_failure"].as_str() {
                 let _ = write!(log, "  first failure {name}");
+                if let Some(byte) = suite["first_difference"].as_u64() {
+                    let _ = write!(log, "  output differs at byte {byte}");
+                }
             } else if let Some(name) = slow["id"].as_str()
                 && count > 1
             {

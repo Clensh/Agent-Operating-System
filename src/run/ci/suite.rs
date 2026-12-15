@@ -72,7 +72,10 @@ impl Execution<'_, '_> {
         })
         .await?;
         let cases: Vec<Case> = serde_json::from_str(&data).context("invalid test group list")?;
-        suite.validate_cases(self.dir, &cases)?;
+        let scratch = self.runner.pipeline.recipes[self.index]
+            .scratch_mib
+            .unwrap_or(0);
+        suite.validate_cases(self.dir, &cases, scratch)?;
         Ok(Cow::Owned(cases))
     }
 
@@ -96,16 +99,16 @@ impl Execution<'_, '_> {
             .map(|ms| Instant::now() + Duration::from_millis(ms))
             .unwrap_or(self.deadline)
             .min(self.deadline);
-        let file = if let Some(seed) = seed {
+        let (file, check) = if let Some(seed) = seed {
             seed.for_case(case, deadline).await?
         } else {
-            None
+            (None, execute::Check::Runner(case.runner))
         };
         let step = &self.runner.pipeline.plan.steps[self.index].id;
         let label = format!("{step}/{}", case.id);
         execute::run_commands(
             commands,
-            case.runner,
+            check,
             &dir,
             deadline,
             1,
@@ -289,7 +292,7 @@ impl Execution<'_, '_> {
                     cases.len() - ready.len() - active.len(),
                     results.passed,
                     results.reported,
-                    results.first_failure.map(|i| cases[i].id.as_str()),
+                    results.failure(cases),
                 );
             }
         }

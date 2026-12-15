@@ -57,7 +57,9 @@ function groupSummary(step,elapsed) {
   if (!data) return '';
   const count=Number.isInteger(data.reported_tests)?`${data.reported_tests} tests`:'';
   const timing=ms=>elapsed({elapsed_ms:ms});
-  const failure=data.first_failure && `First failure ${data.first_failure}`;
+  const offset=Number.isSafeInteger(data.first_difference) && data.first_difference>0
+    ? ` · output differs at byte ${data.first_difference}` : '';
+  const failure=data.first_failure && `First failure ${data.first_failure}${offset}`;
   if (step.state==='running') {
     const failures=data.finished-data.passed;
     return [failure,`${data.finished}/${data.groups} groups`,failures?`${failures} failed`:count]
@@ -74,7 +76,8 @@ function groupSummary(step,elapsed) {
   return [
     failure,
     step.state==='failed' && `${data.passed}/${data.groups} groups passed`,
-    count,Number.isFinite(fixture?.setup_ms) && `${timing(fixture.setup_ms)} ${kind}`,
+    count,data.stdout_checks>0 && `${data.stdout_checks} output check${data.stdout_checks===1?'':'s'}`,
+    Number.isFinite(fixture?.setup_ms) && `${timing(fixture.setup_ms)} ${kind}`,
     Number.isFinite(data.execution_ms) && `${timing(data.execution_ms)} execution`,!failure && detail
   ].filter(Boolean).join(' · ');
 }

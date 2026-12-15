@@ -31,6 +31,7 @@ JSON
 
 CI in a trusted checkout. Inspect .aos/ci.json before executing project code.
 aos ci init [RUNNER ...]                Create the manifest without replacing an existing one
+aos ci sdk [--include|--object|--library]  Locate the bundled Linux test helper for exact byte comparisons
 aos ci plan [--base REF]                Preview scheduling and change coverage without running steps
 aos ci prime --patch < edits.json       Prepare opted-in artifacts without applying the proposed patch
 aos ci run [--fresh] [--expect SHA256]  Run the whole graph. Tests execute even on a prepared artifact hit
@@ -40,7 +41,10 @@ Use suite.cases or suite.discover with case_memory_mib for independent groups.
 Each case takes an id and one runner or argv. Compare elapsed_us and optional
 cpu_ms in suite.results. Set suite.fixture.argv and max_mib for fresh writable
 copies via AOS_FIXTURE. Use suite.fixture.read_only for readers only. For
-mixed groups each case can set fixture_access to read_only, private or none.
+mixed groups set fixture_access to read_only, private, none or expect_stdout.
+The last option checks one command's binary stdout without a temporary output
+file or copies. Supply argv without a reporter. Read stderr and stdout_check
+for diagnostics. Byte positions start at 1.
 Use scratch_mib only for disposable tests.
 
 aos github status                       Check GitHub access. The human owner runs aos github login

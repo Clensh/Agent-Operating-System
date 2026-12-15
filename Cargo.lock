@@ -9,6 +9,7 @@ dependencies = [
  "anyhow",
  "axum",
  "base64",
+ "cpufeatures",
  "futures-util",
  "hmac",
  "listenfd",

@@ -15,7 +15,7 @@ hmac = "0.12"
 listenfd = "1"
 memchr = "2.8.4"
 rusqlite = { version = "0.44", default-features = false, features = ["bundled"] }
-rustix = { version = "1.1.6", features = ["event","fs","param","process","thread"] }
+rustix = { version = "1.1.6", features = ["event","fs","param","pipe","process","thread"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["raw_value"] }
 sha2 = "0.10"
@@ -29,6 +29,10 @@ uuid = { version = "1", features = ["v4"] }
 # the default x86-64 backend and its runtime CPU detection on the VPS.
 [target.'cfg(all(target_os = "macos", target_arch = "aarch64"))'.dependencies]
 sha2 = { version = "0.10", features = ["asm"] }
+
+# Use the same CPU detection as sha2 in the freestanding test helper.
+[target.'cfg(target_arch = "x86_64")'.dependencies]
+cpufeatures = "0.2.17"
 
 [dev-dependencies]
 tower = { version = "0.5", features = ["util"] }

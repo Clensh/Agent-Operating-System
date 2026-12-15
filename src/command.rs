@@ -1,5 +1,8 @@
 //! Shared execution boundary for finite terminal steps and durable checks.
+mod bytes;
 mod capture;
+mod compare;
+pub(crate) use compare::Expected;
 mod usage;
 use anyhow::{Context, Result, ensure};
 use capture::{Format, collect};
@@ -19,6 +22,8 @@ pub(crate) struct Output {
     pub(crate) code: Option<i32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub cpu_ms: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stdout_check: Option<compare::Comparison>,
     pub reason: String,
     pub stdout: String,
     pub stderr: String,
@@ -40,7 +45,7 @@ pub(crate) async fn step(
     limit: Duration,
     cancel: impl Future<Output = ()>,
 ) -> Result<Output> {
-    execute(command, root, limit, cancel, |_| {}, Format::Log, false).await
+    execute(command, root, limit, cancel, |_| {}, Route::Direct).await
 }
 
 pub(crate) async fn discover(
@@ -55,8 +60,7 @@ pub(crate) async fn discover(
         limit,
         std::future::pending(),
         observe,
-        Format::Discovery,
-        false,
+        Route::Discovery,
     )
     .await?;
     ensure!(
@@ -76,10 +80,24 @@ pub(crate) async fn step_observed(
     command: Command,
     root: &Path,
     limit: Duration,
-    cancel: impl Future<Output = ()>,
+    expected: Option<Expected>,
     observe: impl Fn(&[u8]),
 ) -> Result<Output> {
-    execute(command, root, limit, cancel, observe, Format::Log, true).await
+    execute(
+        command,
+        root,
+        limit,
+        std::future::pending(),
+        observe,
+        Route::Step(expected),
+    )
+    .await
+}
+
+enum Route {
+    Direct,
+    Discovery,
+    Step(Option<Expected>),
 }
 
 async fn execute(
@@ -88,9 +106,14 @@ async fn execute(
     limit: Duration,
     cancel: impl Future<Output = ()>,
     observe: impl Fn(&[u8]),
-    format: Format,
-    measure: bool,
+    route: Route,
 ) -> Result<Output> {
+    let (format, measure, expected) = match route {
+        Route::Direct => (Format::Log, false, None),
+        Route::Discovery => (Format::Discovery, false, None),
+        Route::Step(expected) => (Format::Log, true, expected),
+    };
+    let comparing = expected.is_some();
     let start = Instant::now();
     let mut child = command
         .current_dir(root)
@@ -105,11 +128,20 @@ async fn execute(
         Group(Pid::from_raw(child.id().context("missing pid")? as i32).context("invalid pid")?);
     // Own the readers inside this future. Dropping a cancelled check closes
     // both pipes, even if a descendant has moved into another process group.
+    let stdout = child.stdout.take().unwrap();
+    let output = async {
+        if let Some(expected) = expected {
+            let comparison = expected.check(stdout).await?;
+            return std::io::Result::Ok((String::new(), false, Some(comparison)));
+        }
+        let (log, clipped) = collect(stdout, &observe, format).await?;
+        Ok((log, clipped, None))
+    };
     let mut logs = Box::pin(futures_util::future::join(
-        collect(child.stdout.take().unwrap(), &observe, format),
+        output,
         collect(child.stderr.take().unwrap(), &observe, Format::Log),
     ));
-    let ((ok, code, reason, cpu_ms), read) = {
+    let ((mut ok, code, mut reason, cpu_ms), read) = {
         let finish = async {
             tokio::select! {
                 result=usage::wait(&mut child, measure) => {
@@ -132,15 +164,27 @@ async fn execute(
         Some(read) => Some(read),
         None => time::timeout(Duration::from_millis(500), logs).await.ok(),
     };
-    let ((stdout, a), (stderr, b)) = match read {
+    let ((stdout, a, stdout_check), (stderr, b)) = match read {
         Some((a, b)) => (a?, b?),
         None => (
-            ("Log pipes remained open".into(), true),
+            ("Log pipes remained open".into(), true, None),
             (String::new(), true),
         ),
     };
+    if comparing && ok {
+        if let Some(check) = &stdout_check {
+            if let Some(byte) = check.first_difference {
+                ok = false;
+                reason = format!("stdout differs from fixture at byte {byte}");
+            }
+        } else {
+            ok = false;
+            reason = "stdout comparison incomplete".into();
+        }
+    }
     Ok(Output {
         ok,
+        stdout_check,
         code,
         cpu_ms,
         reason,

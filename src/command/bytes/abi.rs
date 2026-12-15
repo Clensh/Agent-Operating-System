@@ -1,0 +1,39 @@
+//! A freestanding C ABI for test programs. Never linked into the worker.
+#![no_std]
+
+#[path = "../bytes.rs"]
+mod bytes;
+
+/// Return zero for equality, a one-based mismatch or usize::MAX on bad arguments.
+///
+/// # Safety
+/// Each nonempty, non-null argument of valid length must point to a readable
+/// range of initialized bytes in one allocation. Neither range may be modified
+/// for the duration of this call. The buffers can overlap.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn aos_compare_bytes_v1(
+    expected: *const u8,
+    n: usize,
+    actual: *const u8,
+    m: usize,
+) -> usize {
+    if n > isize::MAX as usize
+        || m > isize::MAX as usize
+        || (expected.is_null() && n != 0)
+        || (actual.is_null() && m != 0)
+    {
+        return usize::MAX;
+    }
+    if n == 0 || m == 0 {
+        return usize::from(n != m);
+    }
+    // SAFETY: Null and oversized buffers were rejected above. The caller
+    // provides the validity and lifetime guarantees for both shared slices.
+    let (a, b) = unsafe {
+        (
+            core::slice::from_raw_parts(expected, n),
+            core::slice::from_raw_parts(actual, m),
+        )
+    };
+    bytes::difference(a, b).map_or(0, |i| i + 1)
+}

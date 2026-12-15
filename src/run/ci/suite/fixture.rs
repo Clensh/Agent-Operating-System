@@ -9,6 +9,7 @@ use super::{
     spec::{Access, Case, Fixture},
 };
 use crate::{
+    command::Expected,
     project::files,
     run::ci::cache::{self, Cache},
 };
@@ -35,6 +36,7 @@ pub(super) struct Seed<'a> {
     guard: Option<shared::Guard>,
     readers: usize,
     writers: usize,
+    checks: usize,
     work: Cache,
     scratch_copies: Option<usize>,
     bytes: u64,
@@ -82,7 +84,7 @@ impl<'a> Seed<'a> {
         let label = format!("{step}/fixture");
         let out = execute::run_commands(
             vec![program(&spec.argv)],
-            None,
+            execute::Check::Runner(None),
             task.dir,
             task.deadline,
             task.threads,
@@ -118,20 +120,21 @@ impl<'a> Seed<'a> {
         // Consumers can only be given a fresh copy. The unlinked seed stays
         // open read-only until the last in-flight copy has completed.
         fs::remove_file(path)?;
-        let (readers, writers) = spec.counts(cases);
+        let (readers, writers, checks) = spec.counts(cases);
         let mut seed = Self {
             work,
             scratch_copies,
             spec,
             readers,
             writers,
+            checks,
             #[cfg(target_os = "linux")]
             guard: None,
             source: Arc::new(SeedFile::new(
                 source,
                 bytes,
                 memory.is_some() && readers + writers > 1,
-            )),
+            )?),
             bytes,
             skipped_bytes: Cell::new(0),
             setup: Duration::ZERO,
@@ -153,7 +156,7 @@ impl<'a> Seed<'a> {
                 pinned,
                 bytes,
                 memory.is_some() && writers > 1,
-            ));
+            )?);
             seed.guard = Some(guard);
         }
         seed.setup = start.elapsed();
@@ -173,7 +176,7 @@ impl<'a> Seed<'a> {
         match self.spec.access(case) {
             Access::ReadOnly => !self.shared(),
             Access::Private => true,
-            Access::None => false,
+            Access::None | Access::ExpectStdout => false,
         }
     }
 
@@ -199,23 +202,32 @@ impl<'a> Seed<'a> {
         Ok(())
     }
 
-    pub async fn for_case(&self, case: &Case, deadline: Instant) -> Result<Option<Input>> {
+    pub async fn for_case(
+        &self,
+        case: &Case,
+        deadline: Instant,
+    ) -> Result<(Option<Input>, execute::Check)> {
         let access = self.spec.access(case);
+        let runner = execute::Check::Runner(case.runner);
         if access == Access::None {
-            return Ok(None);
+            return Ok((None, runner));
         }
         self.check()?;
+        if access == Access::ExpectStdout {
+            let expected = Expected::new(self.source.file.clone(), self.bytes);
+            return Ok((None, execute::Check::Stdout(expected)));
+        }
         #[cfg(target_os = "linux")]
         if access == Access::ReadOnly
             && let Some(guard) = &self.guard
         {
-            return Ok(Some(guard.input.clone()));
+            return Ok((Some(guard.input.clone()), runner));
         }
         let input = self.copy(access == Access::ReadOnly, deadline).await?;
         // A reader could have modified the backing file while the copy
         // was in flight. Never start a writer with that copy.
         self.check()?;
-        Ok(Some(input))
+        Ok((Some(input), runner))
     }
 
     async fn copy(&self, read_only: bool, deadline: Instant) -> Result<Input> {
@@ -237,6 +249,7 @@ impl<'a> Seed<'a> {
             dest.set_permissions(fs::Permissions::from_mode(mode))?;
             let cloned = !memory && cache::reflink(&source.file, &dest);
             let skipped = if cloned {
+                source.check()?;
                 0
             } else {
                 source.copy_to(&dest, deadline)?
@@ -244,9 +257,17 @@ impl<'a> Seed<'a> {
             ensure!(dest.metadata()?.len() == bytes, "incomplete fixture copy");
             Ok((file, cloned, skipped))
         });
-        let (file, cloned, skipped) = tokio::time::timeout_at(deadline.into(), copy)
-            .await
-            .context("fixture copy timed out")???;
+        // A timeout cannot stop a blocking syscall. Retain the reserved
+        // RAM slot until the bounded copy loop has actually dropped its file.
+        let (file, cloned, skipped) = if memory {
+            let result = copy.await??;
+            ensure!(Instant::now() < deadline, "fixture copy timed out");
+            result
+        } else {
+            tokio::time::timeout_at(deadline.into(), copy)
+                .await
+                .context("fixture copy timed out")???
+        };
         self.skipped_bytes.set(self.skipped_bytes.get() + skipped);
         self.forks.set(self.forks.get() + 1);
         self.cloned.set(self.cloned.get() + u64::from(cloned));
@@ -255,9 +276,10 @@ impl<'a> Seed<'a> {
     }
 
     pub fn finish(self) -> Result<Value> {
+        self.source.check()?;
         let report = json!({"setup_ms":self.setup.as_millis(),"bytes":self.bytes,
                "read_only":self.writers==0 && self.readers>0,"shared":self.shared(),
-               "writers":self.writers,"readers":self.readers,
+               "writers":self.writers,"readers":self.readers,"stdout_checks":self.checks,
                "hole_bytes":self.skipped_bytes.get(),
                "copies":self.forks.get(),"reflinks":self.cloned.get(),
                "scratch":self.scratch_copies.is_some(),

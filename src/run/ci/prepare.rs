@@ -11,7 +11,7 @@ use crate::{
 };
 use anyhow::{Context, Result, ensure};
 use serde_json::{Value, json};
-use std::{ffi::OsString, future::pending, path::Path, time::Instant};
+use std::{ffi::OsString, path::Path, time::Instant};
 
 pub(super) fn select(pipeline: &mut Pipeline, overlay: &Overlay) -> Result<()> {
     ensure!(
@@ -120,7 +120,7 @@ impl Builds {
         let remaining = deadline
             .checked_duration_since(Instant::now())
             .context("build deadline reached")?;
-        let result = command::step_observed(cmd, root, remaining, pending(), observe).await?;
+        let result = command::step_observed(cmd, root, remaining, None, observe).await?;
         let mut page = json!(result);
         page.as_object_mut().unwrap().remove("elapsed_ms");
         if !result.ok {

@@ -16,6 +16,7 @@ for bin in aos aos-worker aosd; do
 done
 git archive --format=tar HEAD -- os/runtime os/native os/update os/trust \
     os/host/create-volume os/host/volume.mount os/providers.json web | tar -xf - -C "$dest"
+./scripts/build-bytes "$dest/os/runtime/ci"
 chmod -R u+rwX,go+rX,go-w "$dest"
 git rev-parse HEAD >.build/release.commit
 du -sh "$dest"

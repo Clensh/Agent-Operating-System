@@ -152,6 +152,20 @@ def check(home, binary):
             if sys.platform == "linux" and "ms fixture · shared reads, private writes" not in report:
                 raise RuntimeError("the Mac client did not distinguish private writers")
             suite["cases"].pop()
+            suite["cases"].append({
+                "id": "export", "argv": ["printf", "ready\n"],
+                "fixture_access": "expect_stdout",
+            })
+            file.write_text(json.dumps(config))
+            if " · 1 output check" not in run(None):
+                raise RuntimeError("unreported output check")
+            suite["cases"][-1]["argv"][-1] = "real-data\n"
+            file.write_text(json.dumps(config))
+            report = run(None, "did not verify")
+            if ("failed   tests/export" not in report or "output differs at byte 4" not in report
+                    or "real-data" in report):
+                raise RuntimeError("bad output diagnostic")
+            suite["cases"].pop()
             for case in suite["cases"]:
                 case.pop("fixture_access")
             del suite["fixture"]

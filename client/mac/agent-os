@@ -110,7 +110,9 @@ def report_steps(steps, previous):
         if (state in ("running", "failed") and isinstance(failed, str)
                 and re.fullmatch(r"[A-Za-z0-9._-]{1,48}", failed)
                 and (name, "failure") not in previous):
-            print(f"failed   {name}/{failed}", flush=True)
+            byte = suite.get("first_difference")
+            detail = f" · output differs at byte {byte}" if type(byte) is int and byte > 0 else ""
+            print(f"failed   {name}/{failed}{detail}", flush=True)
             previous[name, "failure"] = True
         if previous.get(name) == state:
             continue
@@ -129,6 +131,9 @@ def report_steps(steps, previous):
                 else:
                     kind = "fixture · shared reads, private writes" if shared else "fixture"
                 metrics += f" · {fixture['setup_ms']} ms {kind}"
+            checks = suite.get("stdout_checks")
+            if type(checks) is int and checks > 0:
+                metrics += f" · {checks} output check{'s' if checks != 1 else ''}"
             slow = suite.get("slowest") or {}
             if (not failed and suite.get("groups", 0) > 1
                     and re.fullmatch(r"[A-Za-z0-9._-]{1,48}", slow.get("id", ""))

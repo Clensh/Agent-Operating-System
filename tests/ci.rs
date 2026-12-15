@@ -7,6 +7,8 @@ use support::git;
 #[path = "support/ci.rs"]
 mod ci;
 use ci::{invoke, write};
+#[path = "support/ci_sdk.rs"]
+mod ci_sdk;
 
 #[test]
 fn validate_the_whole_dag_before_work_and_do_not_execute_during_preview() {

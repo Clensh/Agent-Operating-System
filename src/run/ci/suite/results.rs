@@ -33,7 +33,8 @@ pub(super) struct Outcomes {
     pub waits: Vec<usize>,
     pub passed: usize,
     pub reported: Option<u64>,
-    pub first_failure: Option<usize>,
+    first_failure: Option<(usize, Option<u64>)>,
+    stdout_checks: u64,
     ok_log: String,
     bad_log: String,
     clipped: bool,
@@ -59,6 +60,7 @@ impl Outcomes {
             passed: 0,
             reported: None,
             first_failure: None,
+            stdout_checks: 0,
             ok_log: String::new(),
             bad_log: String::new(),
             clipped: false,
@@ -74,8 +76,19 @@ impl Outcomes {
         result: Result<Output>,
     ) -> bool {
         let cpu = result.as_ref().ok().and_then(|out| out.cpu_ms);
+        let mut row = json!({"id":case.id,"elapsed_us":elapsed.as_micros()});
+        let mut difference = None;
         let (mut ok, mut reason, stdout, stderr) = match result {
             Ok(out) => {
+                if let Some(check) = out.stdout_check {
+                    self.stdout_checks += 1;
+                    // Preserve the command failure when it also returned
+                    // partial output. The case retains both diagnostics.
+                    if out.code == Some(0) {
+                        difference = check.first_difference;
+                    }
+                    row["stdout_check"] = json!(check);
+                }
                 self.clipped |= out.clipped;
                 (out.ok, out.reason, out.stdout, out.stderr)
             }
@@ -94,7 +107,7 @@ impl Outcomes {
                     "Test process exited successfully without the requested test summary".into();
             }
         }
-        let mut row = json!({"id":case.id,"ok":ok,"elapsed_us":elapsed.as_micros()});
+        row["ok"] = json!(ok);
         if let Some(ms) = cpu {
             row["cpu_ms"] = json!(ms);
         }
@@ -105,7 +118,7 @@ impl Outcomes {
             self.passed += 1;
             &mut self.ok_log
         } else {
-            self.first_failure.get_or_insert(idx);
+            self.first_failure.get_or_insert((idx, difference));
             row["reason"] = json!(&reason[..reason.floor_char_boundary(240)]);
             &mut self.bad_log
         };
@@ -121,6 +134,11 @@ impl Outcomes {
             self.waits.push(idx);
         }
         waiting
+    }
+
+    pub fn failure<'a>(&self, cases: &'a [Case]) -> Option<(&'a str, Option<u64>)> {
+        self.first_failure
+            .map(|(i, byte)| (cases[i].id.as_str(), byte))
     }
 
     pub fn finish(
@@ -144,6 +162,7 @@ impl Outcomes {
             .filter_map(|row| Some((row["elapsed_us"].as_u64()?, row)))
             .max_by_key(|&(us, _)| us)
             .map(|(_, row)| row);
+        let failure = self.failure(cases);
         let reason = if missed > 0 {
             "Suite deadline reached"
         } else if self.passed != cases.len() {
@@ -158,7 +177,8 @@ impl Outcomes {
             "reason":reason,"stdout":self.ok_log,"stderr":self.bad_log,"clipped":self.clipped,
             "suite":{
                 "groups":cases.len(),"finished":cases.len()-missed,"passed":self.passed,"skipped":missed,
-                "reported_tests":self.reported,"first_failure":self.first_failure.map(|i| &cases[i].id),
+                "reported_tests":self.reported,"first_failure":failure.map(|(name, _)|name),
+                "first_difference":failure.and_then(|(_,byte)| byte),"stdout_checks":self.stdout_checks,
                 "discovery_ms":discovery.as_millis(),"execution_ms":execution.as_millis(),
                 "peak_parallelism":self.peak,"adaptive_increases":increases,"learned":learned,
                 "slowest":slowest,"results":self.results

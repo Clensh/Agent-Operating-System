@@ -7,7 +7,6 @@ use crate::{
 use anyhow::{Context, Result};
 use serde_json::{Value, json};
 use std::{
-    future::pending,
     path::Path,
     time::{Duration, Instant},
 };
@@ -84,7 +83,7 @@ impl Runner<'_> {
         };
         let output = run_commands(
             commands,
-            runner,
+            Check::Runner(runner),
             &dir,
             deadline,
             threads,
@@ -112,17 +111,32 @@ pub(super) fn configure(cmd: &mut Command, threads: usize) {
     Step::thread_env(cmd, threads);
 }
 
+pub(super) enum Check {
+    Runner(Option<Task>),
+    Stdout(command::Expected),
+}
+
 /// Native checks can require multiple commands (configure, build, test).
 /// A case and an ordinary step share their deadlines and result checks.
 pub(super) async fn run_commands(
     commands: Vec<Command>,
-    runner: Option<Task>,
+    check: Check,
     dir: &Path,
     deadline: Instant,
     threads: usize,
     setup: impl Fn(&mut Command),
     observe: impl Fn(&[u8]),
 ) -> Result<command::Output> {
+    let (runner, mut stdout) = match check {
+        Check::Runner(task) => (task, None),
+        Check::Stdout(expected) => {
+            anyhow::ensure!(
+                commands.len() == 1,
+                "stdout comparison requires one command"
+            );
+            (None, Some(expected))
+        }
+    };
     let mut previous: Option<command::Output> = None;
     for mut cmd in commands {
         configure(&mut cmd, threads);
@@ -130,7 +144,8 @@ pub(super) async fn run_commands(
         let remaining = deadline
             .checked_duration_since(Instant::now())
             .context("step deadline reached")?;
-        let mut output = command::step_observed(cmd, dir, remaining, pending(), &observe).await?;
+        let mut output =
+            command::step_observed(cmd, dir, remaining, stdout.take(), &observe).await?;
         if let Some(task) = runner {
             no_tests::validate(task, &mut output);
         }

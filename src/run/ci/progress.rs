@@ -51,6 +51,10 @@ struct SuiteProgress {
     #[serde(skip_serializing_if = "Option::is_none")]
     first_failure: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    first_difference: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    stdout_checks: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     reported_tests: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     execution_ms: Option<u64>,
@@ -175,7 +179,7 @@ impl<'a> Progress<'a> {
         finished: usize,
         passed: usize,
         reported: Option<u64>,
-        first_failure: Option<&str>,
+        failure: Option<(&str, Option<u64>)>,
     ) {
         if let Some(snapshot) = self.latest.borrow_mut().as_mut() {
             let progress = snapshot.steps[index]
@@ -187,8 +191,11 @@ impl<'a> Progress<'a> {
             progress.finished = finished;
             progress.passed = passed;
             progress.reported_tests = reported;
-            if progress.first_failure.is_none() {
-                progress.first_failure = first_failure.map(str::to_owned);
+            if progress.first_failure.is_none()
+                && let Some((id, byte)) = failure
+            {
+                progress.first_failure = Some(id.to_owned());
+                progress.first_difference = byte;
             }
             self.changed.set(true);
         }

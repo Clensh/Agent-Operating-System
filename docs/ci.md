@@ -60,6 +60,8 @@ This example uses built-in runners and a separate tool. Each argument is one arr
 
 Use a [test suite](test-execution.md) to run independent test programs under one step. Choose native runners, trusted commands or a mix of both. The scheduler learns group costs and can overlap waits within its CPU, memory and process budget. Create a fresh database or other input once. Writers receive independent writable copies. In a [mixed suite](test-execution.md#combine-readers-and-writers), groups can declare `fixture_access` to share a monitored input or skip it. Use `suite.fixture.read_only` for a [read-only suite](test-execution.md#let-readers-share-one-file). The guide covers live counters, fixture sizing, reporters and discovery. [Compare execution](test-execution.md#reproduce-the-comparisons) using the project tests, Go standard library, or a database and file workload.
 
+For deterministic command output, [compare binary stdout directly](test-execution.md#check-binary-output-directly). The worker reports the first differing byte without writing a second file or logging the payload. On the workstation `aos ci sdk` locates the [native comparison helper](test-execution.md#call-the-comparison-from-a-test).
+
 ### Disposable test data
 
 A step can request a private working area for temporary files, for example `{"id":"db","argv":["python3","-m","unittest","test_ledger"],"memory_mib":256,"scratch_mib":32}`. This works for native runners and arbitrary commands. The estimate in MiB must be smaller than the step's total memory estimate (128 MiB if omitted). Include every simultaneous test in that estimate.

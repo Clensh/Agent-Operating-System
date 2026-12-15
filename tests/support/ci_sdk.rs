@@ -1,0 +1,56 @@
+use serde_json::{Value, json};
+use std::{fs, os::unix::fs::symlink, path::Path, process::Command};
+
+#[test]
+fn locate_the_exact_installed_test_sdk_from_any_workspace() {
+    let dir = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
+    let prefix = dir
+        .path()
+        .canonicalize()
+        .unwrap()
+        .join("release with spaces");
+    let sdk = prefix.join("os/runtime/ci");
+    let exe = prefix.join("bin/aos");
+    let entry = dir.path().join("aos");
+    fs::create_dir_all(&sdk).unwrap();
+    fs::create_dir_all(exe.parent().unwrap()).unwrap();
+    fs::hard_link(env!("CARGO_BIN_EXE_aos"), &exe).unwrap_or_else(|_| {
+        fs::copy(env!("CARGO_BIN_EXE_aos"), &exe).unwrap();
+    });
+    symlink(&exe, &entry).unwrap();
+    let run = |args: &[&str], ok| {
+        let out = Command::new(&entry)
+            .current_dir(dir.path())
+            .args(["ci", "sdk"])
+            .args(args)
+            .output()
+            .unwrap();
+        assert_eq!(out.status.success(), ok, "{out:?}");
+        String::from_utf8(out.stdout).unwrap().trim_end().to_owned()
+    };
+    let object = sdk.join("aos_bytes.o");
+    let header = sdk.join("aos_bytes.h");
+    let library = sdk.join("libaos_bytes.so.1");
+    for path in [&object, &header, &library] {
+        fs::write(path, "example").unwrap();
+    }
+    assert_eq!(
+        serde_json::from_str::<Value>(&run(&[], true)).unwrap(),
+        json!({"abi":1,"symbol":"aos_compare_bytes_v1","include":sdk,"header":header,
+            "object":object,"library":library})
+    );
+    for (flag, path) in [
+        ("--include", &sdk),
+        ("--library", &library),
+        ("--object", &object),
+    ] {
+        assert_eq!(Path::new(&run(&[flag], true)), path);
+    }
+    for flags in [&["--object", "--library"][..], &["--include=."], &["../"]] {
+        assert!(run(flags, false).is_empty());
+    }
+    fs::remove_file(&library).unwrap();
+    assert!(run(&[], false).is_empty());
+    symlink(&object, library).unwrap();
+    assert!(run(&["--library"], false).is_empty());
+}

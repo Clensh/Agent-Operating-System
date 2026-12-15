@@ -8,11 +8,19 @@ import sys
 import tempfile
 from pathlib import Path
 
+from qa.check_bytes import check as check_bytes
 from qa.programs import FIXTURES
 from qa.worker import isolated_worker
 
 
 def check(home, binary, names):
+    sdk = binary.parent.parent / "os/runtime/ci"
+    if sdk.is_dir():
+        info = json.loads(subprocess.check_output([binary, "ci", "sdk"], timeout=5))
+        assert info["symbol"] == "aos_compare_bytes_v1" and info["abi"] == 1
+        assert info["include"] == str(sdk)
+        check_bytes(sdk)
+        print("Byte comparison ABI passed", flush=True)
     with isolated_worker(home, binary) as env:
         for name in names:
             project = home / "Projects" / name

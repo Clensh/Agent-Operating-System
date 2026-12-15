@@ -91,7 +91,7 @@ An integration suite can build one deterministic file per invocation. Give the f
 }
 ```
 
-The producer must close the database and leave a single regular, nonempty file within `max_mib` (1–256 MiB). A symbolic link, hard link, sidecar or failed producer stops the suite. Checkpoint database journals first. Agent OS opens the file read-only, removes its name and creates an independent inode for each writable copy. Where supported, the filesystem shares unchanged blocks until a write. On a filesystem without reflinks, the worker can locate [sparse regions](https://man7.org/linux/man-pages/man2/lseek.2.html) in a large seed once. It copies data ranges into new files and preserves the logical size and zero-filled holes. For repeated RAM copies of files at least 2 MiB long, an eight-page sample can justify a one-time scan for allocated zero-filled pages. Optimized builds combine every byte of a full page with a bitwise OR. Any nonzero bit keeps the page. A partial page must also be entirely zero to be skipped. With no usable layout the worker copies the whole file. Memory and space reservations always cover the logical size. A new run always creates a new seed, including `--fresh`. The default workspace is under private CI storage outside the checkout. Work directories are removed on normal completion, with stale leased work eligible for later cleanup.
+The producer must exit with every writer closed, including background writers. The worker checks the size and change timestamps again before accepting results. The producer must close the database and leave a single regular, nonempty file within `max_mib` (1–256 MiB). A symbolic link, hard link, sidecar or failed producer stops the suite. Checkpoint database journals first. Agent OS opens the file read-only, removes its name and creates an independent inode for each writable copy. Where supported, the filesystem shares unchanged blocks until a write. On a filesystem without reflinks, the worker can locate [sparse regions](https://man7.org/linux/man-pages/man2/lseek.2.html) in a large seed once. It copies data ranges into new files and preserves the logical size and zero-filled holes. For repeated RAM copies of files at least 2 MiB long, an eight-page sample can justify a one-time scan for allocated zero-filled pages. Optimized builds combine every byte of a full page with a bitwise OR. Any nonzero bit keeps the page. A partial page must also be entirely zero to be skipped. With no usable layout the worker copies the whole file. Memory and space reservations always cover the logical size. A new run always creates a new seed, including `--fresh`. The default workspace is under private CI storage outside the checkout. Work directories are removed on normal completion, with stale leased work eligible for later cleanup.
 
 To opt into RAM, set `"scratch_mib": 96` on the step and `"scratch": true` inside `fixture`. Reserve room for the original, every concurrent copy and temporary files including journals. At 24 MiB per file the example can hold three copies plus the seed. Reserve additional space if the cases write other files. The scheduler falls back to private disk storage before setup when RAM is unavailable. Actual output can exceed estimates and cause the command to fail. Avoid RAM for durability tests and databases that must survive a crash.
 
@@ -142,11 +142,73 @@ Use `fixture_access` on individual groups when only some of them write. For exam
 | Omitted | Inherits the fixture policy. The default is a private writable copy. |
 | `private` | An independent writable file in a new directory. A read-only suite rejects this setting. |
 | `read_only` | A monitored shared file on supported hosts with two or more readers. Otherwise a private file with mode `0400`. |
+| `expect_stdout` | A binary comparison between the command’s stdout and the reference. No file path is passed. |
 | `none` | No file and no `AOS_FIXTURE` environment variable. The group still runs. |
 
-A setting requires a suite fixture. Nulls and unknown values fail validation. Agent OS checks the whole list before running the producer, including groups from discovery. The configured producer always runs once, even if discovery returns only groups with `none`. For static lists, `aos ci plan` and the `ci_plan` tool report reader and writer counts without running setup. Execution reports both counts for every fixture.
+A setting requires a suite fixture. Nulls and unknown values fail validation. Agent OS checks the whole list before running the producer, including groups from discovery. The configured producer always runs once, even if discovery returns only groups with `none`. For static lists, `aos ci plan` and the `ci_plan` tool report reader, writer and output check counts without running setup. Execution reports these counts for every fixture.
 
 In the example, 144 MiB covers two 64 MiB files and 16 MiB for other temporary data. On Linux the worker holds a read-only descriptor to the monitored file while making each writer's private copy. It checks the watches before and after the copy and again at the end. A second writer must wait for the copy slot. Readers and unrelated groups can keep running within the other limits. When sharing is unavailable, each reader also needs a copy slot.
+
+## Check binary output directly
+
+Use `expect_stdout` for programs that emit one deterministic document, image, report or binary. Keep a separate, reviewed reference. This complete `.aos/ci.json` compares two implementations to the same committed file.
+
+```json
+{
+  "version": 1,
+  "steps": [{
+    "id": "export",
+    "memory_mib": 384,
+    "scratch_mib": 40,
+    "suite": {
+      "case_memory_mib": 128,
+      "fixture": {
+        "argv": ["sh", "-ec", "cp tests/orders.bin \"$AOS_FIXTURE\""],
+        "max_mib": 32,
+        "scratch": true
+      },
+      "cases": [
+        {"id": "reference-port", "argv": ["python3", "export.py"], "fixture_access": "expect_stdout"},
+        {"id": "cli", "argv": ["./orders", "export"], "fixture_access": "expect_stdout"}
+      ]
+    }
+  }]
+}
+```
+
+The worker compares raw bytes from the command with the reference as the program runs. There is no output file, shell comparison or per-command input copy. The command gets no `AOS_FIXTURE`. Write diagnostics to stderr. Stdout can contain NULs and invalid UTF-8. A trailing newline matters. Do not mix this setting with a reporter, a native runner, nondeterministic content or programs that change behavior when stdout is a pipe.
+
+- An exact match **and** successful exit are required. The worker drains remaining output after a mismatch. A failed command keeps its own error. A timeout or incomplete comparison cannot pass.
+- Each completed comparison records `stdout_check` with `expected_bytes`, `actual_bytes` and `first_difference`. The latter is null on equality. Positions start at 1, including the first missing or extra byte. The live view displays the position when the first failure is an output mismatch. Neither the output nor the expected bytes enter the log. Stderr follows the usual log limits.
+- With `scratch: true`, reserve at least one `max_mib` for a suite with no file consumers. Any reader or writer raises the minimum to two. Add space for temporary files. Budget up to 512 KiB of comparison buffers per active output plus the pipe and the program. For sustained Linux output, the worker can request a [larger pipe](https://man7.org/linux/man-pages/man2/F_GETPIPE_SZ.2const.html). Failure to enlarge it leaves correctness unchanged.
+- `suite.fixture.stdout_checks` counts configured output groups. `suite.stdout_checks` counts completed comparisons including mismatches. Neither counts as a framework-reported unit test. Determine pass or failure from the actual group and suite results.
+
+## Call the comparison from a test
+
+The Linux x86-64 bundle includes the same byte matcher as a relocatable object and a shared library. This can help when a debug build spends time inside byte-by-byte assertions. Benchmark your existing library first. A tuned equality check can already be faster if you only need a yes or no.
+
+```sh
+aos ci sdk
+cc -I"$(aos ci sdk --include)" check.c "$(aos ci sdk --object)" -o check
+```
+
+```c
+#include <aos_bytes.h>
+#include <stdio.h>
+
+int main(void) {
+    const unsigned char expected[] = {1, 0, 3};
+    const unsigned char actual[] = {1, 0, 3};
+    size_t pos = aos_compare_bytes_v1(expected, sizeof expected, actual, sizeof actual);
+    if (pos == SIZE_MAX) return 2;
+    if (pos) fprintf(stderr, "Difference at byte %zu\n", pos);
+    return pos != 0;
+}
+```
+
+For dynamic linking use the full path from `aos ci sdk --library`. Read the JSON form once to pin all three paths to the same installed release. The command fails if the SDK is missing. A standalone development binary and the Mac client do not ship the Linux library. If caching a compiled test externally, include the linked object's digest in its build key.
+
+The [C header](../os/runtime/ci/aos_bytes.h) specifies the stable ABI. Pass byte lengths and valid, initialized, contiguous buffers. Keep each buffer alive and unchanged for the whole call. A null pointer with positive length or a length above `PTRDIFF_MAX` returns `SIZE_MAX`. Callers must validate the buffer addresses. The first difference is one-based, with zero for equal contents. Comparisons can stop early. Use them only for public test data.
 
 ## Reproduce the comparisons
 

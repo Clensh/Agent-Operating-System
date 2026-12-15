@@ -59,6 +59,7 @@ pub(super) struct Fixture {
 pub(super) enum Access {
     Private,
     ReadOnly,
+    ExpectStdout,
     None,
 }
 
@@ -70,22 +71,24 @@ impl Fixture {
             "fixture max_mib must be 1–256"
         );
         ensure!(
-            !self.scratch || scratch_mib >= 2 * self.max_mib,
-            "scratch_mib must cover the fixture and at least one private copy"
+            !self.scratch || scratch_mib >= self.max_mib,
+            "scratch_mib must cover the fixture"
         );
         Ok(())
     }
-    pub fn counts(&self, cases: &[Case]) -> (usize, usize) {
+    pub fn counts(&self, cases: &[Case]) -> (usize, usize, usize) {
         let mut readers = 0;
         let mut writers = 0;
+        let mut checks = 0;
         for case in cases {
             match self.access(case) {
                 Access::ReadOnly => readers += 1,
                 Access::Private => writers += 1,
+                Access::ExpectStdout => checks += 1,
                 Access::None => (),
             }
         }
-        (readers, writers)
+        (readers, writers, checks)
     }
 
     pub fn access(&self, case: &Case) -> Access {
@@ -126,7 +129,8 @@ impl Suite {
             "fixture":self.fixture.is_some(),"read_only":self.fixture.as_ref().is_some_and(|f|f.read_only)
         });
         if let (Some(fixture), Some(cases)) = (&self.fixture, &self.cases) {
-            let (readers, writers) = fixture.counts(cases);
+            let (readers, writers, checks) = fixture.counts(cases);
+            plan["stdout_checks"] = json!(checks);
             plan["readers"] = json!(readers);
             plan["writers"] = json!(writers);
         }
@@ -150,17 +154,35 @@ impl Suite {
             spec.validate(scratch_mib)?;
         }
         match (&self.cases, &self.discover) {
-            (Some(cases), None) => self.validate_cases(root, cases),
+            (Some(cases), None) => self.validate_cases(root, cases, scratch_mib),
             (None, Some(argv)) if valid_argv(argv) => Ok(()),
             _ => anyhow::bail!("suite needs either cases or a discovery command"),
         }
     }
 
-    pub(super) fn validate_cases(&self, root: &Path, cases: &[Case]) -> Result<()> {
+    pub(super) fn validate_cases(
+        &self,
+        root: &Path,
+        cases: &[Case],
+        scratch_mib: u64,
+    ) -> Result<()> {
         ensure!(
             (1..=MAX_CASES).contains(&cases.len()),
             "expected 1–{MAX_CASES} independent cases"
         );
+        // Streams compare against the pinned source. A group that gets a
+        // path always needs room for a copy, even when it only reads.
+        if let Some(fixture) = &self.fixture
+            && fixture.scratch
+            && cases
+                .iter()
+                .any(|c| matches!(fixture.access(c), Access::Private | Access::ReadOnly))
+        {
+            ensure!(
+                scratch_mib >= 2 * fixture.max_mib,
+                "scratch_mib must cover the fixture and at least one private copy"
+            );
+        }
         let mut ids = HashSet::with_capacity(cases.len());
         for c in cases {
             ensure!(
@@ -178,6 +200,11 @@ impl Suite {
                 let Some(fixture) = &self.fixture else {
                     anyhow::bail!("fixture_access requires a suite fixture for {}", c.id);
                 };
+                ensure!(
+                    access != Access::ExpectStdout || (c.argv.is_some() && c.report.is_none()),
+                    "expect_stdout requires one argv without a reporter for {}",
+                    c.id
+                );
                 ensure!(
                     !(fixture.read_only && access == Access::Private),
                     "case {} cannot override a read-only fixture with a writable copy",

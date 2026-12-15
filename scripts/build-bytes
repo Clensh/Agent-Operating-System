@@ -1,0 +1,18 @@
+#!/bin/bash
+# Produce a relocatable object and dependency-free shared library for Linux.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+dest=${1:?pass an output directory}
+mkdir -p "$dest"
+host=$(rustc -vV | awk '/^host:/ {print $2}')
+linker="$(rustc --print sysroot)/lib/rustlib/$host/bin/rust-lld"
+# Ask Cargo for the pinned package. Avoid stale hashed artifacts in deps/.
+./scripts/build-linux --package cpufeatures@0.2 --target-dir target
+rustc --extern cpufeatures=target/x86_64-unknown-linux-musl/release/libcpufeatures.rlib \
+    --edition 2024 --target x86_64-unknown-linux-musl --crate-name aos_bytes \
+    --crate-type lib --emit=obj -C panic=abort -C opt-level=3 -C relocation-model=pic \
+    --remap-path-prefix="$PWD=/agent-os" -D warnings \
+    src/command/bytes/abi.rs -o "$dest/aos_bytes.o"
+"$linker" -flavor gnu -shared -z defs -z relro -z now -z noexecstack --strip-all \
+    --soname=libaos_bytes.so.1 "$dest/aos_bytes.o" -o "$dest/libaos_bytes.so.1"
+chmod 0644 "$dest/aos_bytes.o" "$dest/libaos_bytes.so.1"

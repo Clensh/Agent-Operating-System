@@ -1,23 +1,45 @@
 //! Fallback for filesystems without reflinks. Preserve zero-filled holes
 //! and inspect a pinned, read-only source at most once.
+use crate::run::ci::inputs::{Identity, file_identity};
 use anyhow::{Result, ensure};
-use std::{fs::File, ops::Range, os::unix::fs::FileExt, sync::OnceLock, time::Instant};
+use std::{
+    fs::File,
+    ops::Range,
+    os::unix::fs::FileExt,
+    sync::{Arc, OnceLock},
+    time::{Instant, SystemTime},
+};
 
 pub(super) struct SeedFile {
-    pub file: File,
+    pub file: Arc<File>,
+    stamp: (Identity, SystemTime),
     pub bytes: u64,
     repeated_in_ram: bool,
     ranges: OnceLock<Vec<Range<u64>>>,
 }
 
 impl SeedFile {
-    pub fn new(file: File, bytes: u64, repeated_in_ram: bool) -> Self {
-        Self {
-            file,
+    pub fn new(file: File, bytes: u64, repeated_in_ram: bool) -> Result<Self> {
+        let meta = file.metadata()?;
+        ensure!(meta.len() == bytes, "fixture size changed");
+        Ok(Self {
+            stamp: (file_identity(&meta), meta.modified()?),
+            file: Arc::new(file),
             bytes,
             repeated_in_ram,
             ranges: OnceLock::new(),
-        }
+        })
+    }
+
+    // Unlinking the producer's file prevents any new opens by name, but
+    // a producer can accidentally leave an existing writer open.
+    pub fn check(&self) -> Result<()> {
+        let meta = self.file.metadata()?;
+        ensure!(
+            (file_identity(&meta), meta.modified()?) == self.stamp,
+            "fixture changed after setup"
+        );
+        Ok(())
     }
 
     fn ranges(&self, deadline: Instant) -> &[Range<u64>] {
@@ -115,10 +137,7 @@ impl SeedFile {
                 offset += n as u64;
             }
         }
-        ensure!(
-            self.file.metadata()?.len() == self.bytes,
-            "fixture size changed"
-        );
+        self.check()?;
         // Preserve the logical length of a trailing hole or a fully sparse file.
         if skipped > 0 {
             dest.set_len(self.bytes)?;
@@ -133,6 +152,23 @@ mod tests {
     use std::time::Duration;
 
     #[test]
+    fn a_late_write_through_an_open_producer_file_invalidates_the_copy() {
+        let writer = tempfile::tempfile().unwrap();
+        writer.write_all_at(b"first", 0).unwrap();
+        // Make the change observable even on filesystems with coarse timestamps.
+        writer
+            .set_modified(std::time::SystemTime::UNIX_EPOCH)
+            .unwrap();
+        let seed = SeedFile::new(writer.try_clone().unwrap(), 5, true).unwrap();
+        let dest = tempfile::tempfile().unwrap();
+        writer.write_all_at(b"other", 0).unwrap();
+        assert!(
+            seed.copy_to(&dest, Instant::now() + Duration::from_secs(2))
+                .is_err()
+        );
+    }
+
+    #[test]
     fn preserve_unwritten_regions_partial_pages_and_independent_writes() {
         let deadline = Instant::now() + Duration::from_secs(10);
         let bytes = 384 * 1024 + 19;
@@ -144,7 +180,7 @@ mod tests {
                 file.write_all_at(b"payload", start as u64).unwrap();
                 expected[start..start + 7].copy_from_slice(b"payload");
             }
-            let seed = SeedFile::new(file, bytes as u64, true);
+            let seed = SeedFile::new(file, bytes as u64, true).unwrap();
             let check = || {
                 let private = tempfile::tempfile().unwrap();
                 let skipped = seed.copy_to(&private, deadline).unwrap();
