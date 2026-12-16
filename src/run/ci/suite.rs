@@ -69,6 +69,7 @@ impl Execution<'_, '_> {
         let id = &self.runner.pipeline.plan.steps[self.index].id;
         let mut cmd = program(argv);
         execute::configure(&mut cmd, self.threads);
+        self.runner.select_tools(self.index, &mut cmd);
         let data = command::discover(cmd, self.dir, self.remaining()?, |chunk| {
             if let Some(live) = self.runner.observer {
                 live.log.append(id, chunk);
@@ -128,6 +129,7 @@ impl Execution<'_, '_> {
             deadline,
             1,
             |cmd| {
+                self.runner.select_tools(self.index, cmd);
                 self.bytes.apply(cmd);
                 if let Some(hint) = hint {
                     hint.apply(cmd);

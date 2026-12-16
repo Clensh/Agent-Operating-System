@@ -29,6 +29,12 @@ pub(super) struct Runner<'a> {
 }
 
 impl Runner<'_> {
+    pub(super) fn select_tools(&self, i: usize, cmd: &mut Command) {
+        if let Some(tools) = &self.pipeline.recipes[i].toolchain {
+            tools.apply(cmd);
+        }
+    }
+
     pub async fn step(&self, i: usize, deadline: Instant, allocation: Allocation) -> Result<Value> {
         let threads = allocation.threads;
         let (root, pipeline, builds, observer) =
@@ -58,6 +64,13 @@ impl Runner<'_> {
                 .await;
         }
         let bytes = super::sdk::Bytes::new(pipeline.recipes[i].native_bytes);
+        let finish = |page: &mut Value| {
+            bytes.report(page);
+            if let Some(tools) = &pipeline.recipes[i].toolchain {
+                page["toolchain"] = json!(tools.name);
+            }
+            page["elapsed_ms"] = json!(started.elapsed().as_millis());
+        };
         if let Some(suite) = &pipeline.recipes[i].suite {
             let group = super::suite::Execution {
                 runner: self,
@@ -70,8 +83,7 @@ impl Runner<'_> {
                 threads,
             };
             let mut page = group.run(suite).await?;
-            bytes.report(&mut page);
-            page["elapsed_ms"] = json!(started.elapsed().as_millis());
+            finish(&mut page);
             return Ok(page);
         }
         let scratch = self.scratch.open(pipeline.recipes[i].scratch_mib, None)?;
@@ -95,13 +107,27 @@ impl Runner<'_> {
             .history
             .filter(|h| h.track_waits && pipeline.recipes[i].target.can_wait(spec))
             .and_then(|_| crate::system::CpuSample::for_commands());
-        let output = run_commands(
+        let pool = pipeline.recipes[i].worker_pool.as_ref();
+        let cache = pipeline.recipes[i]
+            .node_compile_cache
+            .then(|| super::node_cache::create(scratch.as_ref()))
+            .transpose()?;
+        let mut output = run_commands(
             commands,
             Check::Runner(runner),
             &dir,
             deadline,
-            threads,
+            // A managed process pool owns all the slots. Libraries inside each
+            // worker still get a single thread, as with independent suite cases.
+            if pool.is_some() { 1 } else { threads },
             |cmd| {
+                if let Some(workers) = pool {
+                    workers.apply(cmd, threads);
+                }
+                if let Some(dir) = &cache {
+                    cmd.env("NODE_COMPILE_CACHE", dir);
+                }
+                self.select_tools(i, cmd);
                 bytes.apply(cmd);
                 if let Some(workspace) = &scratch {
                     workspace.apply(cmd);
@@ -110,7 +136,19 @@ impl Runner<'_> {
             output,
         )
         .await?;
+        let checked = pipeline.recipes[i]
+            .report
+            .map(|r| r.check(&mut output, true));
         let mut page = json!(output);
+        if let Some(result) = checked {
+            result.record(&mut page);
+        }
+        if cache.is_some() {
+            page["node_compile_cache"] = json!(true);
+        }
+        if let Some(workers) = pool {
+            page["worker_pool"] = json!({"env":workers.env,"workers":threads});
+        }
         if pipeline.recipes[i].target.waited {
             page["previous_wait"] = json!(true);
         }
@@ -130,8 +168,7 @@ impl Runner<'_> {
         {
             page["observed_wait"] = json!(true);
         }
-        bytes.report(&mut page);
-        page["elapsed_ms"] = json!(started.elapsed().as_millis());
+        finish(&mut page);
         if let Some(workspace) = scratch {
             page["scratch"] = json!(workspace.backend());
         }

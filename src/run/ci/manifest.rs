@@ -2,7 +2,12 @@ use super::super::{
     Plan, Step,
     admission::{DEFAULT_MIB, Target},
 };
-use super::suite::Suite;
+use super::{
+    pools::Workers,
+    report::Reporter,
+    suite::Suite,
+    toolchain::{Selected, Toolchain},
+};
 use crate::{
     jobs::{CHECKS, Task},
     project::{self, files},
@@ -30,12 +35,20 @@ struct Manifest {
 
 #[derive(Deserialize)]
 struct Declaration {
+    #[serde(default, deserialize_with = "provided")]
+    toolchain: Option<Toolchain>,
+    #[serde(default, deserialize_with = "provided")]
+    worker_pool: Option<Workers>,
+    #[serde(default, deserialize_with = "provided")]
+    report: Option<Reporter>,
     suite: Option<Suite>,
     runner: Option<String>,
     prepare: Option<Preparation>,
     scratch_mib: Option<u64>,
     #[serde(default)]
     native_bytes: bool,
+    #[serde(default)]
+    node_compile_cache: bool,
     inputs: Option<Vec<String>>,
     estimate_ms: Option<u64>,
     #[serde(flatten)]
@@ -52,10 +65,14 @@ pub(super) struct Preparation {
 pub(super) const ARTIFACT: &str = "@artifact:";
 
 pub(super) struct Recipe {
+    pub toolchain: Option<Selected>,
+    pub worker_pool: Option<Workers>,
+    pub report: Option<Reporter>,
     pub suite: Option<Suite>,
     pub prepare: Option<Preparation>,
     pub scratch_mib: Option<u64>,
     pub native_bytes: bool,
+    pub node_compile_cache: bool,
     pub runner: Option<Task>,
     pub elastic: bool,
     pub target: Target,
@@ -87,6 +104,13 @@ pub(super) fn runner(name: &str) -> Result<Task> {
         .with_context(|| format!("unknown CI runner {name}, see aos capabilities"))
 }
 
+// Omitting the field inherits the suite policy. Reject explicit nulls.
+pub(super) fn provided<'de, D: serde::Deserializer<'de>, T: Deserialize<'de>>(
+    data: D,
+) -> Result<Option<T>, D::Error> {
+    T::deserialize(data).map(Some)
+}
+
 fn validate_paths(inputs: &[String]) -> Result<()> {
     ensure!((1..=256).contains(&inputs.len()), "expected 1–256 inputs");
     for path in inputs {
@@ -109,9 +133,15 @@ impl Pipeline {
         );
         let mut steps = Vec::new();
         let mut recipes = Vec::new();
-        for decl in manifest.steps {
+        for mut decl in manifest.steps {
             let mut fields = decl.command;
             let runner = decl.runner.as_deref().map(runner).transpose()?;
+            if decl.report.is_some() || decl.worker_pool.is_some() || decl.node_compile_cache {
+                ensure!(
+                    decl.suite.is_none() && decl.prepare.is_none() && runner.is_none(),
+                    "report, worker_pool and node_compile_cache require a single argv test command"
+                );
+            }
             if decl.suite.is_some() {
                 ensure!(
                     runner.is_none() && !fields.contains_key("argv") && decl.prepare.is_none(),
@@ -161,7 +191,15 @@ impl Pipeline {
                     decl.scratch_mib.unwrap_or(0),
                 )?;
             }
+            if decl.node_compile_cache {
+                super::node_cache::check(&step.argv, decl.scratch_mib)?;
+            }
+            if let Some(workers) = &mut decl.worker_pool {
+                step.validate()?;
+                target = workers.target(&step, decl.scratch_mib.unwrap_or(0))?;
+            }
             let elastic = auto
+                || decl.worker_pool.is_some()
                 || (decl.suite.is_some() && step.threads.is_none())
                 || (runner.is_some_and(|t| !Task::SCRIPTS.contains(&t))
                     && step.threads.is_none()
@@ -175,6 +213,10 @@ impl Pipeline {
                 );
             }
             if let Some(ref build) = decl.prepare {
+                ensure!(
+                    decl.toolchain.is_none(),
+                    "prepare uses its own pinned toolchain identity"
+                );
                 ensure!(!decl.native_bytes, "native_bytes is only for test steps");
                 ensure!(
                     runner.is_none() && !elastic && step.cwd.is_none() && step.after.is_empty(),
@@ -218,11 +260,15 @@ impl Pipeline {
             }
             steps.push(step);
             recipes.push(Recipe {
+                toolchain: decl.toolchain.map(Toolchain::select).transpose()?,
+                worker_pool: decl.worker_pool,
+                report: decl.report,
                 suite: decl.suite,
                 target,
                 prepare: decl.prepare,
                 scratch_mib: decl.scratch_mib,
                 native_bytes: decl.native_bytes,
+                node_compile_cache: decl.node_compile_cache,
                 runner,
                 elastic,
                 inputs: decl.inputs.unwrap_or_default(),

@@ -86,7 +86,7 @@ The Rust worker records accepted jobs in SQLite, prevents duplicate submissions 
 
 The root-owned manager checks [stable releases on GitHub](https://github.com/Clensh/Agent-Operating-System/releases) about every 15 minutes. It verifies the operator signature, channel, sequence, expiry and bundle digest. Compatible console changes apply live. Runtime changes, including T3 and harness pins, wait for a quiet machine. A required reboot happens automatically after an additional idle check. The previous working release is retained. [Release procedure](docs/releasing.md)
 
-The native install includes the complete [development package list](os/native/development.txt). The manager checks those Ubuntu packages daily and installs verified changes at idle. T3 Code, Codex, Claude Code, Swift, Zig, Node.js, TypeScript and the other [pinned tools](os/runtime/tools.json) advance with signed Agent OS releases. Check **System → Updates** or run `aos update status` for installed versions. Project dependencies stay under the project’s control.
+The native install includes the complete [development package list](os/native/development.txt), including browser libraries and fonts. From a trusted checkout, [check the project's Playwright engines](docs/ci.md#check-a-projects-browsers-before-a-long-run) with `aos ci browsers chromium webkit`. The manager checks those Ubuntu packages daily and installs verified changes at idle. T3 Code, Codex, Claude Code, Swift, Zig, Node.js, TypeScript and the other [pinned tools](os/runtime/tools.json) advance with signed Agent OS releases. Check **System → Updates** or run `aos update status` for installed versions. Project dependencies stay under the project’s control.
 
 ## Development
 

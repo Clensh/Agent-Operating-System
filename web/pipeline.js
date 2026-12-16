@@ -1,5 +1,9 @@
 import { $, bytes, icon, escape as esc, update } from './ui.js';
 
+function workerCount(n) {
+  return Number.isInteger(n) && n>0 ? `${n} worker${n===1?'':'s'}` : '';
+}
+
 export function preview(form, call) {
   const block = $('#ci-plan',form);
   if (!block) return;
@@ -10,9 +14,12 @@ export function preview(form, call) {
     try {
       const plan = await call('ci_plan',{});
       if (!body.isConnected || !block.open) return;
+      const pools = new Set(plan.steps.filter(s=>s.worker_pool).map(s=>s.id));
       const label = id => {
         const threads = plan.thread_plan?.[id];
-        return threads > 1 ? `${esc(id)} (${Number(threads)} threads)` : esc(id);
+        const count = pools.has(id) ? workerCount(threads) :
+          (threads>1 ? `${Number(threads)} threads` : '');
+        return count ? `${esc(id)} (${count})` : esc(id);
       };
       const stages = plan.waves.map((group,i) =>
         `<li><span>Wave ${i+1}</span><b>${group.map(label).join(', ')}</b></li>`);
@@ -98,8 +105,9 @@ export function showSteps(node, steps, elapsed) {
     const timing=step.elapsed_ms==null?'':elapsed(step);
     const running=step.state==='running' && step.started;
     const hint=step.blocked_by ? `Needs ${step.blocked_by}` : groupSummary(step,elapsed) || [
+      step.test_detail || (Number.isInteger(step.reported_tests) && `${step.reported_tests} tests`),
       Number.isInteger(step.overlap_cpu_percent) && `Started at ${step.overlap_cpu_percent}% CPU use`,
-      step.threads>1 && `${step.threads} threads`,
+      workerCount(step.workers) || (step.threads>1 && `${step.threads} threads`),
       step.scratch==='tmpfs' && 'RAM scratch'
     ].filter(Boolean).join(' · ');
     return `<li>

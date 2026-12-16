@@ -53,6 +53,14 @@ pub(crate) fn summary(page: &Value) -> String {
         if let Some(cache) = step["artifact"]["status"].as_str() {
             let _ = write!(log, "  artifact {cache}");
         }
+        if let Some(n) = step["worker_pool"]["workers"].as_u64() {
+            let _ = write!(log, "  {n} worker{}", if n == 1 { "" } else { "s" });
+        }
+        if let Some(counts) = super::report::detail(step) {
+            let _ = write!(log, "  {counts}");
+        } else if let Some(n) = step["reported_tests"].as_u64() {
+            let _ = write!(log, "  {n} tests reported");
+        }
         let suite = &step["suite"];
         if let Some(count) = suite["groups"].as_u64() {
             let _ = write!(

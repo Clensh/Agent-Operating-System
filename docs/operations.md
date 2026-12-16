@@ -142,7 +142,7 @@ There is no automatic expiration. After checking that a checkpoint is no longer 
 
 ## Maintenance and recovery
 
-The workstation checks the signed stable release about every 15 minutes. T3 Code, Codex, Claude Code, Swift, Zig, Node.js and npm, TypeScript, pnpm, Yarn, esbuild, GitHub CLI, Git LFS, uv and the browser desktop client follow reviewed release pins. Binaries are staged before the quiet period. A release switch rechecks the unpacked files offline.
+The workstation checks the signed stable release about every 15 minutes. T3 Code, Codex, Claude Code, Swift, Zig, both Node.js lines with their respective npm versions, TypeScript, pnpm, Yarn, esbuild, GitHub CLI, Git LFS, uv and the browser desktop client follow reviewed release pins. Binaries are staged before the quiet period. A release switch rechecks the unpacked files offline.
 
 Once a day the manager resolves the [default Ubuntu development packages](../os/native/development.txt) against the machine’s signed APT indexes. This also repairs missing packages. New releases can extend the list. An unavailable GitHub feed leaves daily package checks for the installed release independent. Host security updates and the kernel stay under Ubuntu’s package manager. Its daily unattended updater also accepts Firefox ESR from the signed Mozilla repository. The APT preference file blocks other packages from that source. An active browser may need relaunching after a package update.
 

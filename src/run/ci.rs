@@ -1,6 +1,7 @@
 //! The CI executor is shared by the terminal and durable worker. Planning
 //! is a separate read-only entry point with no switch that can start a task.
 mod affinity;
+mod browsers;
 mod cache;
 mod execute;
 mod history;
@@ -8,17 +9,21 @@ mod init;
 mod inputs;
 mod log;
 mod manifest;
+mod node_cache;
+mod pools;
 mod preflight;
 mod prepare;
 mod priority;
 pub(crate) mod progress;
 mod records;
+mod report;
 mod scratch;
 mod sdk;
 mod select;
 mod startup;
 mod suite;
 mod summary;
+mod toolchain;
 use super::{Budget, interruptible, schedule::Scheduler};
 use crate::{
     project::{Git, Index, Overlay, files, proposed},
@@ -31,10 +36,11 @@ use select::Scope;
 use serde_json::{Value, json};
 use std::{io::Read, path::Path, time::Instant};
 pub(crate) use summary::summary;
+pub use toolchain::launch;
 
 // Long suites have separate limits from interactive command graphs.
 pub(crate) const DEFAULT_TEST_MS: u64 = 60 * 60 * 1000;
-pub(crate) const MAX_TEST_MS: u64 = 2 * DEFAULT_TEST_MS;
+pub(crate) const MAX_TEST_MS: u64 = 4 * DEFAULT_TEST_MS;
 
 struct Request {
     pipeline: Pipeline,
@@ -96,11 +102,33 @@ pub(crate) fn preview(root: &Path, base: Option<&str>, worker: bool) -> Result<V
         .scheduler(if worker { Budget::worker } else { Budget::ci })?
         .preview()?;
     result["target"] = json!(if worker { "queue" } else { "terminal" });
-    result["steps"] = json!(request.pipeline.plan.steps.iter().zip(&request.pipeline.recipes)
-        .map(|(s,r)|json!({"id":s.id,"runner":r.runner.map(|t|t.name().trim_start_matches("test_")),
-        "estimate_ms":r.estimate_ms,"observed_ms":r.observed_ms,"previous_wait":r.target.waited,
-        "suite":r.suite.as_ref().map(|spec|spec.preview()),
-        "after":s.after,"prepare":r.prepare.is_some(),"native_bytes":r.native_bytes,"scratch_mib":r.scratch_mib,"auto_threads":r.elastic,"inputs":r.inputs.len()})).collect::<Vec<_>>());
+    result["steps"] = request
+        .pipeline
+        .plan
+        .steps
+        .iter()
+        .zip(&request.pipeline.recipes)
+        .map(|(step, recipe)| {
+            json!({
+                "id": step.id,
+                "runner": recipe.runner.map(|t|t.name().trim_start_matches("test_")),
+                "estimate_ms": recipe.estimate_ms,
+                "observed_ms": recipe.observed_ms,
+                "previous_wait": recipe.target.waited,
+                "toolchain": recipe.toolchain.as_ref().map(|t|t.name),
+                "report": recipe.report,
+                "worker_pool": recipe.worker_pool,
+                "node_compile_cache": recipe.node_compile_cache,
+                "suite": recipe.suite.as_ref().map(|spec|spec.preview()),
+                "after": step.after,
+                "prepare": recipe.prepare.is_some(),
+                "native_bytes": recipe.native_bytes,
+                "scratch_mib": recipe.scratch_mib,
+                "auto_threads": recipe.elastic,
+                "inputs": recipe.inputs.len()
+            })
+        })
+        .collect();
     Ok(request.describe(result))
 }
 
@@ -242,10 +270,13 @@ pub fn terminal(args: &[String]) -> Result<()> {
     let root = std::env::current_dir()?.canonicalize()?;
     let paths = Paths::from_env();
     let (action, options) = args.split_first().context(
-        "expected aos ci init, plan, prime, run, assert-json, assert-records, reduce or sdk",
+        "expected aos ci init, plan, prime, run, browsers, assert-json, assert-records, reduce or sdk",
     )?;
     if matches!(action.as_str(), "assert-json" | "assert-records" | "reduce") {
         return crate::command::assertions::session(action, options);
+    }
+    if action == "browsers" {
+        return browsers::check(&root, options);
     }
     if action == "sdk" {
         return sdk::show(options);
@@ -301,7 +332,7 @@ pub fn terminal(args: &[String]) -> Result<()> {
             ensure!(value["ok"] == true, "CI failed");
         }
         _ => bail!(
-            "expected aos ci init, plan, prime, run, assert-json, assert-records, reduce or sdk"
+            "expected aos ci init, plan, prime, run, browsers, assert-json, assert-records, reduce or sdk"
         ),
     }
     Ok(())

@@ -79,3 +79,31 @@ fn the_live_reader_accepts_a_full_graph_with_group_failures() {
         Some(&group)
     );
 }
+
+#[test]
+fn the_queue_distinguishes_failed_files_from_failed_cases_without_repeating_the_log() {
+    let report = serde_json::json!({"steps":[{
+        "id":"site","ok":false,"threads":2,
+        "worker_pool":{"workers":2,"env":"APP_WORKERS"},
+        "vitest":{
+            "files":{"passed":2,"failed":1,"skipped":0,"expected_fail":0,"todo":0,"total":3},
+            "tests":{"passed":8,"failed":0,"skipped":1,"expected_fail":0,"todo":0,"total":9},
+            "test_percent":83
+        },
+        "stderr":"private"
+    }]});
+    let view = Progress::finished(&report).unwrap();
+    let text = view[0]["test_detail"].as_str().unwrap();
+    for label in [
+        "8 passed",
+        "0 failed tests",
+        "1 failed file",
+        "1 skipped",
+        "83%",
+    ] {
+        assert!(text.contains(label), "{text}");
+    }
+    assert_eq!(view[0]["workers"], 2);
+    assert!(!view.to_string().contains("private"));
+    assert!(crate::run::ci::summary(&report).contains(text));
+}

@@ -65,6 +65,7 @@ pub(super) async fn generate(
         task.deadline,
         task.threads,
         |cmd| {
+            runner.select_tools(task.index, cmd);
             cmd.env("AOS_FIXTURE", &path);
         },
         |chunk| {

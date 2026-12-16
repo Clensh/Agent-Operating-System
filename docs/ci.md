@@ -22,6 +22,35 @@ On Linux, the worker signals a change on its existing lock file after recording 
 
 A queued check can wait for memory, process slots, disk space or lower storage pressure. The Mac client prints a new hold reason when it changes. Check `aos jobs` and the `restriction` field in `aos resources` before resubmitting. If the queue is waiting for capacity and no jobs are running, the worker checks all limits after 125 ms and backs off to once per second. Between checks, it can read just the limiting memory and process counters every 16–160 ms. A drop of at least 4 MiB or one task prompts a full check. These extra reads stop after 33 holds. An empty queue needs no counter polling. It keeps the original job and input fingerprint. The [capacity test](benchmarks/0.7.2.md#worker-and-console-changes-in-072) measures recovery after a temporary limit clears.
 
+### Choose Node for one project
+
+Agent OS installs the primary Node LTS line and Node 24 side by side. Keep the primary version for the host and use the version the project tests in CI. For a trusted project that needs Node 24, run the following from the checkout.
+
+```sh
+aos with node24 -- node --version
+aos with node24 -- npm ci
+aos with node24 -- npm test
+```
+
+Set `"toolchain": "node24"` on each relevant test step. The selection applies to `argv`, built-in runners and the entire suite, including discovery, fixture generation and child commands. For example, `{"id":"frontend","toolchain":"node24","argv":["npm","test"],"memory_mib":1024,"report":"vitest"}` uses Node 24 and requires a complete Vitest summary.
+
+The selector adds the versioned directory containing `node`, `npm` and `npx` to the front of that command’s `PATH`. Absolute paths and programs that replace `PATH` can choose another runtime. A missing or mismatched installation stops planning. Other steps keep their own settings. The selector does not install dependencies, inspect project files to choose a version or switch the host runtime. Use the same selection when installing dependencies and running tests, especially for native modules. A `prepare` step uses its own build identity and does not accept a step-level selector.
+
+### Check a project's browsers before a long run
+
+From a trusted checkout with dependencies installed, check the exact engines the project needs. For a Node 24 project using Playwright, install the browser revisions selected by the local CLI, then test them under that same toolchain.
+
+```sh
+aos with node24 -- node node_modules/playwright/cli.js install chromium webkit
+aos with node24 -- aos ci browsers chromium webkit
+```
+
+Omit `aos with node24 --` for the default Node runtime. The first command downloads browser builds. Run it as the workspace user. The native Ubuntu development profile supplies the shared libraries, fonts and virtual display tools for Chromium, Firefox and WebKit. It maintains them during idle package updates. Project browser builds remain under the project's control. Keep `PLAYWRIGHT_BROWSERS_PATH` consistent during install, check and test if you set it.
+
+`aos ci browsers` accepts one to four distinct names from `chromium`, `chromium-full`, `firefox` and `webkit`. Use `chromium` for the default headless launcher. Add `chromium-full` if the project uses `chromium.executablePath()`. A shell-only install can pass the first check and fail the second. It loads the first resolvable local driver in this order, `playwright`, `@playwright/test`, then `playwright-core`. A broken driver stops resolution. The check starts one headless browser at a time, verifies layout on an offline page and closes it. JSON includes the Node version, driver, browser versions, timings and failures. Missing drivers, missing builds and failed launches exit nonzero. The probe never invokes an installer. The loaded dependency can execute code with your account's permissions. It runs only when requested, never during `plan`.
+
+For example, make a step with `"id":"engines"` and `"argv":["aos","ci","browsers","chromium","webkit"]`. Reserve enough memory for a headless browser and use `"after":["engines"]` on the dependent suite. Match the toolchain on both steps. A successful check doesn't test an application's URLs, custom launch flags, credentials or fixtures.
+
 ### From the Mac
 
 Use the private [SSH profile](operations.md). The following commands are independent.
@@ -37,6 +66,8 @@ Use the private [SSH profile](operations.md). The following commands are indepen
 | `agent-os ci --resume JOB_ID` | Follow a queued or running job, or read its final result from the VPS. |
 
 Clone is shallow, skips tags and submodules, and refuses an occupied name. It publishes only a successful checkout and stops if the workspace approaches its space reserve. Fetch additional history, LFS files or submodules explicitly as needed. The CI command never uploads local files, pulls a branch or resets a working tree. A mismatch stops the submission. The Mac prints each finished step with its duration, including checks that complete between live updates. Disconnecting leaves accepted jobs in the queue. A zero exit on a followed job requires a passing result and a matching verified fingerprint. With `--detach`, success only confirms acceptance.
+
+When the SSH client reports that it could not open a TCP connection, the Mac can retry before requesting any operation. The ten scheduled delays total 75 seconds. Attempts stop sooner if connection attempts use up the 80-second retry window. Authentication failures, host key errors and ambiguous SSH diagnostics stop the connection. A lost GitHub reply does not cause a second request.
 
 If SSH drops during submission or while you follow a job, the Mac can reconnect up to three times. It opens a fresh private connection and reads the original job ID. It checks the project and input fingerprint before reporting a result. A dropped reply might also mean the server never received the request. If the job cannot be confirmed, check **Jobs** before submitting again.
 
@@ -71,9 +102,13 @@ This example uses built-in runners and a separate tool. Each argument is one arr
 ```
 
 - Give each step a unique ID and one of `runner`, `argv` or `suite`. `after` names earlier IDs. A failure skips its dependent branch while independent steps continue. Use a shared `exclusive` label for commands that write to the same build tree. It serializes those steps within this run. Different projects can run together in the durable queue, which admits a complete pipeline on its own.
-- The manifest limit is 256 KiB with up to 128 steps and 64 concurrent commands. Top-level `parallelism` can lower that limit. A graph has one hour by default. Both the graph and individual steps accept `timeout_ms` up to 7,200,000 (two hours). A step always shares the remaining graph deadline. Keep input paths relative to the project root and `cwd` inside it.
+- The manifest limit is 256 KiB with up to 128 steps and 64 concurrent commands. Top-level `parallelism` can lower that limit. A graph has one hour by default. Both the graph and individual steps accept `timeout_ms` up to 14,400,000 (four hours). A step always shares the remaining graph deadline. Extending the graph leaves the test framework’s own timeouts intact. Keep input paths relative to the project root and `cwd` inside it.
 - Use `threads: "auto"` for a scalable command. Most native build runners do this by default. Interpreter checks start with one thread. The scheduler sets `AOS_THREADS` and common tool variables while respecting smaller configured limits. For a fixed request use a positive integer `threads`. For a mostly waiting single-threaded task use `cpu_millicores` from 1 to 1000. `memory_mib` is an estimate. These declarations guide scheduling. The kernel enforces the service limits.
 - Inspect `budget`, `waves`, `thread_plan`, `memory_plan_mib` and `priority` in `aos ci plan`. Waves assume equal duration. The real scheduler launches work as soon as dependencies and capacity permit. It checks memory, process headroom and CPU quotas, and reduces concurrency under storage or memory pressure. With no fixed CPU claims, another task can use a fractional core above one full core.
+
+For a program that already distributes tests across multiple worker processes, [size its pool at launch](test-execution.md#size-a-runners-own-worker-pool) using an environment variable the program reads. You can also require a [Vitest](test-execution.md#verify-vitest-results) or [pytest](test-execution.md#verify-pytest-results) count on a single test command.
+
+For numerical work, check the [thread hints for libraries](test-execution.md#running-numerical-tests). A suite starts each test program with one thread. Use a separate step for a program that needs to exercise parallel kernels.
 
 For a step that spends time scanning byte buffers, [`native_bytes`](native-bytes.md) exposes the Linux SDK to any runner and can accelerate selected JavaScript and TypeScript reductions and [byte searches](native-bytes.md#find-the-first-or-last-matching-byte) in direct Node tests. It defaults to false. Only use it with private, initialized data and no instrumentation. For several checks on each input, [compile a batch](native-bytes.md#several-checks-on-one-buffer) or use `aos ci reduce sum,count=0,first-out=32..126 COUNT MAX_MIB` from any runner. Native clients can also [combine numbers, ranges and byte sets](native-bytes.md#mix-numeric-range-and-set-checks) in one call.
 

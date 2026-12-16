@@ -62,7 +62,7 @@ For a retry across an unreliable connection, generate a UUID before the first su
 - `aos wait UUID [SECONDS]` prints the last observed job and exits successfully only for a pass. It waits up to 30 seconds by default. Choose 1 to 10,800 seconds. A timeout or disconnect leaves the job running.
 - `aos cancel UUID` cancels a queued job or requests termination of a running job. Inspect the checkout for partial writes before continuing.
 
-A standalone test has a one-hour limit. A CI manifest can set a total limit up to two hours. Other commands have two minutes each. If the worker crashes after claiming a task it records an interruption on recovery and leaves any later requests in order. A busy host can defer a heavy test while still accepting a map or diff check. [Resource limits and storage](operations.md)
+A standalone test has a one-hour limit. A CI manifest can set a total limit up to four hours. Other commands have two minutes each. If the worker crashes after claiming a task it records an interruption on recovery and leaves any later requests in order. A busy host can defer a heavy test while still accepting a map or diff check. [Resource limits and storage](operations.md)
 
 **Duration** measures worker execution after the job is claimed, including any Git comparisons. It excludes queue and connection delays. The worker uses a monotonic clock and reports whole milliseconds in `elapsed_ms`. Older records and interrupted checks can lack this field. The console estimates their duration from the recorded timestamps when possible.
 

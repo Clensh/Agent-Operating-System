@@ -52,7 +52,27 @@ aos ci prime --patch < edits.json       Prepare opted-in artifacts without apply
 aos ci run [--fresh] [--expect SHA256]  Run the whole graph. Tests execute even on a prepared artifact hit
 aos ci run --summary [--base REF]       Read step results, logs and any omitted checks
 aos check ci                            Queue a full pipeline pinned to current Git inputs
+For Node 24 use aos with node24 -- npm ci and aos with node24 -- npm test.
+Select the same runtime with "toolchain":"node24" on a test step.
+From a trusted project run aos ci browsers chromium webkit to verify
+Playwright can launch both and render an offline page. Add chromium-full
+when code uses chromium.executablePath(). Firefox is optional.
+The terminal command runs project code and never installs dependencies.
 Use suite.cases or suite.discover with case_memory_mib for independent groups.
+A single argv step can also require a positive count with report.
+If it owns a pool and reads APP_WORKERS, budget memory_mib for the parent
+and first worker and use worker_pool {"env":"APP_WORKERS","max":4,"worker_mib":256}.
+Use the project's variable ending in _WORKERS. Plan first. Each extra worker
+takes one CPU and worker_mib. Nested library thread hints stay at one.
+Use a list of env names only for phases that never run at the same time.
+For pytest use report pytest, a plain terminal summary and --color=no.
+For Vitest use report vitest with one default terminal summary.
+Both count passes only. Omit report for custom terminal output.
+For many Node children in one trusted argv command, node_compile_cache
+with scratch_mib can share compiled code inside this step. Leave it off
+for coverage, profiling or tests of the module loader.
+Each group has one thread, including numerical pool hints. Request a separate
+step with threads for tests that require a larger library pool.
 Each case takes an id and one runner or argv. Compare elapsed_us and optional
 cpu_us in suite.results. Set suite.fixture.max_mib and either argv to generate
 an input or path for an existing file relative to the step. Writable copies

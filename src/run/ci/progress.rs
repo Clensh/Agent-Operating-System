@@ -81,6 +81,12 @@ struct SuiteProgress {
 #[derive(Serialize, Deserialize)]
 struct Row {
     #[serde(skip_serializing_if = "Option::is_none")]
+    workers: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    test_detail: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    reported_tests: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     suite: Option<SuiteProgress>,
     id: String,
     state: String,
@@ -117,6 +123,9 @@ fn row(name: &str, item: &Value, active: Option<(u64, Allocation)>) -> Row {
         "failed"
     };
     Row {
+        workers: item["worker_pool"]["workers"].as_u64(),
+        test_detail: super::report::detail(item),
+        reported_tests: item["reported_tests"].as_u64(),
         suite: SuiteProgress::deserialize(&item["suite"]).ok(),
         id: name.to_owned(),
         state: state.to_owned(),
@@ -189,6 +198,9 @@ impl<'a> Progress<'a> {
                 && let Some(&Some(active)) = starts.get(i)
             {
                 *step = row(&step.id, item, Some(active));
+                if pipeline.recipes[i].worker_pool.is_some() {
+                    step.workers = step.threads;
+                }
             }
         }
         self.changed.set(true);

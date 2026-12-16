@@ -2,7 +2,11 @@
 //! share validation. No globbing, shell interpolation or inferred independence.
 mod fixture;
 mod memory;
-use super::super::{MAX_TEST_MS, manifest::MAX_LANES};
+use super::super::{
+    MAX_TEST_MS,
+    manifest::{MAX_LANES, provided},
+    report::Reporter,
+};
 use crate::run::{
     admission::{Target, label},
     valid_argv,
@@ -43,6 +47,11 @@ pub(super) struct Case {
     pub runner: Option<Task>,
     pub estimate_ms: Option<u64>,
     pub timeout_ms: Option<u64>,
+    #[serde(
+        default,
+        deserialize_with = "provided",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub report: Option<Reporter>,
     #[serde(
         default,
@@ -64,13 +73,6 @@ pub(super) struct Case {
     pub memory_mib: Option<u64>,
 }
 
-// Omitting the field inherits the suite policy. Reject explicit nulls.
-fn provided<'de, D: serde::Deserializer<'de>, T: Deserialize<'de>>(
-    data: D,
-) -> Result<Option<T>, D::Error> {
-    T::deserialize(data).map(Some)
-}
-
 fn runner<'de, D: serde::Deserializer<'de>>(
     data: D,
 ) -> std::result::Result<Option<Task>, D::Error> {
@@ -78,14 +80,6 @@ fn runner<'de, D: serde::Deserializer<'de>>(
     super::super::manifest::runner(&name)
         .map(Some)
         .map_err(serde::de::Error::custom)
-}
-
-#[derive(Clone, Copy, Deserialize, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub(super) enum Reporter {
-    Libtest,
-    Unittest,
-    Tap,
 }
 
 impl Suite {

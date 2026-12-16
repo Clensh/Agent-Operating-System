@@ -1,31 +1,10 @@
 //! Bound diagnostics once per suite, retain every group outcome in
 //! declaration order, and keep parser checks separate from process success.
-use super::spec::{Case, Reporter};
+use super::spec::Case;
 use crate::command::Output;
 use anyhow::Result;
 use serde_json::{Value, json};
 use std::time::Duration;
-
-impl Reporter {
-    fn count(self, stdout: &str, stderr: &str) -> Option<u64> {
-        let value = match self {
-            Self::Libtest => stdout.lines().rev().find_map(|s| {
-                s.strip_prefix("test result: ok. ")?
-                    .split_once(" passed;")
-                    .map(|(n, _)| n)
-            }),
-            Self::Tap => stdout.lines().rev().find_map(|s| s.strip_prefix("# pass ")),
-            Self::Unittest => stderr.lines().rev().find_map(|line| {
-                let mut fields = line.strip_prefix("Ran ")?.split_whitespace();
-                let count = fields.next()?;
-                (matches!(fields.next()?, "test" | "tests") && fields.next()? == "in")
-                    .then_some(count)
-            }),
-        }?;
-        // Never allow an untrusted count to overflow the aggregate.
-        value.parse::<u32>().ok().map(u64::from)
-    }
-}
 
 pub(super) struct Outcomes {
     results: Vec<Value>,
@@ -75,7 +54,7 @@ impl Outcomes {
         idx: usize,
         case: &Case,
         elapsed: Duration,
-        result: Result<Output>,
+        mut result: Result<Output>,
         delay: impl FnOnce() -> Option<u64>,
     ) -> bool {
         let (cost, command_ms, comparing) = result
@@ -83,8 +62,14 @@ impl Outcomes {
             .map(|out| (out.cost, out.elapsed_ms, out.stdout_check.is_some()))
             .unwrap_or_default();
         let mut row = json!({"id":case.id,"elapsed_us":elapsed.as_micros()});
+        if let Some(reporter) = case.report
+            && let Ok(out) = result.as_mut()
+            && let Some(n) = reporter.check(out, false).record(&mut row)
+        {
+            *self.reported.get_or_insert(0) += n;
+        }
         let mut difference = None;
-        let (mut ok, mut reason, stdout, stderr) = match result {
+        let (ok, reason, stdout, stderr) = match result {
             Ok(out) => {
                 if let Some(check) = out.stdout_check {
                     self.stdout_checks += 1;
@@ -100,19 +85,6 @@ impl Outcomes {
             }
             Err(err) => (false, format!("{err:#}"), String::new(), String::new()),
         };
-        let mut count = None;
-        if let Some(reporter) = case.report
-            && ok
-        {
-            count = reporter.count(&stdout, &stderr);
-            if let Some(n) = count {
-                *self.reported.get_or_insert(0) += n;
-            } else {
-                ok = false;
-                reason =
-                    "Test process exited successfully without the requested test summary".into();
-            }
-        }
         row["ok"] = json!(ok);
         if let Some(ms) = cost.cpu_ms {
             row["cpu_ms"] = json!(ms);
@@ -122,9 +94,6 @@ impl Outcomes {
         }
         if let Some(kib) = cost.peak_rss_kib {
             row["peak_rss_kib"] = json!(kib);
-        }
-        if let Some(n) = count {
-            row["reported_tests"] = json!(n);
         }
         let log = if ok {
             self.passed += 1;
@@ -199,24 +168,5 @@ impl Outcomes {
                 "slowest":slowest,"results":self.results
             }
         })
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn read_native_final_summaries_and_reject_missing_counts() {
-        assert_eq!(
-            Reporter::Libtest.count("test result: ok. 8 passed; 0 failed; 1 ignored;\n", ""),
-            Some(8)
-        );
-        assert_eq!(
-            Reporter::Unittest.count("", "Ran 1 test in 0.021s\n\nOK"),
-            Some(1)
-        );
-        assert_eq!(Reporter::Tap.count("# pass 0\n# pass 5\n", ""), Some(5));
-        assert_eq!(Reporter::Unittest.count("Ran 3 tests in 0.3s", ""), None);
-        assert_eq!(Reporter::Libtest.count("running 2 tests", ""), None);
     }
 }

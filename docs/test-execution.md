@@ -4,6 +4,7 @@ Start with `aos ci run` in a trusted checkout. Find the longest step and compare
 
 | What takes time | What to try | How to check it |
 | --- | --- | --- |
+| A test runner starts too many processes | [Size its own pool](#size-a-runners-own-worker-pool) | Compare time, memory pressure and failure counts for the same files. |
 | Independent binaries waiting behind each other | Put them in a `suite` | Compare time to the last result with a fixed worker pool. |
 | Single-threaded groups slow down when they run together | Compare [CPU placement](#spread-independent-groups-across-cpus) with ordinary scheduling | Keep the group limit fixed. Compare CPU, elapsed time and the longest group. |
 | A slow setup repeated by every integration test | Build one fresh fixture and give writers private copies | Include fixture creation, copying and cleanup in wall time. |
@@ -16,6 +17,37 @@ Start with `aos ci run` in a trusted checkout. Find the longest step and compare
 | A large compile before the first assertion | Capture test binaries once in discovery, or [prepare a build](ci.md) | Report the build and execution intervals separately. |
 
 When several checks need the same data, [compare separate and combined calls](benchmarks/0.9.10.md). The [byte measurements](benchmarks/0.9.7.md) compare whole jobs, individual operations and CPU time against both ordinary typed array reductions and indexed loops. The [record measurements](benchmarks/0.9.6.md) compare a reusable index with both sorting and counting in eight languages. The [JSON measurements](benchmarks/0.9.5.md) separate time inside each assertion from whole processes and complete jobs. The [ordered output measurements](benchmarks/0.9.4.md) compare identical programs across releases, including time inside the producer. The [17-language comparison](benchmarks/0.9.3.md) separates startup, verification and the effect of running more commands under the same memory cap. See the [placement and output comparison](benchmarks/0.9.2.md) for a 214-test workload and two upstream language suites. See the [210-test breakdown](benchmarks/0.9.1.md) for time inside tests, CPU cost and cases where the batch finished sooner but individual checks took longer. The [0.9.0 measurements](benchmarks/0.9.0.md) include cross-language comparisons and fractional CPU quotas.
+
+## Size a runner’s own worker pool
+
+Use `worker_pool` if one command already distributes tests to worker processes and accepts a positive integer in an environment variable. The runner must actually read the named variable. For example, a project can configure Vitest’s `maxWorkers` from `process.env.UNIT_TEST_WORKERS`.
+
+```json
+{
+  "version": 1,
+  "steps": [{
+    "id": "site",
+    "argv": ["npm", "test"],
+    "memory_mib": 896,
+    "worker_pool": {"env": "UNIT_TEST_WORKERS", "worker_mib": 448, "max": 4},
+    "report": "vitest"
+  }]
+}
+```
+
+Here the first worker, coordinator and temporary data share a reservation of 896 MiB. A second worker brings the estimate to 1,344 MiB. Each additional worker costs one CPU slot, one command slot and another 448 MiB. Start with a conservative estimate that includes child processes. Check `thread_plan` and `memory_plan_mib` in `aos ci plan`. Resource pressure or other work can reduce the launch count. Check `worker_pool.workers` in the result for the value actually passed to the command.
+
+- Use one `argv` test command with `memory_mib`. Omit `threads` or use `"auto"`. Keep `max` between 1 and 64. Use a project variable of up to 64 uppercase letters, digits or underscores starting with a letter and ending in `_WORKERS`. A smaller inherited positive integer wins. Invalid inherited values stop planning.
+- For phases that never overlap, such as two Vitest projects with distinct group orders, `"env":["UNIT_TEST_WORKERS","BROWSER_TEST_WORKERS"]` selects one count for both. Use up to eight distinct variables. The smallest inherited limit applies to every phase. Use the largest memory estimates across phases. If the phases run together, split them into separately budgeted steps.
+- Each worker gets the same environment. `AOS_THREADS` and the named project variable give the total process count. Agent OS sets inner compiler and numerical library thread hints to one. The command owns its process pool for the whole run. It cannot borrow extra slots on a wait. These are estimates and hints. They cannot enforce a limit on software that ignores them.
+- Use ordinary steps for commands that need parallel library kernels in each process. Use a `suite` to launch separate commands. When the application runs several pools at once, budget for all of them or split the work into distinct steps.
+- Optional `report` on a single `argv` step accepts the same names as a suite case. The command must exit successfully and report a positive test count. The result contains `reported_tests`. Without `report` the exit status determines success. For built-in runners keep their native checks, or request a reporter on a suite case.
+
+### Share Node compilation within one command
+
+A runner that launches a fresh Node process for every file may compile the same libraries hundreds of times. On supported Node versions, set `"node_compile_cache": true` and `"scratch_mib": 64` on an `argv` step to let children reuse V8 bytecode. The setting is independent of `worker_pool`. It leaves file isolation, the test list, retries and timeouts with the project. Every run starts with an empty private directory, including runs without `--fresh`. The runner removes that directory when the step ends. Include both scratch files and bytecode in the estimate. [Node’s compile cache](https://nodejs.org/api/module.html#module-compile-cache) can cost time on the first load.
+
+Only enable this on a trusted command whose children can safely share a writable cache. Keep it off for coverage, profiling, debugging, memory or storage isolation checks and tests of the module loader. V8 coverage can lose precision when loading cached code. The planner refuses conflicting Node settings and obvious instrumentation flags. It cannot see what a project script will enable internally. The result field `node_compile_cache` indicates that Agent OS supplied a directory. It does not prove a cache hit. Older runtimes can ignore the setting.
 
 ## Independent groups in any language
 
@@ -46,8 +78,22 @@ This example belongs in `.aos/ci.json`. The project owns the program names and a
 - A group has a unique `id` of 1–48 ASCII letters, digits, dots, underscores or hyphens. The names `.` and `..` are reserved. Give it one [native runner](checks.md) or an `argv` array. `cwd` is relative to the suite directory and must stay inside it.
 - A group is one independently scheduled unit. It can contain many tests. Keep shared fixtures, ordered tests, global resources and process-scoped hooks in one group. Put dependencies in separate steps with `after`. Use `exclusive` on steps that share a writable build tree. Private temporary directories do not isolate source files, ports, services or accounts.
 - A group inherits the step deadline. Its optional `timeout_ms` can shorten it. An explicit `estimate_ms` takes priority over history. Both values accept 1 through 7,200,000. The pipeline deadline always applies.
-- `report` accepts `libtest`, `unittest` or `tap`. A requested summary must be present. The suite rejects an aggregate reported count of zero. Libtest and TAP count passes, while unittest reports tests run, which can include skips. Counts from different reporters have different meanings. With no reporter a successful command supplies only an exit status and any native runner checks.
+- `report` accepts `libtest`, `unittest`, `tap`, `pytest` or `vitest`. A requested summary must be present. The suite rejects an aggregate reported count of zero. Libtest, TAP, pytest and Vitest count passes. The unittest reporter reports tests run, which can include skips. Counts from different reporters have different meanings. With no reporter a successful command supplies only an exit status and any native runner checks.
 - Every group runs on every full invocation unless cancelled, blocked by a failed prerequisite or prevented by a limit or error. Failures do not suppress independent siblings. A failed suite blocks its dependent steps. Timing hints can change order and overlap. Every scheduled group still runs.
+
+### Verify Vitest results
+
+Use `{"id":"frontend","argv":["npm","test"],"report":"vitest"}` when `npm test` calls `vitest run`. Use a single invocation with Vitest’s default terminal reporter. You can also use this reporter on an individual command step. Agent OS checks file totals, test totals, start time and duration. Any reported unhandled error, type error or leak fails the run, including when a wrapper returns zero. It recognizes the performance advice that Vitest 5 can append. It requires a passing file and a passing test in that group. The count excludes expected failures, skips and todos. The `vitest` object preserves file and test counts independently, including when a failed hook leaves all assertions green. The console, Mac and `--summary` show separate failure counts. If present, `test_percent` gives Vitest’s share of tracked time in tests. Concurrent work can overlap, so use the command’s elapsed time for wall-clock comparisons.
+
+An unsuccessful exit fails the group even if Vitest printed a successful summary first.
+
+The parser supports plain and colored Vitest 5 output. Use `--no-color` when another tool decorates the logs. Omit `report` when you need custom reporters, watch mode or additional output after the summary. If you run Vitest in a suite, reserve enough memory for the entire worker pool in that group. Avoid scheduling several full pools on top of each other.
+
+### Verify pytest results
+
+For one group, use `{"id":"linear","argv":["python3","-m","pytest","-q","--color=no","tests/linear"],"report":"pytest"}`. The runner reads the final nonempty stdout line of a normal or quiet terminal summary. It counts only the `passed` field. Skips, expected failures, unexpected passes, deselections and warnings do not add to that count. An unsuccessful exit fails the group independently.
+
+Use one pytest invocation per group. Avoid `-qq`, custom result formats and printing extra lines after the session summary. If a plugin changes the format, omit `report` and check the plugin output separately. The reporter expects trusted commands and plain text. It cannot authenticate output generated by a test program.
 
 ### Discover groups without guessing filenames
 
@@ -99,6 +145,14 @@ Graph, memory, process and suite limits always apply. `--fresh` ignores history.
 
 The JSON result includes `suite.discovery_ms`, `execution_ms`, `peak_parallelism`, `adaptive_increases`, `paired`, `io_recoveries`, `slowest`, `first_failure` and a `results` array in declaration order. Group `elapsed_us` includes process time, private copies and teardown. Summing overlapping durations overstates wall time. `--summary` prints the major intervals. For a queued job, **Jobs** shows running groups, elapsed time, available worker metrics and a bounded private log. Running output is transient. Final diagnostics give failed groups priority. If a group fails, the console and Mac client show the first failure observed even while other groups are running. The shared progress feed carries the group ID. Command output is available separately in the selected job.
 
+### Running numerical tests
+
+A matrix or dataframe library may create its own worker pool. A one-thread test can then occupy several CPUs while other checks run. Agent OS sets per-process hints for [OpenBLAS](https://www.openmathlib.org/OpenBLAS/docs/runtime_variables/), [BLIS](https://github.com/flame/blis/blob/master/docs/Multithreading.md), [oneMKL](https://www.intel.com/content/www/us/en/docs/onemkl/developer-guide-linux/2026-2/improving-performance-with-threading.html), [NumExpr](https://numexpr.readthedocs.io/en/latest/user_guide.html) and [Polars](https://docs.pola.rs/api/python/stable/reference/api/polars.thread_pool_size.html).
+
+The scheduler keeps smaller positive thread settings. The numerical hints respect the OpenMP thread allocation, except for Polars which has an independent pool. NumExpr also observes the configured maximum or its default of 64. These are startup settings. Libraries can use a different backend, configure their own pools or ignore them.
+
+If concurrency is part of the test, declare a separate step with the required `threads` and check the actual library pool from the test. Each independent suite group receives **one** thread, even when the suite can run several at once. A smaller pool can save CPU time and still make a particular test slower on an otherwise idle machine.
+
 ### Spread independent groups across CPUs
 
 Try `"spread_cpus": true` **inside the suite** for single-threaded groups. On Linux, Agent OS can ask the kernel to [restrict a child to one allowed logical CPU](https://man7.org/linux/man-pages/man2/sched_setaffinity.2.html) before the program runs. This works with native runners and arbitrary commands. Descendants inherit that restriction, so a tool can see fewer processors. Keep the default for internally parallel groups, tools that adjust their own CPU masks and tests of machine topology.
@@ -109,7 +163,7 @@ Suites that opt in share a pool within one pipeline. Each group gets a different
 
 ### Commands with heavy output
 
-All runners and custom commands use the same log reader. Each stream starts with an 8 KiB buffer. For long logs it keeps the first and last 4 KiB plus a truncation marker. The live view has its own rolling window. Discovery and binary stdout checks read their inputs in full, with separate limits.
+All runners and custom commands use the same log reader. Each stream starts with 512 bytes and grows to 8 KiB when the initial buffer fills. For long logs it keeps the first and last 4 KiB plus a truncation marker. The live view has its own rolling window. Discovery and binary stdout checks read their inputs in full, with separate limits.
 
 On Linux the reader can check the running command's [write counters](https://man7.org/linux/man-pages/man5/proc_pid_io.5.html) after 512 KiB and, if needed, 2 MiB. A large write can still be in progress at the first check. At least 128 KiB of completed writes averaging 16 KiB or more enable a 64 KiB ring behind the 4 KiB prefix. The worker also asks for up to 256 KiB of [pipe capacity](https://man7.org/linux/man-pages/man2/F_GETPIPE_SZ.2const.html) without shrinking a larger pipe. The counters cover all descriptors and can include completed children. They decide whether to enter the bulk path.
 

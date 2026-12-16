@@ -115,8 +115,12 @@ impl Scratch<'_> {
         }
     }
 
+    pub fn path(&self) -> &Path {
+        self.dir.path()
+    }
+
     pub fn apply(&self, cmd: &mut Command) {
-        self.set_path(cmd, self.dir.path());
+        self.set_path(cmd, self.path());
     }
 
     pub fn for_case(&self) -> Result<TempDir> {
