@@ -20,6 +20,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 from qa.worker import isolated_worker
+from qa.vitest_progress import verify as check_vitest_progress
 
 CLIENT = Path(__file__).resolve().parents[1] / "client/mac/agent-os"
 
@@ -41,6 +42,14 @@ def check(home, binary):
         json.dumps({"version": 1, "steps": [{"id": "check", "argv": ["true"]}]})
     )
     with isolated_worker(home, binary) as env:
+
+        def aos(*args):
+            return json.loads(subprocess.check_output(
+                [binary, *args], cwd=project, env=env, timeout=5
+            ))
+
+        if aos("resources").get("ci_restriction") == "Low disk space":
+            raise RuntimeError("Low disk space for the test worker. Set TMPDIR to a larger volume.")
 
         def git(*args):
             return (
@@ -89,8 +98,8 @@ def check(home, binary):
                 if reply.status != 200 or not json.loads(reply.read())["key"]:
                     raise RuntimeError("split claim was not accepted")
 
-            def run(expected, error=None, resume=None):
-                out = io.StringIO()
+            def run(expected, error=None, resume=None, output=None):
+                out = output if output is not None else io.StringIO()
                 with (
                     contextlib.closing(client["Tunnel"](str(path))) as http,
                     contextlib.redirect_stdout(out),
@@ -120,6 +129,7 @@ def check(home, binary):
                 != 1
             ):
                 raise RuntimeError("fast check missing or reported twice")
+            check_vitest_progress(home, file, run)
             suite = {
                 "case_memory_mib": 16,
                 "cases": [
@@ -223,11 +233,6 @@ def check(home, binary):
             }
             file.write_text(json.dumps(config))
 
-            def aos(*args):
-                return json.loads(subprocess.check_output(
-                    [binary, *args], cwd=project, env=env, timeout=5
-                ))
-
             # The checkout now contains the long suite. Resuming the
             # original job must read its own inputs and never run this one.
             first = re.search(r"^VPS job ([0-9a-f-]{36}) ", passed).group(1)
@@ -302,7 +307,7 @@ def check(home, binary):
             if run(None, "CI is disabled"):
                 raise RuntimeError("submitted work in agents-only mode")
             print(
-                "Private CI client · final steps, commit, maintenance and role checks passed"
+                "Private CI client · live counts, final steps, commit, maintenance and role checks passed"
             )
         finally:
             child.terminate()

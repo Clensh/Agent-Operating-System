@@ -1,11 +1,15 @@
 //! Parse an explicitly requested terminal summary. Only successful exits count.
+mod observed;
+mod request;
+pub(super) use request::Reporter;
 mod vitest;
+pub(super) use observed::{Counts as Partial, Observed};
 use serde::{Deserialize, Serialize};
 use vitest::Breakdown;
 
 #[derive(Clone, Copy, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
-pub(super) enum Reporter {
+enum Format {
     Libtest,
     Pytest,
     Vitest,
@@ -18,7 +22,12 @@ const MISSING: &str = "Test process exited successfully without the requested te
 /// Keep terminal, console and SSH presentation consistent. A teardown
 /// failure can leave every individual assertion green.
 pub(super) fn detail(step: &serde_json::Value) -> Option<String> {
-    let report = Breakdown::deserialize(step.get("vitest")?).ok()?;
+    let Some(record) = step.get("vitest") else {
+        return Partial::deserialize(step.get("vitest_partial")?)
+            .ok()
+            .map(|n| n.detail());
+    };
+    let report = Breakdown::deserialize(record).ok()?;
     let t = report.tests;
     let files = report.files.failed;
     let plural = |n| if n == 1 { "" } else { "s" };
@@ -82,7 +91,7 @@ impl Reporter {
     // A failed process can supply useful diagnostics but never a pass count.
     // Suites require a positive aggregate. Single commands stand on their own.
     pub(super) fn check(self, output: &mut crate::command::Output, single: bool) -> Checked {
-        let mut checked = self.read(&output.stdout, &output.stderr);
+        let mut checked = self.format().read(&output.stdout, &output.stderr);
         let count = checked.count.take();
         if !output.ok {
             return checked;
@@ -90,7 +99,12 @@ impl Reporter {
         if let Some(n) = count
             && (n != 0 || !single)
         {
-            checked.count = Some(n);
+            if let Some(reason) = self.discrepancy(n, checked.vitest.as_ref()) {
+                output.ok = false;
+                output.reason = reason;
+            } else {
+                checked.count = Some(n);
+            }
         } else {
             output.ok = false;
             output.reason = match (count, &checked.vitest) {
@@ -102,7 +116,9 @@ impl Reporter {
         }
         checked
     }
+}
 
+impl Format {
     #[cfg(test)]
     fn count(self, stdout: &str, stderr: &str) -> Option<u64> {
         self.read(stdout, stderr).count
@@ -216,16 +232,16 @@ mod tests {
     #[test]
     fn read_native_final_summaries_and_reject_missing_counts() {
         assert_eq!(
-            Reporter::Libtest.count("test result: ok. 8 passed; 0 failed; 1 ignored;\n", ""),
+            Format::Libtest.count("test result: ok. 8 passed; 0 failed; 1 ignored;\n", ""),
             Some(8)
         );
         assert_eq!(
-            Reporter::Unittest.count("", "Ran 1 test in 0.021s\n\nOK"),
+            Format::Unittest.count("", "Ran 1 test in 0.021s\n\nOK"),
             Some(1)
         );
-        assert_eq!(Reporter::Tap.count("# pass 0\n# pass 5\n", ""), Some(5));
-        assert_eq!(Reporter::Unittest.count("Ran 3 tests in 0.3s", ""), None);
-        assert_eq!(Reporter::Libtest.count("running 2 tests", ""), None);
+        assert_eq!(Format::Tap.count("# pass 0\n# pass 5\n", ""), Some(5));
+        assert_eq!(Format::Unittest.count("Ran 3 tests in 0.3s", ""), None);
+        assert_eq!(Format::Libtest.count("running 2 tests", ""), None);
     }
 
     #[test]

@@ -116,11 +116,21 @@ This example belongs in `.aos/ci.json`. The project owns the program names and a
 - `report` accepts `libtest`, `unittest`, `tap`, `pytest` or `vitest`. A requested summary must be present. The suite rejects an aggregate reported count of zero. Libtest, TAP, pytest and Vitest count passes. The unittest reporter reports tests run, which can include skips. Counts from different reporters have different meanings. With no reporter a successful command supplies only an exit status and any native runner checks.
 - Every group runs on every full invocation unless cancelled, blocked by a failed prerequisite or prevented by a limit or error. Failures do not suppress independent siblings. A failed suite blocks its dependent steps. Timing hints can change order and overlap. Every scheduled group still runs.
 
+### Require an exact count
+
+When a job runs a fixed set of tests, replace `"report":"pytest"` with `"report":{"format":"pytest","expected":42}`. This works on a single `argv` step or a suite group with any supported reporter. Use a positive integer and the reporter's counting rule above. Both smaller and larger totals fail. Leave this option out for jobs whose test list changes normally.
+
+With Vitest you can also check file and test totals. For example, `"report":{"format":"vitest","expected":42,"files":7,"listed":45}` requires 42 passes and 45 tests in seven files, including all skips, todos and expected failures in the 45. A count mismatch preserves the Vitest breakdown and withholds `reported_tests` for that command. Check identities separately when the same count could represent different tests.
+
 ### Verify Vitest results
 
 Use `{"id":"frontend","argv":["npm","test"],"report":"vitest"}` when `npm test` calls `vitest run`. Use a single invocation with Vitest’s default terminal reporter. You can also use this reporter on an individual command step. Agent OS checks file totals, test totals, start time and duration. Any reported unhandled error, type error or leak fails the run, including when a wrapper returns zero. It recognizes the performance advice that Vitest 5 can append. It requires a passing file and a passing test in that group. The count excludes expected failures, skips and todos. The `vitest` object preserves file and test counts independently, including when a failed hook leaves all assertions green. The console, Mac and `--summary` show separate failure counts. If present, `test_percent` gives Vitest’s share of tracked time in tests. Concurrent work can overlap, so use the command’s elapsed time for wall-clock comparisons.
 
 An unsuccessful exit fails the group even if Vitest printed a successful summary first.
+
+For a single `argv` step with `"report":"vitest"`, live progress shows how many file reports have appeared on stdout and how many tests they list. If the run ends without a complete summary, `vitest_partial` preserves those observations. The Mac CLI prints a progress line when the file count crosses a power of two, when the first failed file appears or when output reaches a limit. An interrupted run still fails. Only the complete summary can supply `reported_tests`.
+
+The counters describe lines from the reporter. A retry or a test that prints a matching line can add another observation. A quiet reporter may omit files. The reader examines the first 512 KiB and skips lines longer than 1 KiB. Check `limited` for either limit. The record contains counts and file timings in milliseconds. Concurrent file times can overlap. Use elapsed time to compare runs.
 
 The parser supports plain and colored Vitest 5 output. Use `--no-color` when another tool decorates the logs. Omit `report` when you need custom reporters, watch mode or additional output after the summary. If you run Vitest in a suite, reserve enough memory for the entire worker pool in that group. Avoid scheduling several full pools on top of each other.
 

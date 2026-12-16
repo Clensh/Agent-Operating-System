@@ -24,6 +24,14 @@ pub(crate) use usage::Cost;
 
 // The largest per-stream suffix a rolling observer may retain.
 pub(crate) const LOG_WINDOW: usize = 4096;
+// A pipe can skip a large backlog only after this many observed bytes.
+pub(crate) const OBSERVED_PREFIX: usize = 512 << 10;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Stream {
+    Stdout,
+    Stderr,
+}
 
 #[derive(Serialize)]
 pub(crate) struct Output {
@@ -54,7 +62,7 @@ pub(crate) async fn step(
     limit: Duration,
     cancel: impl Future<Output = ()>,
 ) -> Result<Output> {
-    execute(command, root, limit, cancel, |_| {}, Route::Direct).await
+    execute(command, root, limit, cancel, |_, _| {}, Route::Direct).await
 }
 
 pub(crate) async fn discover(
@@ -68,7 +76,7 @@ pub(crate) async fn discover(
         root,
         limit,
         std::future::pending(),
-        observe,
+        |_, data| observe(data),
         Route::Discovery,
     )
     .await?;
@@ -92,7 +100,7 @@ pub(crate) async fn step_observed(
     root: &Path,
     limit: Duration,
     expected: Option<Expected>,
-    observe: impl Fn(&[u8]),
+    observe: impl Fn(Stream, &[u8]),
 ) -> Result<Output> {
     execute(
         command,
@@ -116,7 +124,7 @@ async fn execute(
     root: &Path,
     limit: Duration,
     cancel: impl Future<Output = ()>,
-    observe: impl Fn(&[u8]),
+    observe: impl Fn(Stream, &[u8]),
     route: Route,
 ) -> Result<Output> {
     let (format, measure, expected) = match route {
@@ -146,14 +154,20 @@ async fn execute(
             let comparison = expected.check(stdout).await?;
             return std::io::Result::Ok((String::new(), false, Some(comparison)));
         }
-        let (log, clipped) = collect(stdout, &observe, format, &producer).await?;
+        let (log, clipped) = collect(
+            stdout,
+            |data| observe(Stream::Stdout, data),
+            format,
+            &producer,
+        )
+        .await?;
         Ok((log, clipped, None))
     };
     let mut logs = Box::pin(futures_util::future::join(
         output,
         collect(
             child.stderr.take().unwrap(),
-            &observe,
+            |data| observe(Stream::Stderr, data),
             Format::Log,
             &producer,
         ),

@@ -83,7 +83,10 @@ async fn log<P: AsyncRead + Unpin>(
             }
             // Sample only long logs. At the first check the producer may
             // still be blocked in its first megabyte-sized write.
-            if (total == 512 << 10 || total == 2 << 20) && bytes.len() == HALF * 2 && burst(&pipe) {
+            if (total == super::OBSERVED_PREFIX || total == 2 << 20)
+                && bytes.len() == HALF * 2
+                && burst(&pipe)
+            {
                 // Leave the last retained bytes in place until the first large
                 // read completes. Short logs never allocate the wider ring.
                 bytes.resize(HALF + (64 << 10), 0);

@@ -97,7 +97,7 @@ pub fn capabilities(root: &Path) -> Value {
             "browsers":"Explicit trusted terminal only. Run aos ci browsers chromium webkit (or firefox) before a long Playwright run. Add chromium-full if the project uses chromium.executablePath(). Loads the project dependency. Probes each requested engine headless on an offline page without installing it. A failure exits nonzero. Planning never loads project code.",
             "toolchain":"Optional node24 on test steps selects the installed Node 24, npm and npx for the whole step. Install dependencies with the same runtime using aos with node24 -- npm ci. Default PATH is unchanged.",
             "worker_pool":"For one argv command that reads a custom *_WORKERS variable, set worker_pool with env, max (1 to 64) and worker_mib. Set memory_mib for the parent and first worker. Each extra worker costs worker_mib and one CPU by default. For measured waits set worker_millicores (250 to 1000). Use worker_tasks for peak threads and processes per worker including the parent. For sequential phases env accepts up to eight names sharing one size. Do not combine pools running at the same time.",
-            "report":"A single argv test step may request one of suites.reports. Requires a successful exit and a positive reported_tests value.",
+            "report":"A single argv test step may request one of suites.reports. Requires a successful exit and a positive reported_tests value. A step or suite group with stable counts can set report to an object with format and expected. Only Vitest accepts optional files and listed totals.",
             "scratch":"Use only for disposable temporary data. Never for durability tests. Check the actual backend in steps[].scratch.",
             "sdk":"aos ci sdk locates the Linux C ABI and checks.node, checks.typescript and checks.python for serialized JSON or records. Use assertEqual or assert_equal and close each reference. JSON keeps exact number tokens and rejects duplicate keys. C callers use --json-library with aos_json.h or --records-library with aos_records.h. Require zero per check.",
             "reduce":"aos ci reduce OP[,OP...] COUNT MAX_MIB accepts 1–32 checks in order. Choose sum, xor, or, and, min, max, count=BYTE or a range search. Send COUNT buffers prefixed by a 4-byte big-endian size. Require ID and one result per check, close stdin and verify exit status. These calculations cannot prove equality.",
@@ -120,7 +120,7 @@ fn suite_options() -> Value {
     json!({
         "inputs":["cases","discover"],"commands":["runner","argv"],
         "reports":["libtest","unittest","tap","pytest","vitest"],"max_groups":4096,
-        "vitest":"Use one vitest run with the default terminal summary per group. Requires complete test and file totals and counts passes only.",
+        "vitest":"Use one vitest run with the default terminal summary per group. Requires complete test and file totals and counts passes only. A single argv step shows provisional file counts while running and vitest_partial if interrupted after file reports.",
         "pytest":"Use one pytest -q --color=no invocation per group. The final stdout line must report passes.",
         "threads":"One thread per case, including OpenBLAS, BLIS, MKL, NumExpr and Polars hints. Test parallel behavior in a separate step with the required threads.",
         "memory":"case_memory_mib","disposable":"scratch_mib",

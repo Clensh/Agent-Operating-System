@@ -85,6 +85,8 @@ fn the_queue_distinguishes_failed_files_from_failed_cases_without_repeating_the_
     let report = serde_json::json!({"steps":[{
         "id":"site","ok":false,"threads":2,
         "worker_pool":{"workers":2,"env":"APP_WORKERS"},
+        "vitest_partial":super::super::report::Observed::default()
+            .feed(" ✓ private.test.js (1 test) 32ms\n".as_bytes()).unwrap(),
         "vitest":{
             "files":{"passed":2,"failed":1,"skipped":0,"expected_fail":0,"todo":0,"total":3},
             "tests":{"passed":8,"failed":0,"skipped":1,"expected_fail":0,"todo":0,"total":9},
@@ -106,4 +108,43 @@ fn the_queue_distinguishes_failed_files_from_failed_cases_without_repeating_the_
     assert_eq!(view[0]["workers"], 2);
     assert!(!view.to_string().contains("private"));
     assert!(crate::run::ci::summary(&report).contains(text));
+}
+
+#[test]
+fn live_file_counts_survive_snapshots_without_exposing_test_names() {
+    let dir = tempfile::tempdir().unwrap();
+    let paths = Paths {
+        run: dir.path().to_owned(),
+        ..Paths::from_env()
+    };
+    let stream = Progress::new(&paths, "job");
+    let allocation = Allocation {
+        threads: 2,
+        memory_mib: 128,
+        overlap_cpu_percent: None,
+    };
+    let active = row("test", &Value::Null, Some((123, allocation)));
+    let queued = row("other", &Value::Null, None);
+    *stream.latest.borrow_mut() = Some(Snapshot {
+        id: "job".into(),
+        steps: vec![active, queued],
+        log_revision: 1,
+    });
+    let counts = super::super::report::Observed::default()
+        .feed(" ❯ private.test.js (1 test) 32ms\n".as_bytes())
+        .unwrap();
+    stream.files(0, counts);
+    stream.files(1, counts);
+    assert!(stream.changed.get());
+    records::save(dir.path(), FILE, stream.latest.borrow().as_ref().unwrap()).unwrap();
+    let state = read(&paths).unwrap();
+    let detail = "partial · 1 file report · 1 test listed · 1 failed file · 0 failed tests";
+    assert_eq!(state.steps[0].test_detail.as_deref(), Some(detail));
+    assert!(state.steps[0].reported_tests.is_none());
+    assert!(state.steps[1].test_detail.is_none());
+    let interrupted = serde_json::json!({"steps":[{"id":"test","ok":false,"vitest_partial":counts,"stdout":"private"}]});
+    let final_rows = Progress::finished(&interrupted).unwrap();
+    assert_eq!(final_rows[0]["test_detail"], detail);
+    assert!(super::super::summary(&interrupted).contains(detail));
+    assert!(!final_rows.to_string().contains("private"));
 }

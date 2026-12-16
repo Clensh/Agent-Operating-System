@@ -43,6 +43,30 @@ class Tunnel:
 
 
 class Progress(unittest.TestCase):
+    def test_partial_reports_show_first_failure_without_repeating_every_file(self):
+        show = ci.__globals__["report_steps"]
+        seen = {}
+        row = {"id": "browser", "state": "running", "workers": 2}
+        final = "partial · 13 file reports · 52 tests listed · 2 failed files · 0 failed tests"
+        stream = io.StringIO()
+        with contextlib.redirect_stdout(stream):
+            show([dict(row, test_detail="partial · 1 file report · 1 test listed\npassed   other")], seen)
+            for i in range(2, 14):
+                progress = f"partial · {i} file reports · {i * 4} tests listed"
+                if i >= 11:
+                    progress += " · " + ("1 failed file" if i == 11 else "2 failed files") + " · 0 failed tests"
+                for _ in range(2):
+                    show([dict(row, test_detail=progress)], seen)
+            show([dict(row, state="failed", test_detail=final, elapsed_ms=1200)], seen)
+        lines = stream.getvalue().splitlines()
+        self.assertEqual(len(lines), 6)
+        self.assertEqual(lines[0], "running  browser · 2 workers")
+        for line, count in zip(lines[1:-1], (2, 4, 8, 11)):
+            self.assertIn(f"partial · {count} file reports", line)
+        self.assertIn("1 failed file", lines[-2])
+        self.assertIn("1200 ms · 2 workers · " + final, lines[-1])
+        self.assertNotIn("other", stream.getvalue())
+
     def test_worker_count_and_file_failures_survive_reconnect_without_duplicate_lines(self):
         show = ci.__globals__["report_steps"]
         seen = {}

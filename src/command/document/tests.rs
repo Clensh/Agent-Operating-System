@@ -121,7 +121,7 @@ async fn an_expired_command_keeps_its_original_failure() {
         std::path::Path::new("."),
         Duration::ZERO,
         Some(expected),
-        |_| {},
+        |_, _| {},
     )
     .await
     .unwrap();

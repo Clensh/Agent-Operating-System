@@ -206,6 +206,16 @@ impl<'a> Progress<'a> {
         self.changed.set(true);
     }
 
+    pub(super) fn files(&self, index: usize, counts: super::report::Partial) {
+        if let Some(snapshot) = self.latest.borrow_mut().as_mut()
+            && let Some(row) = snapshot.steps.get_mut(index)
+            && row.state == "running"
+        {
+            row.test_detail = Some(counts.detail());
+            self.changed.set(true);
+        }
+    }
+
     pub(super) fn groups(
         &self,
         index: usize,

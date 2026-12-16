@@ -71,6 +71,10 @@ Use a list of env names only for phases that never run at the same time.
 For pytest use report pytest, a plain terminal summary and --color=no.
 For Vitest use report vitest with one default terminal summary.
 Both count passes only. Omit report for custom terminal output.
+For a fixed inventory use report {"format":"vitest","expected":42,"files":7,
+"listed":45}. All reporters support expected. Only Vitest takes files and listed.
+For a single Vitest argv step, live file counts are provisional. An interrupted
+run can return vitest_partial with file and test counts from the output so far.
 For many Node children in one trusted argv command, node_compile_cache
 with scratch_mib can share compiled code inside this step. Leave it off
 for coverage, profiling or tests of the module loader.

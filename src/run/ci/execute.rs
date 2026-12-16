@@ -112,6 +112,10 @@ impl Runner<'_> {
             .node_compile_cache
             .then(|| super::node_cache::create(scratch.as_ref()))
             .transpose()?;
+        let partial = pipeline.recipes[i]
+            .report
+            .is_some_and(super::report::Reporter::is_vitest)
+            .then(std::cell::RefCell::<super::report::Observed>::default);
         let mut output = run_commands(
             commands,
             Check::Runner(runner),
@@ -133,7 +137,16 @@ impl Runner<'_> {
                     workspace.apply(cmd);
                 }
             },
-            output,
+            |stream, chunk| {
+                output(chunk);
+                if stream == command::Stream::Stdout
+                    && let Some(reader) = &partial
+                    && let Some(counts) = reader.borrow_mut().feed(chunk)
+                    && let Some(live) = observer
+                {
+                    live.files(i, counts);
+                }
+            },
         )
         .await?;
         let checked = pipeline.recipes[i]
@@ -142,6 +155,13 @@ impl Runner<'_> {
         let mut page = json!(output);
         if let Some(result) = checked {
             result.record(&mut page);
+        }
+        // File lines can describe attempts. Only attach them if the
+        // process did not produce the authoritative terminal report.
+        if page.get("vitest").is_none()
+            && let Some(counts) = partial.and_then(|reader| reader.into_inner().counts())
+        {
+            page["vitest_partial"] = json!(counts);
         }
         if cache.is_some() {
             page["node_compile_cache"] = json!(true);
@@ -198,7 +218,7 @@ pub(super) async fn run_commands(
     deadline: Instant,
     threads: usize,
     setup: impl Fn(&mut Command),
-    observe: impl Fn(&[u8]),
+    observe: impl Fn(command::Stream, &[u8]),
 ) -> Result<command::Output> {
     let (runner, mut stdout) = match check {
         Check::Runner(task) => (task, None),

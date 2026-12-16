@@ -1,19 +1,23 @@
 //! Vitest's default terminal reporter. Read only the bounded tail, never
 //! search for pass text in console output printed by individual tests.
 use super::decimal;
+use std::borrow::Cow;
 
-fn plain(line: &str) -> Option<String> {
+pub(super) fn plain(line: &str) -> Option<Cow<'_, str>> {
     // Limit decoding to color and style sequences. Reject cursor motion.
-    let mut parts = line.split('\x1b');
-    let mut clean = String::from(parts.next()?);
-    for part in parts {
+    let Some((head, styled)) = line.split_once('\x1b') else {
+        return Some(Cow::Borrowed(line));
+    };
+    let mut clean = String::with_capacity(line.len());
+    clean.push_str(head);
+    for part in styled.split('\x1b') {
         let (style, rest) = part.strip_prefix('[')?.split_once('m')?;
         if !style.bytes().all(|c| c.is_ascii_digit() || c == b';') {
             return None;
         }
         clean.push_str(rest);
     }
-    Some(clean)
+    Some(Cow::Owned(clean))
 }
 
 fn field(line: &str, label: &str) -> Option<String> {
@@ -30,7 +34,7 @@ fn field(line: &str, label: &str) -> Option<String> {
 
 // Default Vitest 5 can append performance advice. Consume only whole
 // diagnostic blocks, separated from the summary by a blank line.
-fn advice(group: &[String]) -> bool {
+fn advice(group: &[Cow<'_, str>]) -> bool {
     let get = |i: usize| group[i].trim();
     let title = get(group.len() - 1);
     let note = get(0);

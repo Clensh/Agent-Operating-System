@@ -68,7 +68,7 @@ pub(super) async fn generate(
             runner.select_tools(task.index, cmd);
             cmd.env("AOS_FIXTURE", &path);
         },
-        |chunk| {
+        |_, chunk| {
             if let Some(live) = runner.observer {
                 live.log.append(&label, chunk);
             }

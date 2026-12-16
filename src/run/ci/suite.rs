@@ -143,7 +143,7 @@ impl Execution<'_, '_> {
                     space.set_path(cmd, temp.path());
                 }
             },
-            |chunk| {
+            |_, chunk| {
                 if let Some(live) = self.runner.observer {
                     live.log.append(&label, chunk);
                 }

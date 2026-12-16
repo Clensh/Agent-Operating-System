@@ -137,6 +137,24 @@ def preflight(client, key, project):
     sys.exit(f"{error} No job was queued.")
 
 
+PARTIAL = re.compile(
+    r"partial · ([1-9][0-9]{0,5}) file reports? · [0-9]{1,16} tests? listed"
+    r"( · [0-9]{1,6} failed files? · [0-9]{1,16} failed tests?)?( · output limit)?"
+)
+
+
+def file_progress(name, detail, previous):
+    # Bound progress output even on a large run or after a reconnect.
+    match = PARTIAL.fullmatch(detail)
+    if not match:
+        return
+    old, failed, limited = previous.get((name, "files"), (0, False, False))
+    level = int(match[1]).bit_length()
+    if level > old or (match[2] and not failed) or (match[3] and not limited):
+        print(f"running  {name} · {detail}", flush=True)
+        previous[name, "files"] = (max(old, level), failed or bool(match[2]), limited or bool(match[3]))
+
+
 def report_steps(steps, previous):
     for step in steps:
         name, state = step["id"], step["state"]
@@ -162,6 +180,9 @@ def report_steps(steps, previous):
             detail = f" · output differs at byte {byte}" if type(byte) is int and byte > 0 else ""
             print(f"failed   {name}/{failed}{detail}", flush=True)
             previous[name, "failure"] = True
+        detail = step.get("test_detail")
+        if state == "running" and isinstance(detail, str):
+            file_progress(name, detail, previous)
         if previous.get(name) == state:
             continue
         ms = step.get("elapsed_ms")
@@ -169,7 +190,6 @@ def report_steps(steps, previous):
         percent = step.get("overlap_cpu_percent")
         metrics = f" · overlap at {percent}% CPU" if type(percent) is int and 0 <= percent <= 100 else ""
         metrics += count
-        detail = step.get("test_detail")
         if isinstance(detail, str) and re.fullmatch(r"[a-z0-9 %·]{1,220}", detail):
             metrics += " · " + detail
         elif state == "passed" and type(step.get("reported_tests")) is int:

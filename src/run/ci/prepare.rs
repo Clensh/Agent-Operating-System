@@ -120,7 +120,8 @@ impl Builds {
         let remaining = deadline
             .checked_duration_since(Instant::now())
             .context("build deadline reached")?;
-        let result = command::step_observed(cmd, root, remaining, None, observe).await?;
+        let result =
+            command::step_observed(cmd, root, remaining, None, |_, data| observe(data)).await?;
         let mut page = json!(result);
         page.as_object_mut().unwrap().remove("elapsed_ms");
         if !result.ok {
