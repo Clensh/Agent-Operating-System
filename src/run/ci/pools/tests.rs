@@ -194,3 +194,32 @@ fn learned_share_at_half_a_cpu_still_fits_a_smaller_quota() {
         );
     }
 }
+
+#[test]
+fn the_coordinator_is_charged_once_even_when_the_worker_limit_changes() {
+    let mut group = step();
+    group["worker_pool"]["coordinator_tasks"] = json!(41);
+    let p = recipe(10, json!([group]));
+    for (slots, expected) in [(121, 1), (360, 3), (361, 4), (440, 4), (441, 5)] {
+        let cap = Budget {
+            cpu_millicores: 2000,
+            share_cpu_remainder: false,
+            task_slots: Some(slots),
+            ..budget()
+        };
+        let mut pool = Pool::new(&p.plan, cap).unwrap();
+        pool.active.push(0);
+        pool.distribute(&[0], &priority::threads(&p, &[0]).targets);
+        assert_eq!(pool.threads(0), expected, "{slots} available tasks");
+    }
+    assert!(
+        Pool::new(
+            &p.plan,
+            Budget {
+                task_slots: Some(120),
+                ..budget()
+            }
+        )
+        .is_err()
+    );
+}

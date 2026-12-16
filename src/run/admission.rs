@@ -118,7 +118,8 @@ impl Reservation {
     fn for_step(step: &Step, default_mib: u64) -> Self {
         Self {
             memory_mib: step.memory_mib.unwrap_or(default_mib),
-            tasks: step.threads.unwrap_or(1) as u64 * step.tasks_per_slot(),
+            tasks: u64::from(step.coordinator_tasks)
+                + step.threads.unwrap_or(1) as u64 * step.tasks_per_slot(),
             commands: 1,
         }
     }

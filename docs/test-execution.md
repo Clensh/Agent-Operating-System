@@ -54,7 +54,7 @@ Here the first worker, coordinator and temporary data share a reservation of 896
 
 ### Let a runner learn from a successful run
 
-For independent files with similar workloads, try `"worker_pool":{"env":"BROWSER_TEST_WORKERS","max":4,"worker_mib":420,"worker_tasks":112,"adaptive":true}`. This opts in to learning on Linux. Use a task estimate that includes threads and all child processes. Leave out `worker_millicores`. Keep `max` safe even if every worker starts at once.
+For independent files with similar workloads, try `"worker_pool":{"env":"BROWSER_TEST_WORKERS","max":4,"worker_mib":420,"worker_tasks":112,"adaptive":true}`. This opts in to learning on Linux. Include the parent, threads and all child processes in the task estimates. Leave out `worker_millicores`. Keep `max` safe even if every worker starts at once.
 
 1. Run `aos ci run` with the full selection. The first run uses ordinary CPU sizing. Every test still executes. Check `observed_wait` in the step.
 2. Run `aos ci plan`. A matching `previous_wait` lets the next command reserve half a CPU per worker, subject to all ordinary memory, task, pressure and concurrency limits. A two-CPU machine can then run up to four workers. A smaller quota can still fit one worker.
@@ -115,7 +115,8 @@ Start with the default of one CPU per worker. On a group of independent tests, m
 This example assumes the project reads `BROWSER_TEST_WORKERS` and each worker runs one independent file at a time. Two workers need 1,200 MiB, 192 available task slots, two command permits and one CPU. Four need 2,160 MiB, 384 task slots, four permits and two CPUs. The first worker must fit on its own. Increase the estimates to cover the controller, peak browser processes, threads, short bursts and any other children. A Linux task includes a thread. Confirm the limits with `aos resources`. Leave room for other jobs.
 
 - `worker_millicores` accepts 250 through 1000 per worker. The scheduler uses the exact available CPU quota, including fractional capacity. This reservation disables rounding and borrowing. A worker can consume more CPU than estimated. Watch for slower individual tests, contention and deadline failures.
-- `worker_tasks` is a positive integer. Its default is one slot. Keep it high enough for one worker and the parent together. The same charge applies to each additional worker. In the result, check `worker_pool.reserved_tasks` and `worker_pool.reserved_millicores` when using these options. They are totals for the pool.
+- `worker_tasks` is a positive integer. Its default is one slot. Include the parent in this estimate or set `coordinator_tasks` separately. Each extra worker costs another `worker_tasks` slots. In the result, check `worker_pool.reserved_tasks` and `worker_pool.reserved_millicores` when using these options. They are totals for the pool.
+- If one large coordinator manages many small workers, `coordinator_tasks` reserves its tasks once. Supply both estimates as positive integers. For example, 40 coordinator tasks and 80 per worker use 120 slots for one worker and 360 for four. Keep headroom for short bursts between observations.
 - The worker count stays fixed for the command. Split only groups that can run independently. Keep the project's process isolation and test deadlines. Compare the full file inventory and all reported outcomes after splitting. The scheduler cannot validate a runner's selector syntax or detect duplicate tests that replace missing tests.
 
 ### Share Node compilation within one command

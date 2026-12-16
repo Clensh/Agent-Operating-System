@@ -91,7 +91,7 @@ fn pooled_tasks_charge_descendants_and_keep_nested_threads_at_one() {
         root,
         json!({"version":1,"parallelism":3,"steps":[{
             "id":"waits","memory_mib":90,
-            "worker_pool":{"env":"PROBE_WORKERS","max":8,"worker_mib":40,"worker_millicores":400,"worker_tasks":6},
+            "worker_pool":{"env":"PROBE_WORKERS","max":8,"worker_mib":40,"worker_millicores":400,"worker_tasks":6,"coordinator_tasks":12},
             "argv":["sh","-ec",r#"test "$PROBE_WORKERS" = "$AOS_THREADS"; test "$OMP_NUM_THREADS:$RAYON_NUM_THREADS" = 1:1; echo "$PROBE_WORKERS" > result"#]
         }]}),
     );
@@ -113,7 +113,7 @@ fn pooled_tasks_charge_descendants_and_keep_nested_threads_at_one() {
     assert_eq!(step["reserved_mib"], 90 + 40 * (n - 1));
     let status = &step["worker_pool"];
     assert_eq!(status["workers"], n);
-    assert_eq!(status["reserved_tasks"], 6 * n);
+    assert_eq!(status["reserved_tasks"], 12 + 6 * n);
     assert_eq!(status["reserved_millicores"], 400 * n);
 }
 
@@ -140,6 +140,8 @@ fn invalid_pools_fail_during_planning() {
         ("worker_tasks", json!(0)),
         ("worker_tasks", json!(1u64 << 32)),
         ("worker_tasks", json!(null)),
+        ("coordinator_tasks", json!(1)),
+        ("coordinator_tasks", json!(null)),
     ] {
         let mut bad = pool.clone();
         bad[field] = val;

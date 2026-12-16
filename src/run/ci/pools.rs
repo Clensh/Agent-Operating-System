@@ -36,6 +36,12 @@ pub(super) struct Workers {
         skip_serializing_if = "Option::is_none"
     )]
     worker_tasks: Option<std::num::NonZeroU32>,
+    #[serde(
+        default,
+        deserialize_with = "provided",
+        skip_serializing_if = "Option::is_none"
+    )]
+    coordinator_tasks: Option<std::num::NonZeroU32>,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -148,6 +154,13 @@ impl Workers {
             );
             step.cpu_millicores = Some(cpu);
         }
+        if let Some(parent) = self.coordinator_tasks {
+            ensure!(
+                self.worker_tasks.is_some(),
+                "coordinator_tasks requires worker_tasks"
+            );
+            step.coordinator_tasks = parent.get();
+        }
         step.worker_tasks = self.worker_tasks;
         // The first worker, coordinator and scratch are already in memory_mib.
         Ok(Target::suite(
@@ -186,7 +199,8 @@ impl Workers {
             status["adaptive"] = true.into();
         }
         if let Some(tasks) = self.worker_tasks {
-            status["reserved_tasks"] = (u64::from(tasks.get()) * workers as u64).into();
+            let parent = self.coordinator_tasks.map_or(0, |n| u64::from(n.get()));
+            status["reserved_tasks"] = (parent + u64::from(tasks.get()) * workers as u64).into();
         }
         status
     }
