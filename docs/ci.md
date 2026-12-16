@@ -108,6 +108,8 @@ Use a [test suite](test-execution.md) to run independent test programs under one
 
 For single-threaded groups, [compare CPU placement](test-execution.md#spread-independent-groups-across-cpus) with and without `suite.spread_cpus`. Leave this off for programs that need several CPUs or check the machine’s CPU count.
 
+For output with known size and character or delimiter rules, [check the stream as it arrives](test-execution.md#check-properties-of-a-binary-stream) from any language. Set `expect_bytes` on a case with its length, the operations and the expected integers.
+
 For deterministic command output, [compare binary stdout directly](test-execution.md#check-binary-output-directly). The worker reports the first differing byte without writing a second file or logging the payload. On the workstation `aos ci sdk` locates the [native comparison helper](test-execution.md#call-the-comparison-from-a-test).
 
 For repeated unordered collections, [reuse a record index](record-assertions.md) with `aos ci assert-records COUNT MAX_MIB [--nul]` or `aos ci sdk --records-library`. Each comparison checks every occurrence, even if the previous output was identical.

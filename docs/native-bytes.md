@@ -55,11 +55,11 @@ A matching reduction uses an ordinary fixed-length `Uint8Array` or Node `Buffer`
 | Minimum | `(a, b) => a < b ? a : b` | 255 | 5 |
 | Maximum | `(a, b) => a > b ? a : b` | 0 | 6 |
 
-The count requires a seed and an unsigned decimal literal from 0 to 255. `a + (b === 10)` also works. The other operations allow an omitted seed for nonempty arrays. An empty array keeps the normal [typed array behavior](https://tc39.es/ecma262/multipage/indexed-collections.html#sec-%typedarray%.prototype.reduce), including exceptions.
+For counts, start at zero. The expression `a + (b === 10)` also works, as do the compound conditions below. The other operations allow an omitted seed for nonempty arrays. An empty array keeps the normal [typed array behavior](https://tc39.es/ecma262/multipage/indexed-collections.html#sec-%typedarray%.prototype.reduce), including exceptions.
 
 ### Find the first or last matching byte
 
-On inputs of 1,024 to 4,294,967,295 bytes, the same opt-in covers `every`, `some`, `find`, `findLast`, `findIndex` and `findLastIndex`. Use a single-parameter arrow that compares the byte with decimal literals from 0 to 255. The expression can be one comparison (`===`, `!==`, `<`, `<=`, `>`, `>=`) or one of the interval forms below. Both names in the expression must refer to the parameter.
+On inputs of 1,024 to 4,294,967,295 bytes, the same opt-in covers `every`, `some`, `find`, `findLast`, `findIndex` and `findLastIndex`. Use a single-parameter arrow that compares the byte with decimal literals from 0 to 255. Use `===`, `!==`, `<`, `<=`, `>` or `>=` with the byte parameter on the left. Combine comparisons with parentheses, `&&` and `||`. The adapter computes which of the 256 byte values satisfy the expression. It recognizes a contiguous interval or its complement and uses a 32-byte membership table for other sets. It never evaluates source text.
 
 ```ts
 const printable = packet.every((b: number) => b >= 32 && b <= 126)
@@ -67,9 +67,12 @@ const invalid = packet.findIndex(b => b < 32 || b > 126)
 const digit = packet.findLast(b => b > 47 && b < 58)
 const other = packet.some(b => b <= 47 || b >= 58)
 const lastLF = packet.findLastIndex(b => b === 10)
+const fields = packet.reduce((n, b) => n + (b === 9 || b === 10 || b === 13 ? 1 : 0), 0)
+const identifierBytes = packet.every(b =>
+    (b >= 65 && b <= 90) || (b >= 97 && b <= 122) || b === 95)
 ```
 
-[JavaScript results](https://tc39.es/ecma262/multipage/indexed-collections.html#sec-%typedarray%.prototype.findindex) stay the same. Index methods return a zero-based index or −1. Value methods return the byte or `undefined`. `every` can stop on the first counterexample. Captured variables, extra parameters, calls, blocks and unsupported spellings use the original callback. The adapter can remember that a spelling needs delegation. It always passes the current closure to the original method.
+[JavaScript results](https://tc39.es/ecma262/multipage/indexed-collections.html#sec-%typedarray%.prototype.findindex) stay the same. Index methods return a zero-based index or −1. Value methods return the byte or `undefined`. `every` can stop on the first counterexample. Captured variables, extra parameters, calls, blocks, noncanonical numbers and source longer than 384 UTF-16 code units use the original callback. The adapter keeps up to 16 recognized spellings across repeated closures. No test result or buffer is reused. The adapter can remember that a spelling needs delegation. It always passes the current closure to the original method.
 
 Use the ordinary method for workloads dominated by short inputs or immediate matches. Include existing library alternatives such as [Buffer.includes](https://nodejs.org/api/buffer.html#bufincludesvalue-byteoffset-encoding) in your measurements.
 
@@ -147,9 +150,61 @@ Use a batch when several checks need the same data. The interface preserves orde
 
 Use 1 to 32 comma-separated names without spaces. Use one to three decimal digits per byte. For example, `sum,count=0,first-out=32..126` asks for the sum, the number of zero bytes and the first byte outside printable ASCII.
 
+### Match a set of bytes
+
+Use `+` to combine individual values and inclusive ranges. Each matching position counts once even if two terms include its value. This grammar works in `aos ci reduce`, in [suite output checks](test-execution.md#check-properties-of-a-binary-stream) and in both batch adapters. Check for `byte_set` in `aos ci sdk` when supporting older releases. A list can contain up to 1,024 ASCII bytes.
+
+| Operation | Meaning |
+| --- | --- |
+| `count-in=9..13+32` | Count ASCII whitespace. |
+| `count-out=48..57+65..70+97..102` | Count every byte outside the hexadecimal alphabet. |
+| `first-in=0+10+13` | Locate the first NUL, LF or CR. |
+| `last-out=9+32..126` | Locate the last byte outside tab and printable ASCII. |
+
+All four searches accept sets. As before, their results are one-based positions or zero for no match. The complement includes all 256 possible byte values outside the set.
+
+For native code, pass 32 initialized bytes to `aos_classify_bytes_v1`. The flag for `b` is bit `b & 7` in byte `b >> 3`. For example, count tabs, spaces and newlines with the same mask on either endianness.
+
+```c
+#include "aos_bytes.h"
+
+uint64_t separators(const unsigned char *data, size_t n) {
+    uint8_t mask[AOS_BYTE_MASK_SIZE] = {0};
+    const uint8_t values[] = {9, 10, 32};
+    for (size_t i = 0; i < sizeof values; ++i) {
+        unsigned b = values[i];
+        mask[b >> 3] |= 1u << (b & 7);
+    }
+    return aos_classify_bytes_v1(data, n, AOS_COUNT, mask);
+}
+```
+
+Pass `AOS_FIRST_IN`, `AOS_FIRST_OUT`, `AOS_LAST_IN` or `AOS_LAST_OUT` to search. Invert all mask bits before the call to count nonmembers. An invalid request returns `UINT64_MAX`. Keep the whole mask and input stable until the call returns.
+
+### Batch native set checks
+
+Look for `byte_set.batch_symbol` in `aos ci sdk`. Pass `aos_classify_many_v1` between 1 and 32 records. Each record is one opcode byte followed by the same 32 mask bytes as a single call. Pack the records without padding. Supply a separate, naturally aligned `uint64_t` result for each record. The function returns the number of records on success. Invalid requests return zero and leave the output unchanged.
+
+For example, count tabs and line feeds, then find the last of either. Empty input yields two zeros.
+
+```c
+#include "aos_bytes.h"
+
+int count_and_last(const void *data, size_t n, uint64_t out[2]) {
+    uint8_t ops[2 * AOS_BYTE_SET_RECORD_SIZE] = {0};
+    ops[0] = AOS_COUNT;
+    ops[AOS_BYTE_SET_RECORD_SIZE] = AOS_LAST_IN;
+    // Mask byte 1 covers values 8 through 15. Bits 1 and 2 select 9 and 10.
+    ops[2] = ops[AOS_BYTE_SET_RECORD_SIZE + 2] = 6;
+    return aos_classify_many_v1(data, n, ops, 2, out) == 2;
+}
+```
+
+The native implementation can use a zero count to rule out related searches over the same bytes. It discards these deductions after each chunk. It never keeps the input or the results for another call.
+
 ### Compile the list once
 
-In a step with `native_bytes` enabled, a Node or TypeScript test can load the [explicit API](../os/runtime/ci/aos_bytes.cjs). The module itself leaves prototypes alone. For an ES module, obtain `require` with `createRequire(import.meta.url)` from `node:module`. Outside Agent OS, point `AOS_BYTES_SDK` at the directory printed by `aos ci sdk --include`.
+In a step with `native_bytes` enabled, a Node or TypeScript test can load the [explicit API](../os/runtime/ci/aos_bytes.cjs). The module itself leaves prototypes alone. `aos ci sdk` reports the declaration file in `byte_typescript` when it is available. For an ES module, obtain `require` with `createRequire(import.meta.url)` from `node:module`. Outside Agent OS, point `AOS_BYTES_SDK` at the directory printed by `aos ci sdk --include`.
 
 ```js
 const assert = require('node:assert/strict')
@@ -159,9 +214,9 @@ assert.deepEqual([...check(Buffer.from([65, 0, 66]))], [131, 1, 2])
 assert.deepEqual([...check(new Uint8Array())], [0, 0, 0])
 ```
 
-The callable accepts a fixed, private `Uint8Array` or `Buffer`. It returns a fresh `Float64Array`. Even the largest allowed sum is an exact integer in this format. Read `backend` from the same module. With `node-api` the batch uses one native call. With `wasm` each operation runs separately on bounded copies. These explicit calls are independent of the preload counters.
+The callable accepts a fixed, private `Uint8Array` or `Buffer`. It returns a fresh `Float64Array`. Even the largest allowed sum is an exact integer in this format. Read `backend` from the same module. With `node-api`, single-byte counts, numeric reductions and simple interval searches share one native call. Set operations use a second batch when supported. With `wasm` each operation runs separately on bounded copies. These explicit calls are independent of the preload counters.
 
-Python tests can import [`batch`](../os/runtime/ci/aos_bytes.py) using the same path as the [individual helpers](#python). The callable accepts exact immutable `bytes` and returns a fresh tuple. The module uses ordinary operations when the shared library is unavailable.
+Python tests can import [`batch`](../os/runtime/ci/aos_bytes.py) using the same path as the [individual helpers](#python). The callable accepts exact immutable `bytes` and returns a fresh tuple. The module groups set operations separately from ordinary reductions and returns results in the requested order. When the shared library is unavailable, the set fallback translates at most 32 KiB at a time.
 
 ```python
 from aos_bytes import batch
@@ -195,11 +250,15 @@ The function validates every operation before writing any answer. Invalid reques
 
 One request amortizes a language bridge or pipe transfer. On x86-64 with AVX2, [the reducer](../src/command/bytes/fused.rs) shares loads across suitable operations on chunks of at least 32 KiB. It can count up to six different bytes per pass. It widens each byte counter after at most 255 contributions. Smaller chunks and other CPUs use the existing individual kernels. Searches still begin at the requested end. An empty count or a known range can [rule out a match](../src/command/bytes/batch.rs) for this chunk only.
 
+[Set checks](../src/command/bytes/class/group.rs) share a vector load across up to four counts on AVX2 and NEON. For larger batches, it can cost less to tally the 256 byte values once and answer each count from that table. The choice depends on the processor, input length and number of independent counts. Adjacent repeated or complementary masks often need just one scan. The table and any deductions about absent bytes expire after each block.
+
+The WebAssembly fallback copies each block once when a batch includes a sum, XOR or count. It keeps searches separate when all the operations could finish near either end. Short buffers take a simpler path. Every invocation reads the current contents of the view.
+
 If a single check usually finds the first byte, use the direct call. A batch that requests a sum must still read the entire input.
 
 ## Any language over a pipe
 
-Start `aos ci reduce OP[,OP...] COUNT MAX_MIB` once. The bracketed part is optional. Use commas to request up to 32 answers per frame. Choose `sum`, `xor`, `or`, `and`, `count=BYTE`, `min`, `max` or a [range search](#range-search-contract). Send 1 to 1,048,576 frames, each limited to the requested 1 to 16 MiB. Prefix each frame with its unsigned four-byte length in big-endian order. There is no reference frame. A zero-length frame is valid.
+Start `aos ci reduce OP[,OP...] COUNT MAX_MIB` once. The bracketed part is optional. Use commas to request up to 32 answers per frame. Choose `sum`, `xor`, `or`, `and`, `count=BYTE`, `min`, `max`, a [range search](#range-search-contract) or a [byte set](#match-a-set-of-bytes). Send 1 to 1,048,576 frames, each limited to the requested 1 to 16 MiB. Prefix each frame with its unsigned four-byte length in big-endian order. There is no reference frame. A zero-length frame is valid.
 
 The process replies immediately with the one-based frame number, one decimal integer per operation in the requested order and a newline. Fields are separated by a single space. Read each reply before the next write to avoid filling both pipes. Close stdin and require a successful exit. Truncation, oversized frames and trailing data fail the session even if earlier replies succeeded. The reader consumes the complete frame using a 64 KiB buffer.
 

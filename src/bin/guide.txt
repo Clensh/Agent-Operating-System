@@ -35,10 +35,14 @@ aos ci sdk [--include|--object|--library|--json-library|--records-library|--node
 aos ci reduce OP[,OP...] COUNT MAX_MIB   Print ID and up to 32 results per length-prefixed buffer
 Use sum, xor, or, and, count=BYTE, min or max. Search with first-in=LO..HI,
 last-in=LO..HI, first-out=LO..HI or last-out=LO..HI (inclusive byte bounds).
+Combine bytes and ranges with + for any search or count-in and count-out.
+For example, count-in=9..13+32 counts ASCII whitespace once per matching byte.
 Positions start at 1. No match returns 0. Prefix each frame with its 4-byte
 big-endian size. These results cannot establish equality. For byte-heavy tests
 opt in per step with native_bytes. This sets AOS_BYTES_SDK and preloads an
 adapter for direct Node runs. Use only on stable buffers without instrumentation.
+Suite cases can set expect_bytes with length, ops and equals to check properties
+of stdout during execution. Use expect_stdout for exact fixture comparisons.
 aos ci assert-json COUNT MAX_MIB [--sequence]  Check COUNT serialized responses on stdin
 aos ci assert-records COUNT MAX_MIB [--nul]   Check COUNT unordered collections on stdin
 aos ci plan [--base REF]                Preview scheduling and change coverage without running steps

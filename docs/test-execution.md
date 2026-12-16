@@ -207,6 +207,36 @@ A setting requires a suite fixture. Nulls and unknown values fail validation. Ag
 
 In the example, 144 MiB covers two 64 MiB files and 16 MiB for other temporary data. On Linux the worker holds a read-only descriptor to the monitored file while making each writer's private copy. It checks the watches before and after the copy and again at the end. A second writer must wait for the copy slot. Readers and unrelated groups can keep running within the other limits. When sharing is unavailable, each reader also needs a copy slot.
 
+## Check properties of a binary stream
+
+When the contract describes a format, a suite can check the length and selected byte properties of a program's output as it runs. The following complete manifest expects two three-byte identifiers terminated by newlines. It checks the overall length, alphabet, line count and positions of both newlines. Other identifiers with the same structure can pass. Use [an exact reference](#check-binary-output-directly) when the values themselves matter.
+
+```json
+{
+  "version": 1,
+  "steps": [{
+    "id": "export",
+    "suite": {
+      "case_memory_mib": 16,
+      "cases": [{
+        "id": "identifiers",
+        "argv": ["printf", "A12\nB03\n"],
+        "expect_bytes": {
+          "length": 8,
+          "ops": "first-out=10+48..57+65..90,count=10,first-in=10,last-in=10",
+          "equals": [0, 2, 4, 8]
+        }
+      }]
+    }
+  }]
+}
+```
+
+- `length` is an exact byte count from 0 to 16 MiB. Short and long output fail. Empty output can pass only when the expected length is zero.
+- `ops` accepts the same [1–32 operations](native-bytes.md#several-checks-on-one-buffer) as `aos ci reduce`. Supply one unsigned integer per operation in `equals`. The worker checks every byte within the declared length and drains excess output without retaining the payload. It collects short writes into blocks of at most 64 KiB. Checks can span blocks, including the final partial block.
+- Use one `argv` without a reporter or another stdout comparison. A fixture can still supply an input file. Static and discovered cases follow the same rules. The planner reports `byte_operations` for a static list.
+- A mismatch fails the case and blocks dependent steps. Only stderr enters the log. Inspect `stdout_check.actual_bytes`, `expected_bytes` and `first_difference` for a length mismatch. For an equal-length result, `stdout_check.byte_checks.first_failure` identifies the first wrong operation, starting at 1. A nonzero process exit retains its own diagnosis.
+
 ## Check binary output directly
 
 Use `expect_stdout` for programs that emit one deterministic document, image, report or binary. Keep a separate, reviewed reference. This complete `.aos/ci.json` compares two implementations to the same committed file.
