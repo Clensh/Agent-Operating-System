@@ -44,8 +44,21 @@ fn contains(set: &Mask, b: u8) -> bool {
 
 impl Query {
     pub(crate) fn run(self, set: &Mask, bytes: &[u8]) -> u64 {
+        // A delimiter near the requested end can answer the query before
+        // even probing the CPU. Short inputs go straight to dispatch.
+        #[cfg(target_arch = "x86_64")]
+        if let Self::Find { outside, reverse } = self
+            && bytes.len() >= 512
+        {
+            for i in 0..4 {
+                let at = if reverse { bytes.len() - 1 - i } else { i };
+                if contains(set, bytes[at]) != outside {
+                    return (at + 1) as u64;
+                }
+            }
+        }
         #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
-        if bytes.len() >= vector::MIN_BYTES && vector::available() {
+        if bytes.len() >= vector::MIN_BYTES && vector::use_for(bytes.len()) {
             // SAFETY: Host and OS support for this vector path were checked.
             return unsafe { vector::run(self, set, bytes) };
         }
@@ -72,9 +85,23 @@ impl Query {
     }
 }
 
+#[cfg(any(
+    target_arch = "x86_64",
+    target_arch = "wasm32",
+    target_arch = "aarch64"
+))]
+#[inline(always)]
+fn position<const BITS: u32>(hits: u64, reverse: bool) -> u64 {
+    u64::from(if reverse {
+        (64 - hits.leading_zeros()) / BITS
+    } else {
+        1 + hits.trailing_zeros() / BITS
+    })
+}
+
 // Each byte maps to a run of BITS identical flags (one on x86/Wasm,
-// four on NEON). Low bits represent the earliest nonmembers. Search the
-// partial block first in reverse, last when scanning forward.
+// four on NEON). Low bits represent the earliest nonmembers. Check the
+// overlapping block first in reverse, last when scanning forward.
 #[cfg(any(
     target_arch = "x86_64",
     target_arch = "wasm32",
@@ -88,38 +115,37 @@ fn find<const N: usize, const BITS: u32>(
     reverse: bool,
     misses: impl Fn(&[u8; N]) -> u64,
 ) -> u64 {
-    let (blocks, tail) = bytes.as_chunks::<N>();
+    let Some(last) = bytes.last_chunk::<N>() else {
+        return Query::Find { outside, reverse }.scalar(set, bytes);
+    };
     let invert = if outside {
         0
     } else {
         u64::MAX >> (64 - N as u32 * BITS)
     };
+    let (blocks, tail) = bytes.as_chunks::<N>();
+    // A final unaligned load covers the tail. It stays inside the slice.
+    // None of its overlapping lanes can displace an earlier match.
+    let hit = |start: usize, block| {
+        let hits = misses(block) ^ invert;
+        if hits == 0 {
+            return None;
+        }
+        Some(start as u64 + position::<BITS>(hits, reverse))
+    };
     let partial = || {
-        let pos = Query::Find { outside, reverse }.scalar(set, tail);
-        if pos == 0 {
-            0
+        if tail.is_empty() {
+            None
         } else {
-            (blocks.len() * N) as u64 + pos
+            hit(bytes.len() - N, last)
         }
     };
+    let mut full = blocks.iter().enumerate();
+    let at = |(i, block)| hit(i * N, block);
     if reverse {
-        let pos = partial();
-        if pos != 0 {
-            return pos;
-        }
-        for (i, block) in blocks.iter().enumerate().rev() {
-            let hits = misses(block) ^ invert;
-            if hits != 0 {
-                return (i * N) as u64 + u64::from((64 - hits.leading_zeros()) / BITS);
-            }
-        }
-        return 0;
+        partial().or_else(|| full.rev().find_map(at))
+    } else {
+        full.find_map(at).or_else(partial)
     }
-    for (i, block) in blocks.iter().enumerate() {
-        let hits = misses(block) ^ invert;
-        if hits != 0 {
-            return (i * N + 1) as u64 + u64::from(hits.trailing_zeros() / BITS);
-        }
-    }
-    partial()
+    .unwrap_or(0)
 }

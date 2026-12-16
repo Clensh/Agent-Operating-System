@@ -18,7 +18,7 @@ pub(super) fn useful(checks: &[Check], len: usize) -> bool {
     // On AVX2 a single shuffle bank still wins for wide ASCII
     // batches. This concerns the predicates, never a guess about input.
     #[cfg(target_arch = "x86_64")]
-    if super::super::vector::available()
+    if super::super::vector::use_for(len)
         && checks
             .iter()
             .all(|c| c.query != Query::Count || super::super::vector::one_bank(&c.mask))

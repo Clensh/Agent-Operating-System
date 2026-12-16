@@ -3,9 +3,12 @@
 use super::{Mask, Query};
 use core::arch::x86_64::*;
 
-pub(super) const MIN_BYTES: usize = 64;
-pub(super) fn available() -> bool {
-    super::super::cpu::wide()
+pub(super) const MIN_BYTES: usize = 32;
+// For fewer bytes, testing both tables costs less than inspecting the mask.
+const CHECK_BANK: usize = 512;
+
+pub(super) fn use_for(len: usize) -> bool {
+    super::super::cpu::wide(len)
 }
 
 struct Tables {
@@ -14,6 +17,18 @@ struct Tables {
 }
 
 impl Tables {
+    #[inline]
+    #[target_feature(enable = "avx2")]
+    fn prepare<const ASCII: bool>(mask: &Mask) -> Self {
+        let mut table = Self::load(mask);
+        if ASCII {
+            // If all high bytes belong to the set, search its complement
+            // using the low table. High bytes always miss in this mode.
+            table.lo = _mm256_xor_si256(table.lo, _mm256_set1_epi8(mask[16] as i8));
+        }
+        table
+    }
+
     #[inline]
     #[target_feature(enable = "avx2")]
     fn load(mask: &Mask) -> Self {
@@ -58,26 +73,64 @@ fn ascii(m: &Mask) -> bool {
 }
 
 // A mask containing every byte above ASCII is the complement of an
-// ASCII-only query. Count the smaller domain and invert the result once.
+// ASCII-only query. Invert the mask once and adjust the result.
 #[inline]
 pub(super) fn one_bank(m: &Mask) -> bool {
     ascii(m) || m[16..].iter().all(|&b| b == 255)
 }
 
+// Either overlapping 32-byte loads (up to 64 bytes) or overlapping
+// 64-byte windows (up to 128) produce one bit per byte, in input order.
+#[inline]
+#[target_feature(enable = "avx2")]
+fn short(q: Query, mask: &Mask, data: &[u8]) -> u64 {
+    let (Some(a), Some(d)) = (data.first_chunk::<32>(), data.last_chunk::<32>()) else {
+        return q.scalar(mask, data);
+    };
+    let table = Tables::load(mask);
+    let bits = |block| u64::from(_mm256_movemask_epi8(table.misses::<false>(block)) as u32);
+    let len = data.len();
+    let (lo, hi) = if let (Some(first), Some(last)) =
+        (data.first_chunk::<64>(), data.last_chunk::<64>())
+        && len > 64
+    {
+        let head = bits(a) | (bits(&first.as_chunks::<32>().0[1]) << 32);
+        let back = bits(&last.as_chunks::<32>().0[0]) | (bits(d) << 32);
+        (head, back >> (128 - len))
+    } else {
+        (bits(a) | (bits(d) << (len - 32)), 0)
+    };
+    let Query::Find { outside, reverse } = q else {
+        return (len as u64) - u64::from(lo.count_ones() + hi.count_ones());
+    };
+    let (first, last) = if outside {
+        (lo, hi)
+    } else if len > 64 {
+        (!lo, !hi & (u64::MAX >> (128 - len)))
+    } else {
+        (!lo & (u64::MAX >> (64 - len)), 0)
+    };
+    if last != 0 && (reverse || first == 0) {
+        64 + super::position::<1>(last, reverse)
+    } else if first != 0 {
+        super::position::<1>(first, reverse)
+    } else {
+        0
+    }
+}
+
 #[target_feature(enable = "avx2")]
 pub(super) fn run(q: Query, mask: &Mask, bytes: &[u8]) -> u64 {
+    if bytes.len() <= 128 {
+        return short(q, mask, bytes);
+    }
     match q {
         Query::Count => counts([mask], bytes)[0],
         Query::Find { outside, reverse } => {
-            let table = Tables::load(mask);
-            if ascii(mask) {
-                super::find::<32, 1>(mask, bytes, outside, reverse, |block| {
-                    u64::from(_mm256_movemask_epi8(table.misses::<true>(block)) as u32)
-                })
+            if bytes.len() >= CHECK_BANK && one_bank(mask) {
+                search::<true>(mask, bytes, outside, reverse)
             } else {
-                super::find::<32, 1>(mask, bytes, outside, reverse, |block| {
-                    u64::from(_mm256_movemask_epi8(table.misses::<false>(block)) as u32)
-                })
+                search::<false>(mask, bytes, outside, reverse)
             }
         }
     }
@@ -85,8 +138,23 @@ pub(super) fn run(q: Query, mask: &Mask, bytes: &[u8]) -> u64 {
 
 #[inline]
 #[target_feature(enable = "avx2")]
+fn search<const ASCII: bool>(mask: &Mask, bytes: &[u8], outside: bool, reverse: bool) -> u64 {
+    let table = Tables::prepare::<ASCII>(mask);
+    let flip = if ASCII && mask[16] != 0 { u64::MAX } else { 0 };
+    super::find::<64, 1>(mask, bytes, outside, reverse, |block| {
+        let halves = block.as_chunks::<32>().0;
+        let lo = _mm256_movemask_epi8(table.misses::<ASCII>(&halves[0]));
+        let hi = _mm256_movemask_epi8(table.misses::<ASCII>(&halves[1]));
+        (u64::from(lo as u32) | (u64::from(hi as u32) << 32)) ^ flip
+    })
+}
+
+#[inline]
+#[target_feature(enable = "avx2")]
 pub(super) fn counts<const N: usize>(masks: [&Mask; N], bytes: &[u8]) -> [u64; 4] {
-    if masks.iter().all(|m| one_bank(m)) {
+    // Called after short() or for groups of at least one full vector.
+    debug_assert!(bytes.len() >= MIN_BYTES);
+    if (N > 1 || bytes.len() >= CHECK_BANK) && masks.iter().all(|m| one_bank(m)) {
         parallel::<N, true>(masks, bytes)
     } else {
         parallel::<N, false>(masks, bytes)
@@ -99,16 +167,7 @@ pub(super) fn counts<const N: usize>(masks: [&Mask; N], bytes: &[u8]) -> [u64; 4
 #[target_feature(enable = "avx2")]
 fn parallel<const N: usize, const ASCII: bool>(masks: [&Mask; N], bytes: &[u8]) -> [u64; 4] {
     let (blocks, tail) = bytes.as_chunks::<32>();
-    let tables = masks.map(|m| {
-        let mut table = Tables::load(m);
-        if ASCII {
-            // The high half is either all zeros or all ones. Complement
-            // just the low table in the latter case. High bytes always
-            // count as misses, and are included when reading the result.
-            table.lo = _mm256_xor_si256(table.lo, _mm256_set1_epi8(m[16] as i8));
-        }
-        table
-    });
+    let tables = masks.map(|m| Tables::prepare::<ASCII>(m));
     let zero = _mm256_setzero_si256();
     let mut total = [zero; N];
     // Each miss contributes 0xff. Subtracting adds one to that
@@ -128,13 +187,20 @@ fn parallel<const N: usize, const ASCII: bool>(masks: [&Mask; N], bytes: &[u8]) 
     for i in 0..N {
         // SAFETY: Both types are 256 bits with no invalid bit patterns.
         let misses: [u64; 4] = unsafe { core::mem::transmute(total[i]) };
-        let misses = misses.into_iter().sum::<u64>();
-        let hits = if ASCII && masks[i][16] != 0 {
+        let mut misses = misses.into_iter().sum::<u64>();
+        if !tail.is_empty()
+            && let Some(last) = bytes.last_chunk::<32>()
+        {
+            // Only count lanes past the last full block. Low lanes in
+            // this final, in-bounds load were already included above.
+            let bits = _mm256_movemask_epi8(tables[i].misses::<ASCII>(last)) as u32;
+            misses += u64::from((bits >> (32 - tail.len())).count_ones());
+        }
+        result[i] = if ASCII && masks[i][16] != 0 {
             misses
         } else {
-            (blocks.len() * 32) as u64 - misses
+            bytes.len() as u64 - misses
         };
-        result[i] = hits + Query::Count.scalar(masks[i], tail);
     }
     result
 }

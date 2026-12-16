@@ -125,7 +125,10 @@ pub(crate) fn extend(checks: &mut [Check], data: &[u8], offset: usize) {
 fn count(checks: &mut [Check], data: &[u8]) -> Possible {
     let mut possible = Possible([255; 32]);
     #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
-    if checks.len() >= 2 && data.len() >= 4096 && super::vector::available() && independent(checks)
+    if checks.len() >= 2
+        && data.len() >= 4096
+        && super::vector::use_for(data.len())
+        && independent(checks)
     {
         let mut it = checks.iter_mut().filter(|c| c.query == Query::Count);
         while let Some(a) = it.next() {

@@ -3,7 +3,7 @@ use super::{Mask, Query};
 use core::arch::aarch64::*;
 
 pub(super) const MIN_BYTES: usize = 32;
-pub(super) const fn available() -> bool {
+pub(super) const fn use_for(_: usize) -> bool {
     cfg!(all(target_feature = "neon", target_endian = "little"))
 }
 

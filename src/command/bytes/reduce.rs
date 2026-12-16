@@ -43,7 +43,7 @@ impl Op {
             return result;
         }
         #[cfg(target_arch = "x86_64")]
-        if bytes.len() >= 256 && super::cpu::wide() {
+        if bytes.len() >= 256 && super::cpu::packed(bytes.len()) {
             // SAFETY: Host and OS support for AVX2 were checked above.
             return unsafe { wide(self, bytes) };
         }

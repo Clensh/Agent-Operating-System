@@ -67,7 +67,7 @@ pub(crate) fn extend(checks: &mut [Check], data: &[u8], offset: usize) {
     #[cfg(target_arch = "x86_64")]
     // Smaller chunks generally fit in L1. Extra dispatch rarely pays
     // for itself there, especially with just two checks.
-    if data.len() >= 32 << 10 && super::cpu::wide() {
+    if data.len() >= 32 << 10 && super::cpu::wide(data.len()) {
         // SAFETY: Host and OS support for AVX2 were checked above.
         return unsafe { fused::extend(checks, data, offset) };
     }

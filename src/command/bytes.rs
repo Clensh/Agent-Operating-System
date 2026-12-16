@@ -71,8 +71,52 @@ fn locate<const N: usize>(a: &[u8], b: &[u8]) -> Option<usize> {
 #[allow(deprecated)]
 mod cpu {
     cpufeatures::new!(avx2, "avx2");
-    pub(super) fn wide() -> bool {
-        avx2::get()
+    use core::sync::atomic::{AtomicUsize, Ordering::Relaxed};
+
+    // A first feature probe can cost more than an entire short scan on a
+    // virtual CPU. Estimate work across calls, even when lengths vary.
+    const PROBE: usize = 4096;
+    static WORK: AtomicUsize = AtomicUsize::new(0);
+
+    // Comparisons and simple reductions already use SSE2 in the baseline.
+    // They need more input to repay detection than bitmap classification.
+    #[inline]
+    pub(super) fn packed(n: usize) -> bool {
+        wide(n / 64)
+    }
+
+    #[inline]
+    pub(super) fn wide(cost: usize) -> bool {
+        cfg!(target_feature = "avx2") || (due(&WORK, cost) && avx2::get())
+    }
+
+    // Only the feature check authorizes AVX2. Losing an update can delay
+    // the probe, so there is no need to spin or publish data between calls.
+    #[inline]
+    fn due(counter: &AtomicUsize, cost: usize) -> bool {
+        let work = counter.load(Relaxed);
+        work >= PROBE || charge(counter, work, cost)
+    }
+
+    #[cold]
+    fn charge(counter: &AtomicUsize, work: usize, cost: usize) -> bool {
+        let spent = work + cost.min(PROBE - work);
+        let _ = counter.compare_exchange(work, spent, Relaxed, Relaxed);
+        spent == PROBE
+    }
+
+    #[test]
+    fn work_accumulates_without_overflow_or_rolling_back_on_a_stale_sample() {
+        let work = AtomicUsize::new(0);
+        assert!(!due(&work, 0));
+        assert!(!due(&work, PROBE - 2));
+        assert!(!due(&work, 1));
+        assert!(due(&work, 1));
+        charge(&work, PROBE - 2, 1);
+        assert!(due(&work, 0));
+        let other = AtomicUsize::new(1);
+        assert!(due(&other, usize::MAX));
+        assert_eq!(other.load(Relaxed), PROBE);
     }
 }
 
@@ -84,7 +128,7 @@ unsafe fn wide(a: &[u8], b: &[u8]) -> Option<usize> {
 
 pub(crate) fn difference(a: &[u8], b: &[u8]) -> Option<usize> {
     #[cfg(target_arch = "x86_64")]
-    if a.len() >= 128 && b.len() >= 128 && cpu::wide() {
+    if a.len() >= 128 && b.len() >= 128 && cpu::packed(a.len().min(b.len())) {
         // SAFETY: Both hardware support and OS support for AVX2 were checked above.
         return unsafe { wide(a, b) };
     }

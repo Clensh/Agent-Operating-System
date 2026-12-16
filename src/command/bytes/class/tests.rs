@@ -60,6 +60,25 @@ fn partial_lanes_and_counter_rollover_preserve_lengths_and_offsets() {
 }
 
 #[test]
+fn overlapping_windows_count_shared_lanes_once_and_keep_search_order() {
+    // Exercise every start offset modulo 32 and both sides of the
+    // dispatch boundary. Nonmembers include values with the top bit set.
+    let mut storage = [3_u8; 192];
+    for length in 31..=129 {
+        let start = length % 32;
+        let view = &mut storage[start..start + length];
+        view.fill(3);
+        for at in [4, length / 2, length - 5] {
+            view[at] = 192;
+        }
+        compare(view, |b| b == 192 || b == 0);
+        compare(view, |b| b >= 128 || b == 9);
+        compare(view, |b| b < 128 && b != 9);
+        compare(view, |b| b > 192);
+    }
+}
+
+#[test]
 fn a_unique_late_hit_is_never_lost_or_found_in_padding() {
     let mut data = [42; 513];
     for at in 0..data.len() {
