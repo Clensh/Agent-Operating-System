@@ -105,6 +105,14 @@ test('fallback keeps arbitrary predicates, short circuits and exceptional calls 
     assert.equal(data.some(x => x === 0 || x === 255), true)
     assert.equal(data.some(x => x /* space */ === 0), true)
     assert.equal(data.some(x => x < 65 || x > 5), true)
+    // Whitespace between identifiers must not change token boundaries.
+    const extra = 1
+    assert.equal(data.some(typeofextra => typeof extra === 65), false)
+    assert.equal(data.reduce((n, typeofextra) => n + (typeof extra === 65), 0), 0)
+    let observed = 0
+    function Read() { observed++ }
+    assert.equal(data.some(newRead => new Read === 65), false)
+    assert.equal(observed, data.length)
     assert.equal(data.some(async x => x === 22), true)
     assert.equal(new Int8Array(4096).fill(-1).every(b => b < 0), true)
     assert.equal(data.subarray(0, 1).some(match), true)

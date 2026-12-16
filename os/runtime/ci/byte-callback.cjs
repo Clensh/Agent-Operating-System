@@ -10,6 +10,14 @@ const get = unbind(WeakMap.prototype.get)
 const set = unbind(WeakMap.prototype.set)
 const cache = new WeakMap()
 
+function letter(c) {
+    return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c === '_' || c === '$'
+}
+
+function wordChar(c) {
+    return letter(c) || (c >= '0' && c <= '9')
+}
+
 function identify(s) {
     if (!s.length || s.length > 192) return null
     const list = s[0] === '('
@@ -22,8 +30,7 @@ function identify(s) {
         let name = ''
         while (i < s.length) {
             const c = s[i]
-            if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c === '_' || c === '$' ||
-                (name.length > 0 && c >= '0' && c <= '9')) name += c
+            if (name.length ? wordChar(c) : letter(c)) name += c
             else break
             i++
         }
@@ -45,8 +52,13 @@ function identify(s) {
     if (i + 2 >= s.length || s[i++] !== '=' || s[i++] !== '>') return null
     let body = ''
     while (i < s.length) {
+        const start = i
         space()
-        if (i < s.length) body += s[i++]
+        if (i === s.length) break
+        // Operators such as "typeof x" and "new X" can read external
+        // names or run user code. Joining their tokens changes the program.
+        if (i > start && body.length && wordChar(body[body.length - 1]) && wordChar(s[i])) return null
+        body += s[i++]
     }
     if (!b) return predicate(a, body)
     // Code, identity and optional COUNT argument mirror aos_bytes.h.
