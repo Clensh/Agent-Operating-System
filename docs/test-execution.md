@@ -25,7 +25,7 @@ When several checks need the same data, [compare separate and combined calls](be
 3. Match test identities, exits, failed files, failed cases, errors and skips. Count file-level hook failures even when every assertion passes. Mark interrupted runs as incomplete. A timeout gives a lower bound on the time needed to finish.
 4. Change one setting, alternate which configuration goes first and record every result. Compare median elapsed time, total CPU and time inside each test. A shorter wait can cost more CPU. Adding up concurrent test durations can exceed the elapsed time.
 
-The [Vitest and numerical examples](benchmarks/0.9.18.md) compare specific settings under fixed CPU and memory limits.
+The [Python, Rust and Node comparisons](benchmarks/0.9.19.md) show when extra workers help and how to measure the cost. The [Vitest and numerical examples](benchmarks/0.9.18.md) compare specific settings under fixed CPU and memory limits.
 
 ## Size a runner’s own worker pool
 

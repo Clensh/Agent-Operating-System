@@ -1,0 +1,5 @@
+cpu_percent,runner,pairs,wait_observed_first,first_ms,fresh_workers,learned_workers,hints,quarters,more_workers,fresh_ms,learned_ms,elapsed_less,faster,fresh_group_cpu_ms,learned_group_cpu_ms,cpu_less,fresh_reserved_mib,learned_reserved_mib,fresh_case_ms,learned_case_ms,case_less,cases_lower,cases_half
+100,rust,4,True,4814.602,1.0,4.0,4,3,4,4815.097,1212.88,74.811,4,41.01,29.806,27.322,190.0,508.0,600.677,600.919,-0.04,1,0
+100,node,4,False,5933.804,1.0,1.0,0,0,0,5784.053,5795.784,-0.203,1,1191.588,1203.986,-1.04,190.0,190.0,613.441,613.287,0.025,4,0
+200,rust,4,True,2412.16,2.0,4.0,4,0,4,2411.811,1211.059,49.786,4,35.299,30.633,13.221,296.0,508.0,600.866,600.965,-0.016,3,0
+200,node,4,True,2998.68,2.0,3.0,2,0,2,2997.974,2354.885,21.451,3,1124.846,1099.492,2.254,296.0,402.0,615.566,621.648,-0.988,4,0
