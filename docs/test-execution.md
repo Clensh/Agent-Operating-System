@@ -18,6 +18,15 @@ Start with `aos ci run` in a trusted checkout. Find the longest step and compare
 
 When several checks need the same data, [compare separate and combined calls](benchmarks/0.9.10.md). The [byte measurements](benchmarks/0.9.7.md) compare whole jobs, individual operations and CPU time against both ordinary typed array reductions and indexed loops. The [record measurements](benchmarks/0.9.6.md) compare a reusable index with both sorting and counting in eight languages. The [JSON measurements](benchmarks/0.9.5.md) separate time inside each assertion from whole processes and complete jobs. The [ordered output measurements](benchmarks/0.9.4.md) compare identical programs across releases, including time inside the producer. The [17-language comparison](benchmarks/0.9.3.md) separates startup, verification and the effect of running more commands under the same memory cap. See the [placement and output comparison](benchmarks/0.9.2.md) for a 214-test workload and two upstream language suites. See the [210-test breakdown](benchmarks/0.9.1.md) for time inside tests, CPU cost and cases where the batch finished sooner but individual checks took longer. The [0.9.0 measurements](benchmarks/0.9.0.md) include cross-language comparisons and fractional CPU quotas.
 
+## Compare the same work
+
+1. Use the same physical machine and record the CPU quota, memory limit and other jobs. Run `aos resources` inside the test environment. Check the commit, lockfile, compiler or runtime version and browser builds in both environments. A guest can see fewer resources than the PC hosting it.
+2. Keep the runner’s original worker counts, timeouts, instrumentation and isolation for the first comparison. Time the test command separately from installation. Also time the whole `aos ci run --fresh` invocation to include scheduling and teardown. Project build caches and operating system caches can still be warm.
+3. Match test identities, exits, failed files, failed cases, errors and skips. Count file-level hook failures even when every assertion passes. Mark interrupted runs as incomplete. A timeout gives a lower bound on the time needed to finish.
+4. Change one setting, alternate which configuration goes first and record every result. Compare median elapsed time, total CPU and time inside each test. A shorter wait can cost more CPU. Adding up concurrent test durations can exceed the elapsed time.
+
+The [Vitest and numerical examples](benchmarks/0.9.18.md) compare specific settings under fixed CPU and memory limits.
+
 ## Size a runner’s own worker pool
 
 Use `worker_pool` if one command already distributes tests to worker processes and accepts a positive integer in an environment variable. The runner must actually read the named variable. For example, a project can configure Vitest’s `maxWorkers` from `process.env.UNIT_TEST_WORKERS`.
@@ -77,7 +86,7 @@ This example belongs in `.aos/ci.json`. The project owns the program names and a
 
 - A group has a unique `id` of 1–48 ASCII letters, digits, dots, underscores or hyphens. The names `.` and `..` are reserved. Give it one [native runner](checks.md) or an `argv` array. `cwd` is relative to the suite directory and must stay inside it.
 - A group is one independently scheduled unit. It can contain many tests. Keep shared fixtures, ordered tests, global resources and process-scoped hooks in one group. Put dependencies in separate steps with `after`. Use `exclusive` on steps that share a writable build tree. Private temporary directories do not isolate source files, ports, services or accounts.
-- A group inherits the step deadline. Its optional `timeout_ms` can shorten it. An explicit `estimate_ms` takes priority over history. Both values accept 1 through 7,200,000. The pipeline deadline always applies.
+- A group inherits the step deadline. Its optional `timeout_ms` can shorten it. An explicit `estimate_ms` takes priority over history. Both values accept 1 through 14,400,000. The pipeline deadline always applies.
 - `report` accepts `libtest`, `unittest`, `tap`, `pytest` or `vitest`. A requested summary must be present. The suite rejects an aggregate reported count of zero. Libtest, TAP, pytest and Vitest count passes. The unittest reporter reports tests run, which can include skips. Counts from different reporters have different meanings. With no reporter a successful command supplies only an exit status and any native runner checks.
 - Every group runs on every full invocation unless cancelled, blocked by a failed prerequisite or prevented by a limit or error. Failures do not suppress independent siblings. A failed suite blocks its dependent steps. Timing hints can change order and overlap. Every scheduled group still runs.
 
