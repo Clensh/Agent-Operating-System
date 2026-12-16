@@ -4,6 +4,9 @@ use super::{Mask, Query};
 
 #[path = "histogram.rs"]
 mod histogram;
+#[cfg(any(test, target_arch = "x86_64"))]
+#[path = "packed.rs"]
+mod packed;
 
 #[derive(Clone, Copy)]
 pub(crate) struct Check {
@@ -102,7 +105,13 @@ fn reuse(previous: Option<(&Mask, u64)>, mask: &Mask, len: u64) -> Option<u64> {
 }
 
 pub(crate) fn extend(checks: &mut [Check], data: &[u8], offset: usize) {
-    if data.len() >= 4096
+    // Repeated masks repay the search for duplicates sooner on x86.
+    let min_bytes = if cfg!(target_arch = "x86_64") {
+        512
+    } else {
+        4096
+    };
+    if data.len() >= min_bytes
         && (8..=super::super::batch::MAX_CHECKS).contains(&checks.len())
         && coalesce(checks, data, offset).is_some()
     {
@@ -196,24 +205,38 @@ fn count(checks: &mut [Check], data: &[u8]) -> Possible {
     let mut possible = Possible([255; 32]);
     #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
     if checks.len() >= 2
-        && data.len() >= 4096
-        && super::vector::use_for(data.len())
+        && (cfg!(target_arch = "x86_64") || data.len() >= 4096)
         && independent(checks)
     {
-        let mut it = checks.iter_mut().filter(|c| c.query == Query::Count);
-        while let Some(a) = it.next() {
-            // SAFETY: CPU and OS support for the vector kernel were
-            // checked above, before dispatching any counts.
-            unsafe {
-                match (it.next(), it.next(), it.next()) {
-                    (Some(b), Some(c), Some(d)) => parallel([a, b, c, d], data, &mut possible),
-                    (Some(b), Some(c), None) => parallel([a, b, c], data, &mut possible),
-                    (Some(b), None, None) => parallel([a, b], data, &mut possible),
-                    _ => parallel([a], data, &mut possible),
+        // One packed pass covers up to four counts. An estimate of 1.5
+        // scans balanced first-call and repeated costs in short-buffer trials.
+        let cost = if cfg!(target_arch = "x86_64") && data.len() < 4096 {
+            data.len() + data.len() / 2
+        } else {
+            data.len()
+        };
+        if super::vector::use_for(cost) {
+            let mut it = checks.iter_mut().filter(|c| c.query == Query::Count);
+            while let Some(a) = it.next() {
+                // SAFETY: CPU and OS support for the vector kernel were
+                // checked above, before dispatching any counts.
+                unsafe {
+                    match (it.next(), it.next(), it.next()) {
+                        (Some(b), Some(c), Some(d)) => parallel([a, b, c, d], data, &mut possible),
+                        (Some(b), Some(c), None) => parallel([a, b, c], data, &mut possible),
+                        (Some(b), None, None) => parallel([a, b], data, &mut possible),
+                        _ => parallel([a], data, &mut possible),
+                    }
                 }
             }
+            return possible;
         }
-        return possible;
+        #[cfg(target_arch = "x86_64")]
+        if data.len() < 4096
+            && let Some(part) = packed::try_count(checks, data)
+        {
+            return part;
+        }
     }
     let n = data.len() as u64;
     let mut previous = None;

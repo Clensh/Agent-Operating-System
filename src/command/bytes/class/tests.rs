@@ -178,7 +178,7 @@ fn full_batches_count_each_member_once_and_keep_search_offsets() {
 #[test]
 fn independent_counts_stay_in_order_around_vector_boundaries() {
     use super::group::{Check, extend};
-    let all: Vec<_> = (0..=255_u8).cycle().take(17_000).collect();
+    let all: Vec<_> = (0..=255_u8).cycle().take(19_000).collect();
     let mut group = Vec::new();
     for (i, code) in [16, 4, 17, 4, 4, 19, 4, 18, 4, 4, 4, 4, 4]
         .iter()
@@ -199,7 +199,7 @@ fn independent_counts_stay_in_order_around_vector_boundaries() {
             let mut active = group[..size].to_vec();
             let input = &all[size + 1..];
             let mut offset = 0;
-            for n in [4095, 4097, 8161] {
+            for n in [256, 511, 512, 1024, 4095, 4097, 8161] {
                 extend(&mut active, &input[offset..offset + n], offset);
                 offset += n;
                 for check in &active {
@@ -251,6 +251,11 @@ fn shared_scans_recheck_the_last_byte_and_keep_each_chunks_positions() {
     }
     let mut input = Vec::new();
     for (n, last) in [
+        (511, 128),
+        (512, 196),
+        (1023, 10),
+        (1024, 195),
+        (1025, 128),
         (8161, 10),
         (8192, 128),
         (4097, 196),
