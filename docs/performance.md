@@ -2,6 +2,10 @@
 
 Agent OS runs on Ubuntu 24.04 LTS. The useful comparison is how quickly a specific job finishes on the same machine. Agent OS can schedule independent work, shorten a dependency chain's idle time, share file reads and move a build into review time. It cannot change a provider's response time or the CPU's peak throughput.
 
+## Agent OS 0.9.20 under CPU quotas
+
+With three quarters of one CPU, CPython’s waiting tests took **12.65 seconds** with a learned pair of workers, down from **24.52 seconds** with ordinary Python on the same machine. CPU time grew 5.5%. On a shared Node producer, the job finished 15.6% earlier while the sum of individual test medians grew 59.2%. See the [28 Python, Go, Node and Rust comparisons](benchmarks/0.9.20.md) and [how to check the limiting resource](worker-pools.md).
+
 ## Agent OS 0.9.19 worker counts
 
 On one CPU, CPython’s waiting tests took **10.19 seconds** with a worker count learned from earlier runs, down from **23.98 seconds** with ordinary Python. On two CPUs the same tests took **7.68 seconds**, down from **11.98 seconds**. The CPU-heavy set stayed at two workers and took 4–9% longer. The [paired Python, Rust and Node measurements](benchmarks/0.9.19.md) separate elapsed time, CPU cost and time inside each test. See [how to enable learning](test-execution.md#let-a-runner-learn-from-a-successful-run) for independent tests.

@@ -1,0 +1,45 @@
+series,harness,workload,arch,cpu_percent,pairs,passed,skipped,control,trial,training_ms,training_observed,control_workers,trial_workers,prior,bounded,control_ms,trial_ms,elapsed_less_pct,faster,paired_median_less_pct,control_cpu_ms,trial_cpu_ms,cpu_less_pct,lower_cpu
+py-mac-half,python,blocking,aarch64,50,4,159,5,direct,fresh,26685.623,True,1 1 1 1,1 1 1 1,0,0,25997.5075,26344.7705,-1.336,0,-1.0,2247.849,2382.6475,-5.997,0
+py-mac-half,python,blocking,aarch64,50,4,159,5,direct,learned,26685.623,True,1 1 1 1,2 2 1 2,3,3,25997.5075,14453.6685,44.404,3,44.629,2247.849,2275.928,-1.249,1
+py-mac-half,python,blocking,aarch64,50,4,159,5,fresh,learned,26685.623,True,1 1 1 1,2 2 1 2,3,3,26344.7705,14453.6685,45.136,4,44.934,2382.6475,2275.928,4.479,2
+py-mac-three,python,blocking,aarch64,75,4,159,5,direct,fresh,24838.781,True,1 1 1 1,1 1 1 1,0,0,24519.024,24694.441,-0.715,1,-0.708,1980.452,2082.7275,-5.164,1
+py-mac-three,python,blocking,aarch64,75,4,159,5,direct,learned,24838.781,True,1 1 1 1,2 2 2 2,4,4,24519.024,12652.859,48.396,4,48.414,1980.452,2089.5795,-5.51,0
+py-mac-three,python,blocking,aarch64,75,4,159,5,fresh,learned,24838.781,True,1 1 1 1,2 2 2 2,4,4,24694.441,12652.859,48.762,4,48.707,2082.7275,2089.5795,-0.329,1
+py-mac-one,python,blocking,aarch64,100,4,159,5,direct,fresh,24131.779,True,1 1 1 1,1 1 1 1,0,0,24382.976,24284.812,0.403,2,0.077,2236.529,2152.5835,3.753,2
+py-mac-one,python,blocking,aarch64,100,4,159,5,direct,learned,24131.779,True,1 1 1 1,2 4 1 2,3,0,24382.976,12439.4585,48.983,4,48.584,2236.529,2107.3425,5.776,2
+py-mac-one,python,blocking,aarch64,100,4,159,5,fresh,learned,24131.779,True,1 1 1 1,2 4 1 2,3,0,24284.812,12439.4585,48.777,3,48.939,2152.5835,2107.3425,2.102,2
+py-mac-fraction,python,blocking,aarch64,150,4,159,5,direct,fresh,12203.702,True,2 2 2 2,2 2 2 2,0,0,12129.8835,12119.299,0.087,1,-0.289,1973.6885,1868.507,5.329,1
+py-mac-fraction,python,blocking,aarch64,150,4,159,5,direct,learned,12203.702,True,2 2 2 2,3 3 3 4,4,0,12129.8835,8771.4995,27.687,4,27.801,1973.6885,2283.044,-15.674,1
+py-mac-fraction,python,blocking,aarch64,150,4,159,5,fresh,learned,12203.702,True,2 2 2 2,3 3 3 4,4,0,12119.299,8771.4995,27.624,4,28.143,1868.507,2283.044,-22.185,1
+py-mac-small-compute,python,compute,aarch64,50,4,1556,5,direct,fresh,33661.688,False,1 1 1 1,1 1 1 1,0,0,42866.8235,38608.8485,9.933,2,4.172,21442.3195,19303.3235,9.976,2
+py-mac-small-compute,python,compute,aarch64,50,4,1556,5,direct,learned,33661.688,False,1 1 1 1,1 1 1 1,0,0,42866.8235,35251.42,17.765,2,9.379,21442.3195,17629.9,17.78,2
+py-mac-small-compute,python,compute,aarch64,50,4,1556,5,fresh,learned,33661.688,False,1 1 1 1,1 1 1 1,0,0,38608.8485,35251.42,8.696,2,7.783,19303.3235,17629.9,8.669,2
+py-mac-full-compute,python,compute,aarch64,200,4,1556,5,direct,fresh,15899.222,False,2 2 2 2,2 2 2 2,0,0,17351.387,16150.3965,6.922,3,8.729,18163.221,16924.689,6.819,3
+py-mac-full-compute,python,compute,aarch64,200,4,1556,5,direct,learned,15899.222,False,2 2 2 2,2 2 2 2,0,0,17351.387,16321.3495,5.936,3,6.585,18163.221,17003.7055,6.384,3
+py-mac-full-compute,python,compute,aarch64,200,4,1556,5,fresh,learned,15899.222,False,2 2 2 2,2 2 2 2,0,0,16150.3965,16321.3495,-1.059,3,3.376,16924.689,17003.7055,-0.467,3
+node-half,node,parallel-0,aarch64,50,6,8,0,previous,candidate,5585.789,True,1 1 1 1 1 1,2 2 2 1 2 1,4,4,5574.6165,3409.54,38.838,6,37.552,577.232,633.139,-9.685,2
+node-medium,node,parallel-2048,aarch64,100,6,8,0,previous,candidate,6213.935,True,1 1 1 1 1 1,2 2 1 2 2 2,6,4,6241.421,3687.8105,40.914,6,41.068,1529.0035,1572.864,-2.869,4
+node-three,node,parallel-256,aarch64,75,6,8,0,previous,candidate,5347.953,True,1 1 1 1 1 1,2 2 2 2 2 2,6,6,5383.396,2999.396,44.284,6,44.321,655.0055,645.533,1.446,2
+node-quarter,node,parallel-0,aarch64,25,6,8,0,previous,candidate,6907.623,False,1 1 1 1 1 1,1 1 1 1 1 1,0,0,6842.7795,6997.5485,-2.262,3,-0.756,668.1505,674.6085,-0.967,2
+node-small,node,parallel-1024,aarch64,100,6,8,0,previous,candidate,5759.893,True,2 1 2 1 2 1,2 2 2 2 2 2,6,5,4493.6005,3298.571,26.594,4,22.062,1043.8255,1059.3085,-1.483,3
+node-heavy,node,parallel-4096,aarch64,100,6,8,0,previous,candidate,7654.885,False,1 1 1 1 1 1,1 1 1 1 1 1,0,0,7928.1245,8065.1415,-1.728,1,-0.84,3206.2255,3374.0695,-5.235,1
+node-shared,node,serial-1024,aarch64,100,6,8,0,previous,candidate,6070.173,True,1 1 1 1 1 1,2 2 2 2 2 2,6,0,6008.0055,5068.547,15.637,6,15.762,1310.284,1329.5915,-1.474,1
+node-fraction,node,parallel-2048,aarch64,150,6,8,0,previous,candidate,3549.195,False,2 2 2 2 2 2,2 2 2 2 2 2,0,0,3627.133,3594.738,0.893,5,0.847,2032.323,2007.216,1.235,5
+node-two,node,parallel-2048,aarch64,200,6,8,0,previous,candidate,3371.895,True,2 2 2 2 2 2,4 2 4 2 4 2,3,0,3274.0575,2655.439,18.895,4,19.135,1773.9875,1772.282,0.096,3
+go-mac-75-time,go,time,aarch64,75,4,426,0,previous,candidate,40251.774,False,1 1 1 1,1 2 1 1,1,1,24295.689,23657.332,2.627,3,11.475,4921.1,5075.9185,-3.146,2
+go-mac-75-testing,go,testing,aarch64,75,4,209,1,previous,candidate,15105.326,False,1 1 1 1,1 1 1 1,0,0,4489.602,4588.0455,-2.193,0,-0.757,2931.7465,3005.4645,-2.514,1
+go-mac-75-context,go,context,aarch64,75,4,69,0,previous,candidate,332.483,False,1 1 1 1,1 1 1 1,0,0,328.06,341.415,-4.071,2,-3.077,238.9445,249.006,-4.211,2
+go-mac-75-exec,go,os/exec,aarch64,75,4,87,2,previous,candidate,687.722,False,1 1 1 1,1 1 1 1,0,0,800.849,804.0795,-0.403,1,-5.641,366.2765,359.128,1.952,2
+go-mac-75-sha256,go,crypto/sha256,aarch64,75,4,59,0,previous,candidate,81.501,False,1 1 1 1,1 1 1 1,0,0,105.5445,115.542,-9.472,1,-8.91,77.1755,90.3135,-17.024,1
+go-mac-75-json,go,encoding/json,aarch64,75,4,593,0,previous,candidate,983.537,False,1 1 1 1,1 1 1 1,0,0,1040.2,1033.142,0.679,2,2.544,775.8085,766.344,1.22,2
+go-mac-75-signal,go,os/signal,aarch64,75,4,32,0,previous,candidate,11418.601,False,1 1 1 1,1 1 1 1,0,0,11382.3665,11378.91,0.03,2,0.173,4769.3955,4779.818,-0.219,1
+py-native-half,python,blocking,x86_64,50,4,159,5,direct,fresh,30917.596,False,1 1 1 1,1 1 1 1,0,0,31568.938,31367.555,0.638,3,0.637,5252.757,5130.4095,2.329,3
+py-native-half,python,blocking,x86_64,50,4,159,5,direct,learned,30917.596,False,1 1 1 1,1 1 1 1,0,0,31568.938,30977.7015,1.873,3,2.615,5252.757,4960.922,5.556,3
+py-native-half,python,blocking,x86_64,50,4,159,5,fresh,learned,30917.596,False,1 1 1 1,1 1 1 1,0,0,31367.555,30977.7015,1.243,3,1.99,5130.4095,4960.922,3.304,3
+rust-native-half,rust,parallel-0,x86_64,50,4,8,0,previous,candidate,4823.427,True,1 1 1 1,2 2 2 2,4,4,4812.954,2412.7745,49.869,4,49.874,40.1885,36.8635,8.274,3
+node-native-half,node,parallel-0,x86_64,50,4,8,0,previous,candidate,6996.979,False,1 1 1 1,1 1 1 1,0,0,7022.781,7045.6005,-0.325,1,-1.028,1347.136,1352.984,-0.434,2
+rust-native-three,rust,parallel-0,x86_64,75,4,8,0,previous,candidate,4815.732,True,1 1 1 1,2 2 2 2,4,4,4815.3,2412.9985,49.889,4,49.892,41.2525,36.038,12.64,4
+node-native-three,node,parallel-0,x86_64,75,4,8,0,previous,candidate,5819.828,True,1 1 1 1,2 1 2 1,2,2,6087.192,4843.739,20.427,2,18.885,1283.828,1278.897,0.384,1
+py-native-cpu2,python,compute,x86_64,200,4,1556,5,direct,fresh,26294.81,False,2 2 2 2,2 2 2 2,0,0,27520.9715,26595.627,3.362,2,2.464,29398.818,28594.7895,2.735,2
+py-native-cpu2,python,compute,x86_64,200,4,1556,5,direct,learned,26294.81,False,2 2 2 2,2 2 2 2,0,0,27520.9715,26017.9275,5.461,2,5.318,29398.818,27823.682,5.358,2
+py-native-cpu2,python,compute,x86_64,200,4,1556,5,fresh,learned,26294.81,False,2 2 2 2,2 2 2 2,0,0,26595.627,26017.9275,2.172,3,2.93,28594.7895,27823.682,2.697,3
