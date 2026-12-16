@@ -1,0 +1,235 @@
+#!/usr/bin/env python3
+"""Measure unmodified CPython regression tests in a private Linux cgroup.
+
+Use the same Python executable that supplies the standard regression suite,
+with the testsuite package installed. Run inside a disposable, unprivileged
+environment without networking. The driver never changes a test or its timeout.
+"""
+
+import argparse
+import hashlib
+import json
+import os
+import re
+import subprocess as sp
+import sys
+import tempfile
+import time
+from pathlib import Path
+from xml.etree import ElementTree as ET
+
+SAMPLES = {
+    "blocking": "test_queue test_sched test_poll test_select test_wait3 test_wait4 test_threading_local test_time",
+    "compute": "test_bisect test_difflib test_float test_fractions test_array test_statistics test_sort test_json",
+}
+
+
+def sha(s):
+    return hashlib.sha256(s).hexdigest()
+
+
+def digest(s):
+    return sha(json.dumps(s, separators=(",", ":"), sort_keys=True).encode())
+
+
+def counters():
+    entries = Path("/proc/self/cgroup").read_text().splitlines()
+    group = next((s[3:] for s in entries if s.startswith("0::")), None)
+    if group is None:
+        raise SystemExit("A private cgroup v2 is required")
+    if ".." in Path(group).parts:
+        raise SystemExit("Run in a private cgroup with its own mount")
+    root = Path("/sys/fs/cgroup") / group.lstrip("/")
+
+    def fields(name):
+        return {k: int(n) for k, n in (s.split() for s in (root / name).read_text().splitlines())}
+
+    stats = fields("cpu.stat")
+    ticks = [int(x) for x in Path("/proc/stat").read_text().splitlines()[0].split()[1:9]]
+    press = int((root / "cpu.pressure").read_text().splitlines()[0].split("total=")[1])
+    return {
+        "cpu": stats["usage_usec"],
+        "throttled": stats.get("throttled_usec", 0),
+        "stalls": press,
+        "busy": sum(ticks[:3] + ticks[5:]) * 1_000_000 // os.sysconf("SC_CLK_TCK"),
+        "faults": fields("memory.events").get("oom_kill", 0) + fields("pids.events")["max"],
+        "caps": [(root / f).read_text().strip() for f in ("cpu.max", "memory.max", "pids.max")],
+    }
+
+
+def scores(path):
+    report = ET.parse(path).getroot()
+    assert report.tag == "testsuites" and report.get("failures") == report.get("errors") == "0"
+    rows = []
+    for test in report.iter("testcase"):
+        assert test.get("result") == "completed" and test.get("status") == "run"
+        tags = [x.tag for x in test]
+        assert tags in [[], ["skipped"]]
+        us = round(float(test.get("time")) * 1_000_000)
+        assert us >= 0 and test.get("name")
+        rows.append((sha(test.get("name").encode())[:32], int(bool(tags)), us))
+    assert (
+        len(rows) == int(report.get("tests")) and len(rows) > 0 and not all(s for k, s, t in rows)
+    )
+    # Some test classes reuse a name. Keep every occurrence and its skip status.
+    return sorted(rows)
+
+
+def run(exe, where, argv, workers, env, mode, seq, expected):
+    """Clock the command and verify each module and the complete case multiset."""
+    report = where / "result.xml"
+    assert not report.exists()
+    raw = mode == "direct"
+    cmd = (
+        [arg if arg != "@workers" else str(workers) for arg in argv]
+        if raw
+        else [exe, "ci", "run"] + (["--fresh"] if mode == "fresh" else [])
+    )
+    a = counters()
+    now = time.monotonic_ns
+    tick = now()
+    proc = sp.run(
+        cmd, cwd=where, stdin=sp.DEVNULL, capture_output=True, env=env, timeout=175, check=False
+    )
+    wall = (now() - tick) // 1000
+    b = counters()
+    assert a["caps"] == b["caps"] and a["faults"] == b["faults"] == 0
+    assert proc.returncode == 0, (mode, proc.stdout[-600:], proc.stderr[-320:])
+    data = {}
+    if raw:
+        out = proc.stdout.decode()
+        width = workers
+    else:
+        allsteps = json.loads(proc.stdout)
+        (step,) = allsteps["steps"]
+        out = step["stdout"]
+        assert allsteps["ok"] and step["ok"]
+        pool = step["worker_pool"]
+        width = pool["workers"]
+        assert pool["adaptive"] and 1 <= width <= 4 and pool["reserved_tasks"] == 40 * width + 18
+        assert step["reserved_mib"] == 190 + 96 * (width - 1)
+        data.update(
+            prior=bool(step.get("previous_wait")),
+            observed=bool(step.get("observed_wait")),
+            reservation=step["reserved_mib"],
+            step_ms=step["elapsed_ms"],
+        )
+        assert mode == "learned" or not data["prior"]
+    assert (
+        "Result: SUCCESS" in out
+        and "Total test files: run=8/8" in out
+        and "Using random seed: 177" in out
+    ), out[-500:]
+    assert f"using {width} worker" in out, out[:400]
+    seen = re.findall(r"\[\d+/8\] (test[_a-zA-Z0-9.]+) passed\b", out)
+    assert sorted(seen) == sorted(argv[-8:]), (seen, argv[-8:])
+    rows = scores(report)
+    report.unlink()
+    ids = digest([r[:2] for r in rows])
+    assert expected in (None, ids), "test names or outcomes changed"
+    cpu = b["cpu"] - a["cpu"]
+    assert cpu > 0
+    data.update(
+        seq=seq,
+        mode=mode,
+        workers=width,
+        wall_us=wall,
+        group_us=cpu,
+        other_us=max(0, b["busy"] - a["busy"] - cpu),
+        throttled_us=b["throttled"] - a["throttled"],
+        stalls_us=b["stalls"] - a["stalls"],
+        caps=b["caps"],
+        ids=ids,
+        skips=sum(s for k, s, t in rows),
+        total=len(rows),
+        times=[t for k, s, t in rows],
+    )
+    return data, rows
+
+
+def order(rounds, direct):
+    yield -1, "train"
+    modes = ("direct", "fresh", "learned") if direct else ("fresh", "learned")
+    for seq in range(rounds):
+        for mode in modes[::-1] if seq % 2 else modes:
+            yield seq, mode
+
+
+def main(args):
+    if not __debug__ or not sys.platform.startswith("linux") or os.geteuid() == 0:
+        raise SystemExit("Use unprivileged Linux with Python assertions enabled")
+    if sys.implementation.name != "cpython" or sys.version_info[:2] != (3, 12):
+        raise SystemExit("This benchmark needs CPython 3.12 with its regression test package")
+    if not (Path(sys.base_prefix) / "lib/python3.12/test/test_queue.py").is_file():
+        raise SystemExit("Install the CPython 3.12 test suite before running the benchmark")
+    exe = Path(args.binary).resolve(strict=True)
+    identity = sha(exe.read_bytes())
+    caps = counters()["caps"]
+    if caps[0].startswith("max "):
+        raise SystemExit("Set the current cgroup CPU quota to one or two CPUs")
+    quota, period = map(int, caps[0].split())
+    if quota not in (period, period * 2):
+        raise SystemExit("Use a quota of exactly one or two CPUs")
+    workers = quota // period
+    for workload in args.kind or SAMPLES:
+        with tempfile.TemporaryDirectory(prefix="pysuite-") as tmp:
+            root = Path(tmp)
+            folder = root / "workspace"
+            (folder / ".aos").mkdir(mode=0o700, parents=True)
+            env = dict(
+                os.environ,
+                AOS_CONFIG=str(root / "config"),
+                XDG_CACHE_HOME=str(root / "cache"),
+                CI="true",
+            )
+            argv = [
+                sys.executable,
+                "-IB",
+                "-m",
+                "test",
+                "-j",
+                "@workers",
+                "--randseed",
+                "177",
+                "--junit-xml",
+                str(folder / "result.xml"),
+                *SAMPLES[workload].split(),
+            ]
+            pool = {
+                "max": 4,
+                "worker_mib": 96,
+                "worker_tasks": 40,
+                "coordinator_tasks": 18,
+                "adaptive": True,
+            }
+            step = {"id": "standard", "argv": argv, "worker_pool": pool, "memory_mib": 190}
+            (folder / ".aos/ci.json").write_text(
+                json.dumps({"version": 1, "timeout_ms": 150000, "steps": [step]})
+            )
+            reference = None
+
+            for seq, mode in order(args.rounds, args.direct):
+                result, rows = run(exe, folder, argv, workers, env, mode, seq, reference)
+                if reference is None:
+                    result["identities"] = [r[:2] for r in rows]
+                    reference = result["ids"]
+                result.update(
+                    kind=workload,
+                    sha256=identity,
+                    python=sys.version.split()[0],
+                    arch=os.uname().machine,
+                    compiled_runtime=Path(
+                        sys.base_prefix,
+                        "lib/python3.12/__pycache__/argparse.cpython-312.pyc",
+                    ).is_file(),
+                )
+                print(json.dumps(result, separators=(",", ":")), flush=True)
+
+
+if __name__ == "__main__":
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument("binary", help="path to the aos executable")
+    p.add_argument("--kind", action="append", choices=tuple(SAMPLES))
+    p.add_argument("--rounds", type=int, default=4, choices=range(1, 13))
+    p.add_argument("--direct", action="store_true", help="include ordinary CPython in every round")
+    main(p.parse_args())

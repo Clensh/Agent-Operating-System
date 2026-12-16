@@ -64,6 +64,18 @@ Learning requires at least one second of command time, a voluntary wait, precise
 
 The hint belongs to this project path and manifest. It never authorizes reuse of a test result. A successful full run replaces the observation. A failed full run tries to clear the pool hints it used. Interruptions and storage errors can leave old timing data. When inputs or hardware change substantially, review the limits and run a fresh control. Keep automatic sizing off for CPU-heavy sections, workloads that change during a single invocation or runners that cannot vary concurrency safely.
 
+#### Check learning with an independent test suite
+
+The [CPython benchmark](../scripts/benchmark-pools) runs the interpreter’s own tests. Use a disposable Linux environment without network access, a non-root account and CPython 3.12 with its regression test package. The driver requires a private cgroup v2 with a quota of exactly one or two CPUs, readable pressure counters and enough memory and task slots for the workers. Those quotas reproduce the experiment. Agent OS also supports other capacities.
+
+```sh
+python3.12 -IB scripts/benchmark-pools /path/to/aos --direct --rounds 4 > pools.jsonl
+```
+
+The first line for each workload records a training run. Each round then compares ordinary Python, a fresh CI run and CI with history. The order reverses in alternate rounds. Use `--kind blocking` for tests that wait on queues, timers and child processes, or `--kind compute` for the CPU-heavy modules.
+
+Compare `wall_us` across complete runs and `group_us` for CPU cost. Check `workers`, `prior` and `observed` to see whether learning changed the pool. The driver reads the JUnit output after each command and rejects a different module list, test count, test name or skip status. Each training row has a sorted list of hashed names and skip flags in `identities`. Every row reports durations in microseconds in the same order in `times`. Combine repeated names or omit them from individual comparisons.
+
 ### Pass the worker count on the command line
 
 Omit `env` and include `@workers` once in `argv`. Agent OS substitutes the number it can admit just before starting the process. This example starts a test binary produced by `rustc --test`.
