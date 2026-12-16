@@ -39,6 +39,9 @@ struct Step {
     // Only the CI worker_pool declaration can reserve descendant tasks.
     #[serde(skip)]
     worker_tasks: Option<std::num::NonZeroU32>,
+    // Set only from an opted-in pool's previous successful timing.
+    #[serde(skip)]
+    worker_wait: bool,
     memory_mib: Option<u64>,
     exclusive: Option<String>,
     timeout_ms: Option<u64>,

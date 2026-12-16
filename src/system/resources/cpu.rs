@@ -131,8 +131,16 @@ impl CpuSample {
         Some(sample)
     }
 
+    pub fn used_and_lost_us(self) -> Option<(u64, u64)> {
+        let next = Reading::at(&self.path)?;
+        Some((
+            next.used.checked_sub(self.previous.used)?,
+            next.lost_us(self.previous)?,
+        ))
+    }
+
     pub fn lost_us(self) -> Option<u64> {
-        Reading::at(&self.path)?.lost_us(self.previous)
+        self.used_and_lost_us().map(|(_, lost)| lost)
     }
 
     pub fn read(&mut self, capacity_millicores: usize) -> Option<Load> {

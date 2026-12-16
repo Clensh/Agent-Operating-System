@@ -124,6 +124,8 @@ fn invalid_pools_fail_during_planning() {
     let pool = json!({"env":"VITE_WORKERS","max":2,"worker_mib":64});
     for (field, val) in [
         ("env", json!("PATH")),
+        ("env", json!(null)),
+        ("argument_index", json!(1)),
         ("env", json!("FOO=BAR_WORKERS")),
         ("env", json!("AOS_THREADS")),
         ("env", json!("_WORKERS")),

@@ -7,6 +7,8 @@ use crate::{
 use anyhow::{Context, Result};
 use serde_json::{Value, json};
 use std::{
+    borrow::Cow,
+    ffi::OsStr,
     path::Path,
     time::{Duration, Instant},
 };
@@ -87,27 +89,26 @@ impl Runner<'_> {
             return Ok(page);
         }
         let scratch = self.scratch.open(pipeline.recipes[i].scratch_mib, None)?;
+        let pool = pipeline.recipes[i].worker_pool.as_ref();
         let commands = if let Some(task) = runner {
             commands::plan(task, &dir, threads, |exe| bytes.program(exe, &[]))?
         } else {
-            let cmd = if let Some(builds) = builds {
-                let mut args = spec.argv.iter().map(|a| builds.argument(pipeline, a));
-                let mut cmd =
-                    bytes.program(args.next().context("missing program")?, &spec.argv[1..]);
-                cmd.args(args);
-                cmd
-            } else {
-                let mut cmd = bytes.program(&spec.argv[0], &spec.argv[1..]);
-                cmd.args(&spec.argv[1..]);
-                cmd
-            };
+            // Bind after admission. The available width may have changed
+            // since planning. Only replacements need new strings.
+            let mut args = spec.argv.iter().enumerate().map(|(index, arg)| {
+                pool.and_then(|w| w.argument(index, arg, threads))
+                    .or_else(|| builds.and_then(|b| b.argument(pipeline, arg)))
+                    .map_or_else(|| Cow::Borrowed(OsStr::new(arg)), Cow::Owned)
+            });
+            let mut cmd = bytes.program(args.next().context("missing program")?, &spec.argv[1..]);
+            cmd.args(args);
             vec![cmd]
         };
+        let adaptive = pipeline.recipes[i].adaptive_pool();
         let watch = self
             .history
-            .filter(|h| h.track_waits && pipeline.recipes[i].target.can_wait(spec))
+            .filter(|h| h.track_waits && (adaptive || pipeline.recipes[i].target.can_wait(spec)))
             .and_then(|_| crate::system::CpuSample::for_commands());
-        let pool = pipeline.recipes[i].worker_pool.as_ref();
         let cache = pipeline.recipes[i]
             .node_compile_cache
             .then(|| super::node_cache::create(scratch.as_ref()))
@@ -169,22 +170,28 @@ impl Runner<'_> {
         if let Some(workers) = pool {
             page["worker_pool"] = workers.report(threads);
         }
-        if pipeline.recipes[i].target.waited {
+        if pipeline.recipes[i].target.waited || spec.worker_wait {
             page["previous_wait"] = json!(true);
         }
         if output.ok
-            && output.elapsed_ms >= 64
-            && output
-                .cost
-                .cpu_us
-                .is_some_and(|us| u128::from(us) <= 100 * output.elapsed_ms)
             && let Some(sample) = watch
-            && super::history::waiting_after(
-                started.elapsed().as_micros(),
-                output.elapsed_ms,
-                output.cost,
-                || sample.lost_us(),
-            )
+            && if adaptive {
+                super::pools::pool_wait(output.elapsed_ms, threads, output.cost, || {
+                    sample.used_and_lost_us()
+                })
+            } else {
+                output.elapsed_ms >= 64
+                    && output
+                        .cost
+                        .cpu_us
+                        .is_some_and(|us| u128::from(us) <= 100 * output.elapsed_ms)
+                    && super::history::waiting_after(
+                        started.elapsed().as_micros(),
+                        output.elapsed_ms,
+                        output.cost,
+                        || sample.lost_us(),
+                    )
+            }
         {
             page["observed_wait"] = json!(true);
         }

@@ -81,6 +81,12 @@ pub(super) struct Recipe {
     pub observed_ms: Option<u64>,
 }
 
+impl Recipe {
+    pub fn adaptive_pool(&self) -> bool {
+        self.worker_pool.as_ref().is_some_and(|p| p.adaptive)
+    }
+}
+
 pub(super) struct Pipeline {
     pub plan: Plan,
     pub capacity_wait_ms: u64,

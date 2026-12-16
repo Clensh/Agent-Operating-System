@@ -67,17 +67,15 @@ impl Builds {
         self.snapshot.unchanged(root).unwrap_or(false)
     }
 
-    pub fn argument(&self, pipeline: &Pipeline, arg: &str) -> OsString {
-        let Some(id) = arg.strip_prefix(ARTIFACT) else {
-            return arg.into();
-        };
+    pub fn argument(&self, pipeline: &Pipeline, arg: &str) -> Option<OsString> {
+        let id = arg.strip_prefix(ARTIFACT)?;
         let i = pipeline
             .plan
             .steps
             .iter()
             .position(|s| s.id == id)
             .expect("validated artifact reference");
-        self.cache.output(i).into_os_string()
+        Some(self.cache.output(i).into_os_string())
     }
 
     pub async fn build(

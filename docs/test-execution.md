@@ -29,7 +29,7 @@ The [Vitest and numerical examples](benchmarks/0.9.18.md) compare specific setti
 
 ## Size a runner’s own worker pool
 
-Use `worker_pool` if one command already distributes tests to worker processes and accepts a positive integer in an environment variable. The runner must actually read the named variable. For example, a project can configure Vitest’s `maxWorkers` from `process.env.UNIT_TEST_WORKERS`.
+Use `worker_pool` when one command distributes tests to workers. The runner can take its limit from an argument or a project variable. Confirm the runner uses that limit. For example, a project can configure Vitest’s `maxWorkers` from `process.env.UNIT_TEST_WORKERS`.
 
 ```json
 {
@@ -46,11 +46,51 @@ Use `worker_pool` if one command already distributes tests to worker processes a
 
 Here the first worker, coordinator and temporary data share a reservation of 896 MiB. A second worker brings the estimate to 1,344 MiB. Each additional worker costs one CPU slot, one command slot and another 448 MiB. Start with a conservative estimate that includes child processes. Check `thread_plan` and `memory_plan_mib` in `aos ci plan`. Resource pressure or other work can reduce the launch count. Check `worker_pool.workers` in the result for the value actually passed to the command.
 
-- Use one `argv` test command with `memory_mib`. Omit `threads` or use `"auto"`. Keep `max` between 1 and 64. Use a project variable of up to 64 uppercase letters, digits or underscores starting with a letter and ending in `_WORKERS`. A smaller inherited positive integer wins. Invalid inherited values stop planning.
+- Use one `argv` test command with `memory_mib`. Omit `threads` or use `"auto"`. Keep `max` between 1 and 64. For `env` use a project variable of up to 64 uppercase letters, digits or underscores starting with a letter and ending in `_WORKERS`. A smaller inherited positive integer wins. Invalid inherited values stop planning.
 - For phases that never overlap, such as two Vitest projects with distinct group orders, `"env":["UNIT_TEST_WORKERS","BROWSER_TEST_WORKERS"]` selects one count for both. Use up to eight distinct variables. The smallest inherited limit applies to every phase. Use the largest memory estimates across phases. If the phases run together, split them into separately budgeted steps.
-- Each worker gets the same environment. `AOS_THREADS` and the named project variable give the total process count. Agent OS sets inner compiler and numerical library thread hints to one. The command owns its process pool for the whole run. It cannot borrow extra slots on a wait. These are estimates and hints. They cannot enforce a limit on software that ignores them.
+- Each worker gets the same environment. `AOS_THREADS` gives the pool size. Any named project variables receive the same number. Agent OS sets inner compiler and numerical library thread hints to one. The command owns its process pool for the whole run. It cannot borrow extra slots on a wait. These are estimates and hints. They cannot enforce a limit on software that ignores them.
 - Use ordinary steps for commands that need parallel library kernels in each process. Use a `suite` to launch separate commands. When the application runs several pools at once, budget for all of them or split the work into distinct steps.
 - Optional `report` on a single `argv` step accepts the same names as a suite case. The command must exit successfully and report a positive test count. The result contains `reported_tests`. Without `report` the exit status determines success. For built-in runners keep their native checks, or request a reporter on a suite case.
+
+### Let a runner learn from a successful run
+
+For independent files with similar workloads, try `"worker_pool":{"env":"BROWSER_TEST_WORKERS","max":4,"worker_mib":420,"worker_tasks":112,"adaptive":true}`. This opts in to learning on Linux. Use a task estimate that includes threads and all child processes. Leave out `worker_millicores`. Keep `max` safe even if every worker starts at once.
+
+1. Run `aos ci run` with the full selection. The first run uses ordinary CPU sizing. Every test still executes. Check `observed_wait` in the step.
+2. Run `aos ci plan`. A matching `previous_wait` lets the next command reserve half a CPU per worker, subject to all ordinary memory, task, pressure and concurrency limits. A two-CPU machine can then run up to four workers. A smaller quota can still fit one worker.
+3. Compare `worker_pool.workers`, elapsed and CPU times and test outcomes. Confirm the file list and process isolation match. Use `aos ci run --fresh` for the ordinary sizing control. It ignores timing history and leaves it unchanged.
+
+Learning requires at least one second of command time, a voluntary wait, precise child CPU accounting and Linux cgroup CPU usage and pressure counters. The scheduler charges the higher of command and whole-cgroup CPU usage. It rejects stalls over 10% of command time and subtracts the measured stalls before checking for at most 20% of one CPU per worker. Sibling activity can suppress a hint. Missing evidence leaves the next full run on ordinary sizing.
+
+The hint belongs to this project path and manifest. It never authorizes reuse of a test result. A successful full run replaces the observation. A failed full run tries to clear the pool hints it used. Interruptions and storage errors can leave old timing data. When inputs or hardware change substantially, review the limits and run a fresh control. Keep automatic sizing off for CPU-heavy sections, workloads that change during a single invocation or runners that cannot vary concurrency safely.
+
+### Pass the worker count on the command line
+
+Omit `env` and include `@workers` once in `argv`. Agent OS substitutes the number it can admit just before starting the process. This example starts a test binary produced by `rustc --test`.
+
+```json
+{
+  "id": "contracts",
+  "argv": ["./contracts-test", "--test-threads=@workers"],
+  "memory_mib": 192,
+  "worker_pool": {"max": 8, "worker_mib": 64},
+  "report": "libtest"
+}
+```
+
+You can also put the count in a separate argument, as in `["pytest","-n","@workers","--color=no"]` with pytest-xdist. Use the runner's own option for the work you want to overlap.
+
+| Runner | Argument | Unit of parallel work |
+| --- | --- | --- |
+| Node test runner | `--test-concurrency=@workers` | Test files with process isolation |
+| Vitest | `--maxWorkers=@workers` | Test files in a pool |
+| Playwright Test | `--workers=@workers` | Runner workers |
+| Go test binary | `-test.parallel=@workers` | Tests marked parallel |
+| Rust libtest | `--test-threads=@workers` | Concurrent tests in one process |
+
+- Use a separate `@workers` or a flag such as `--jobs=@workers`. The token cannot replace the executable or appear inside a path or script. There is no shell expansion. With `env` set, all `@workers` text stays literal.
+- `worker_pool.argument_index` identifies the argument, counting the executable as zero. Check `worker_pool.workers` for the number sent. A runner can still choose fewer workers. Check the actual concurrency and any project-specific overrides.
+- Some tools have multiple pools. A flag that limits workers in one test binary can still leave the build system free to launch several binaries. Size those limits separately. Preserve isolation and check for tests sharing fixed ports, directories or process globals before increasing concurrency.
 
 ### Overlap workers that spend most of their time waiting
 
@@ -132,7 +172,7 @@ For a single `argv` step with `"report":"vitest"`, live progress shows how many 
 
 The counters describe lines from the reporter. A retry or a test that prints a matching line can add another observation. A quiet reporter may omit files. The reader examines the first 512 KiB and skips lines longer than 1 KiB. Check `limited` for either limit. The record contains counts and file timings in milliseconds. Concurrent file times can overlap. Use elapsed time to compare runs.
 
-The parser supports plain and colored Vitest 5 output. Use `--no-color` when another tool decorates the logs. Omit `report` when you need custom reporters, watch mode or additional output after the summary. If you run Vitest in a suite, reserve enough memory for the entire worker pool in that group. Avoid scheduling several full pools on top of each other.
+The parser supports plain and colored Vitest 5 output. Use `--no-color` when another tool decorates the logs. For per-test durations you can also add `--reporter=default --reporter=json --outputFile.json=results.json`. The parser accepts one final JSON file notice with an absolute path ending in `.json`. Only the terminal summary contributes counts. Agent OS never opens the file from that notice. Store it privately and check test identities separately. Omit `report` for watch mode or other trailing output. If you run Vitest in a suite, reserve enough memory for the entire worker pool in that group. Avoid scheduling several full pools on top of each other.
 
 ### Verify pytest results
 

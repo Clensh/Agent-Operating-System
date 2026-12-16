@@ -58,13 +58,14 @@ impl History {
     pub fn load(root: &Path, paths: &Paths, pipeline: &mut Pipeline) -> Option<Self> {
         let track_waits = cfg!(target_os = "linux")
             && pipeline.plan.parallelism != Some(1)
-            && pipeline
-                .recipes
-                .iter()
-                .zip(&pipeline.plan.steps)
-                .filter(|(r, s)| r.target.can_wait(s))
-                .nth(1)
-                .is_some();
+            && (pipeline.recipes.iter().any(|r| r.adaptive_pool())
+                || pipeline
+                    .recipes
+                    .iter()
+                    .zip(&pipeline.plan.steps)
+                    .filter(|(r, s)| r.target.can_wait(s))
+                    .nth(1)
+                    .is_some());
         if !track_waits
             && !pipeline.recipes.iter().any(|r| r.suite.is_some())
             && (pipeline.recipes.len() < 2
@@ -91,8 +92,12 @@ impl History {
         if let Ok(record) = this.read(&this.key, pipeline.recipes.len()) {
             if track_waits {
                 for &i in &record.waits {
-                    let target = &mut pipeline.recipes[i].target;
-                    target.waited = target.can_wait(&pipeline.plan.steps[i]);
+                    let recipe = &mut pipeline.recipes[i];
+                    let step = &mut pipeline.plan.steps[i];
+                    // Pool hints spend a fixed share. Keep them out of the
+                    // in-run command lending path, including sibling loans.
+                    step.worker_wait = recipe.adaptive_pool();
+                    recipe.target.waited = recipe.target.can_wait(step);
                 }
             }
             for (r, cost) in pipeline.recipes.iter_mut().zip(record.costs_ms) {
@@ -162,16 +167,28 @@ impl History {
         }
     }
 
+    /// On a failed full run, forget permission to widen adaptive pools.
+    /// Keep the last successful timings and unrelated command observations.
+    pub fn retire_pools(&self, root: &Path, pipeline: &Pipeline) -> Result<()> {
+        if pipeline.plan.steps.iter().any(|s| s.worker_wait) {
+            let mut last = self.read(&self.key, pipeline.recipes.len())?;
+            last.waits.retain(|&i| !pipeline.plan.steps[i].worker_wait);
+            records::save(&cache::storage(&self.dir, root)?, &self.key[..2], &last)?;
+        }
+        Ok(())
+    }
+
     pub fn record(&self, root: &Path, pipeline: &Pipeline, result: &Value) -> Result<()> {
-        if pipeline.recipes.len() > 1 {
+        if pipeline.recipes.len() > 1 || self.track_waits {
             let mut last = Vec::new();
             let mut waits = Vec::new();
             if self.track_waits {
                 for (i, r) in pipeline.recipes.iter().enumerate() {
-                    if r.target.waited {
+                    let step = &pipeline.plan.steps[i];
+                    if r.target.waited || step.worker_wait {
                         last.push(i);
                     }
-                    if r.target.can_wait(&pipeline.plan.steps[i])
+                    if (r.target.can_wait(step) || r.adaptive_pool())
                         && result["steps"][i]["observed_wait"] == true
                     {
                         waits.push(i);

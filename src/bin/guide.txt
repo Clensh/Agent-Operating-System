@@ -63,10 +63,15 @@ Use suite.cases or suite.discover with case_memory_mib for independent groups.
 A single argv step can also require a positive count with report.
 If it owns a pool and reads APP_WORKERS, budget memory_mib for the parent
 and first worker and use worker_pool {"env":"APP_WORKERS","max":4,"worker_mib":256}.
-Use the project's variable ending in _WORKERS. Plan first. Each extra worker
+Use the project's variable ending in _WORKERS. Or omit env and put @workers
+once in argv as its own argument or in a flag such as --jobs=@workers.
+Check the runner accepts that flag. Plan first. Each extra worker
 takes one CPU and worker_mib by default. Inner thread hints stay at one.
 For measured waits set worker_millicores (250 to 1000) inside worker_pool.
 Reserve worker_tasks per worker including its threads and children.
+For independent, similar tests on Linux use adaptive true with worker_tasks
+and no fixed worker_millicores to learn a half-CPU share after a measured wait.
+Use --fresh to compare ordinary sizing without changing history.
 Use a list of env names only for phases that never run at the same time.
 For pytest use report pytest, a plain terminal summary and --color=no.
 For Vitest use report vitest with one default terminal summary.

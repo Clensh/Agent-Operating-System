@@ -227,7 +227,7 @@ impl Pool<'_> {
             let mut placed = false;
             for &i in pending {
                 let n = self.threads(i);
-                let share = self.plan.steps[i].cpu_millicores;
+                let share = self.plan.steps[i].slot_share();
                 let unit = share.unwrap_or(1000);
                 let max = if share.is_some() {
                     hinted
@@ -333,7 +333,7 @@ impl Pool<'_> {
 
     pub(super) fn active_cpu(&self, i: usize, available: usize) -> usize {
         let step = &self.plan.steps[i];
-        step.cpu(available) + self.extra_slots(i) * step.cpu_millicores.unwrap_or(1000)
+        step.cpu(available) + self.extra_slots(i) * step.slot_share().unwrap_or(1000)
     }
 
     pub fn threads(&self, i: usize) -> usize {

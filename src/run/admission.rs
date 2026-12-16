@@ -42,8 +42,12 @@ impl Step {
         Ok(())
     }
 
+    fn slot_share(&self) -> Option<usize> {
+        self.cpu_millicores.or(self.worker_wait.then_some(500))
+    }
+
     fn automatic_cpu(&self) -> bool {
-        self.cpu_millicores.is_none() && self.threads.is_none()
+        self.slot_share().is_none() && self.threads.is_none()
     }
 
     fn tasks_per_slot(&self) -> u64 {
@@ -53,7 +57,9 @@ impl Step {
     fn cpu(&self, available: usize) -> usize {
         self.cpu_millicores
             .unwrap_or_else(|| match self.threads.unwrap_or(1) {
-                1 => available.min(1000),
+                // Scaling hints must never make the sole worker inadmissible
+                // if the current quota is smaller than the learned share.
+                1 => available.min(self.slot_share().unwrap_or(1000)),
                 n => n * 1000,
             })
     }

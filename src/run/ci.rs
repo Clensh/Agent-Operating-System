@@ -114,7 +114,7 @@ pub(crate) fn preview(root: &Path, base: Option<&str>, worker: bool) -> Result<V
                 "runner": recipe.runner.map(|t|t.name().trim_start_matches("test_")),
                 "estimate_ms": recipe.estimate_ms,
                 "observed_ms": recipe.observed_ms,
-                "previous_wait": recipe.target.waited,
+                "previous_wait": recipe.target.waited || step.worker_wait,
                 "toolchain": recipe.toolchain.as_ref().map(|t|t.name),
                 "report": recipe.report,
                 "worker_pool": recipe.worker_pool,
@@ -252,11 +252,14 @@ pub(crate) async fn run(root: &Path, paths: &Paths, options: Options<'_>) -> Res
             result["checked_sha256"] = json!(hash);
         }
     }
-    if result["ok"] == true
-        && request.scope.info["full"] == true
+    if request.scope.info["full"] == true
         && let Some(history) = &request.history
     {
-        let _ = history.record(root, pipeline, &result);
+        if result["ok"] == true {
+            let _ = history.record(root, pipeline, &result);
+        } else {
+            let _ = history.retire_pools(root, pipeline);
+        }
     }
     if pipeline.capacity_wait_ms > 0 {
         result["capacity_wait_ms"] = json!(capacity_wait_ms);
