@@ -103,7 +103,7 @@ Keep the framework's own assertions for business rules, different expected value
 
 ## In-process checks on Linux
 
-Small replies can take longer to send across a pipe than to verify. On x86-64 Linux with glibc the signed release includes a native helper. Resolve its **absolute path** once from the same trusted installation as your CLI. Keep native loading disabled where the runtime or project forbids it.
+Small replies can take longer to send across a pipe than to verify. The signed Linux runners for x86-64 and ARM64 include a native helper for hosts with glibc. Resolve its **absolute path** once from the same trusted installation as your CLI. Keep native loading disabled where the runtime or project forbids it.
 
 ```sh
 aos ci sdk --json-library

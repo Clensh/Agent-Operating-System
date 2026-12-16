@@ -73,7 +73,7 @@ with records(b"a\nb\0c\0c\0", delimiter=0) as expected:
 
 ### Direct C interface
 
-The Linux x86-64 bundle exports the functions in [`aos_records.h`](../os/runtime/ci/aos_records.h). Get the header and library from `aos ci sdk` under `records`. The [JSON checker](json-assertions.md) shares the same library to keep existing applications compatible. Resolve the path once per process.
+The x86-64 and ARM64 Linux bundles export the functions in [`aos_records.h`](../os/runtime/ci/aos_records.h). Get the header and library from `aos ci sdk` under `records`. The [JSON checker](json-assertions.md) shares the same library to keep existing applications compatible. Resolve the path once per process.
 
 ```python
 import ctypes as c

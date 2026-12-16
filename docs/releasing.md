@@ -31,24 +31,38 @@ Review all three diffs. Copy approved provider, workspace and integrity records 
 
 1. Review the change, increment the package version and commit the updated lockfile. Use a fresh checkout of the exact reviewed commit. The assembler takes the runtime and web files from the Git tree and refuses uncommitted build inputs. Pick a sequence greater than every previously signed build on this channel, including private test builds.
 2. Keep the Ed25519 signing identity outside the checkout and off the workstation. The installed public trust file is pinned before the first release. Key rotation is a separate operator action.
-3. Build on Linux x86-64 with the Rust musl and GNU targets, musl development tools and the system C compiler. Use Zig when cross-compiling. The Node adapter needs the C headers for Node-API and Rust’s WebAssembly target. If the headers are outside the Node installation prefix, set `NODE_INCLUDE` to the directory containing `node_api.h`. The programs use musl. The optional JSON and record checks share one glibc library. Check all three native interfaces with `scripts/check-runners` on Linux. Use Python 3.12 or newer for packaging. Install `cargo-deny` on the signing machine. Packaging checks the locked dependency tree against RustSec and stops before signing if the audit fails. The offline test loop remains independent of this network check.
+3. Build on Linux x86-64 with the Rust musl and GNU targets, musl development tools and the system C compiler. Use Zig when cross-compiling. For the ARM64 adapters also install an ARM64 GNU linker driver with its target libraries, such as `aarch64-linux-gnu-gcc` on Linux. Override the driver with `CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER` if needed. Keep the [Cortex-A53 linker fix](https://reviews.llvm.org/D36742) enabled. The Node adapter needs the C headers for Node-API and Rust’s WebAssembly target. If the headers are outside the Node installation prefix, set `NODE_INCLUDE` to the directory containing `node_api.h`. The programs use musl. The optional JSON and record checks share one glibc library. Check all three native interfaces with `scripts/check-runners` on Linux. Use Python 3.12 or newer for assembly and packaging. Set `PYTHON` for the assembler if `python3` points to an older interpreter. Install `cargo-deny` on the signing machine. Packaging checks the locked dependency tree against RustSec and stops before signing if the audit fails. The offline test loop remains independent of this network check.
 
 ```sh
-rustup target add x86_64-unknown-linux-musl x86_64-unknown-linux-gnu wasm32-unknown-unknown
+rustup target add x86_64-unknown-linux-musl x86_64-unknown-linux-gnu aarch64-unknown-linux-musl aarch64-unknown-linux-gnu wasm32-unknown-unknown
 cargo fmt --check
 cargo clippy --locked --all-targets -- -D warnings
 ./scripts/test
-./scripts/assemble
+./scripts/assemble --arm64-cli
 python3 scripts/pack-release --sequence "$SEQUENCE" --output .build/stable
 python3 -IB os/update/verify .build/stable
 ```
 
+The assembler records the commit and fingerprints the complete host tree and optional ARM64 output. The signer checks those fingerprints again against a private copy before signing. If any target changed, reassemble and retest. For an x86-64-only build, omit `--arm64-cli`. The command index will then have only that architecture.
+
 The signing script defaults to `~/.config/agent-os/release`. Add `--reboot` for changes that require a new boot. The timestamp and expiry are signed. The archive uses normalized owners, modes, ordering and modification times. Never reuse an output directory or sequence for different bytes.
 
 4. Verify these exact assets on a separate machine with the pinned public key. Test installation, active work deferral, cancellation, recovery, T3 pairing, harness discovery, project searches, a real check, and the desktop lifecycle. Use synthetic work for failure injection. Test a host restart for a reboot-required build.
-5. After checks pass, publish `agent-os.signed`, `agent-os.json`, `agent-os.json.sig` and `agent-os-linux-x86_64.tar.gz` together on the GitHub release for tag `vX.Y.Z` at the reviewed commit. Do not attach private files. Test `sudo systemctl start agent-update.service` against the resulting feed.
+5. After checks pass, publish the four host files (`agent-os.signed`, `agent-os.json`, `agent-os.json.sig`, `agent-os-linux-x86_64.tar.gz`), the command index (`aos-cli.signed`) and its binaries (`aos-linux-x86_64.tar.gz` and, when built, `aos-linux-aarch64.tar.gz`) together on the GitHub release for tag `vX.Y.Z` at the reviewed commit. Do not attach private files. Test `sudo systemctl start agent-update.service` against the resulting feed.
 
-The [GitHub workflow](../.github/workflows/check.yml) builds this commit and runs [the same project pipeline](../.aos/ci.json) that users run on a workstation. Exercise the Mac client on a disposable Linux workspace with `./scripts/check-ci-client /path/to/bin/aos`. Keep `aosd` and `aos-worker` next to it. Run `./scripts/check-runners` separately to test the actual SDK. For a release that changes operating modes, run the [mode checks](#check-mode-switches) on an idle commissioning host. Verify the default signed action download after publishing.
+The [GitHub workflow](../.github/workflows/check.yml) builds this commit and runs [the same project pipeline](../.aos/ci.json) that users run on a workstation. Exercise the Mac client on a disposable Linux workspace with `./scripts/check-ci-client /path/to/bin/aos`. Keep `aosd` and `aos-worker` next to it. Run `./scripts/check-runners` separately to test the actual SDK. For a release that changes operating modes, run the [mode checks](#check-mode-switches) on an idle commissioning host. Verify the default signed [action download](ci.md) on every published architecture after promotion.
+
+## Build the standalone Linux ARM64 CLI
+
+For a 64-bit ARM Linux runner, build the CLI from a trusted checkout. Use a musl C toolchain on the native host or Zig when cross-compiling.
+
+```sh
+rustup target add aarch64-unknown-linux-musl
+./scripts/build-linux --arm64 --bin aos
+file target/aarch64-unknown-linux-musl/release/aos
+```
+
+Use the resulting static executable as the `binary` input for a [CI action](ci.md) on an ARM64 runner or invoke it there directly. Like the x86-64 CLI, it measures completed child processes with the [Linux waitid syscall](https://man7.org/linux/man-pages/man2/wait.2.html) where permitted. CPU and memory measurements can be absent, for example on a restricted kernel. This source build covers the terminal runner only. To include the matching native adapters use `./scripts/assemble --arm64-cli`. The resulting `.build/release-arm64` directory has the same layout as the ARM64 action download. Keep `bin` and `os/runtime/ci` together. The signed workstation and its host updater still target x86-64.
 
 ## Check mode switches
 
@@ -61,7 +75,7 @@ Use a test host with an independent administrator connection. Record the initial
 
 ## What changes automatically
 
-The manager checks the stable feed every 15 minutes with up to 90 seconds of jitter. The manager resolves the moving `latest` link once per check. `agent-os.signed` consists of the exact JSON file including its final newline, followed by the detached SSH signature. A single response keeps both parts on the same release even when GitHub caches links independently. The manager bounds and separates the bytes before it runs [OpenSSH verification](https://man.openbsd.org/ssh-keygen.1) in namespace `agent-os-v1`. Every check verifies the current trust file and expiry. After successful verification the manager downloads the archive from the signed version's tag. The GitHub action uses the same format at its pinned tag.
+The manager checks the stable feed every 15 minutes with up to 90 seconds of jitter. The manager resolves the moving `latest` link once per check. `agent-os.signed` consists of the exact JSON file including its final newline, followed by the detached SSH signature. A single response keeps both parts on the same release even when GitHub caches links independently. The manager bounds and separates the bytes before it runs [OpenSSH verification](https://man.openbsd.org/ssh-keygen.1) in namespace `agent-os-v1`. Every check verifies the current trust file and expiry. After successful verification the manager downloads the archive from the signed version's tag. The GitHub action reads `aos-cli.signed` at its pinned tag. This separately signed document contains the host metadata, a format identifier and the archive size, SHA-256 and executable SHA-256 for each architecture. Each archive holds only `bin/aos` and its `os/runtime/ci` test adapters. The updater rejects command indexes as host releases and the action rejects host manifests as indexes.
 
 When you use **Check now**, the manager adds a numeric two-minute window to the [GitHub download link](https://docs.github.com/en/repositories/releasing-projects-on-github/linking-to-releases). This keeps a cached redirect from a scheduled check separate from a manual request. The worker supplies the time. The request marker contains no arguments. A manual check still makes one request for signed metadata, observes the cooldown and uses the same keys and sequence rules. GitHub may still take time to publish a new release.
 

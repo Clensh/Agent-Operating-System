@@ -28,9 +28,24 @@ Use an [argument or environment setting the runner understands](test-execution.m
 
 Keep phases with different demands separate. A fast file and a file waiting on a database might have little in common. Use a single command for groups that must share state or run in a fixed order. Leave adaptive sizing off when concurrency itself is under test.
 
+## Size sequential phases separately
+
+One command may run a memory-intensive build and then a larger parallel test group. If it reads separate controls, declare a ceiling for each.
+
+```json
+{
+  "max": 6, "worker_mib": 256, "worker_tasks": 24, "coordinator_tasks": 12,
+  "env": [{"name": "BUILD_WORKERS", "max": 2}, {"name": "TEST_WORKERS", "max": 6}]
+}
+```
+
+Place this object in `worker_pool`. Set `memory_mib` to cover the parent and the most expensive first worker. If four workers fit, the two phases receive two and four. The scheduler reserves four workers, 108 tasks and an additional 768 MiB. An inherited `BUILD_WORKERS=1` reduces only the first phase. Check `worker_pool.phase_workers` after the run. Keep `adaptive` off. If phases overlap, use separate budgeted steps.
+
 ## Why a worker count changes
 
 The scheduler checks actual room again as steps complete. A stall during setup can limit the first command. Once a later sample is clear, another pool can use the available slots. It keeps both the original resource envelope and the current limits. A command that has already started keeps its worker count.
+
+A cold build can leave the ten-second I/O average high even after the disk is idle. On Linux, a single pending worker pool can start up to four workers while this average is above 5% and at most 10%. The scheduler needs two samples at least 100 ms apart with a flat or falling average, no new full I/O stalls at the host or any observed cgroup, and memory pressure at or below 2%. Missing host or process counters, another active command or a changing set of counters prevent this recovery. The scheduler uses samples it already takes between commands. It never waits for this check, expands other steps with it or carries it into the next launch. All normal CPU, memory, process and command reservations still apply. Look for `worker_pool.io_recovered` when the check allowed more than one worker.
 
 The plan maps each constrained step to one reason in `worker_limits`. A completed step records its own `worker_pool.limited_by`. Both fields are optional. A command meeting its configured or learned maximum may have no entry. Several constraints can apply at once.
 
@@ -62,10 +77,33 @@ The scheduler takes the largest of the observed quota delays and runnable stalls
 
 Between 500 and 999 millicores, a single worker can earn a two-worker trial. Each worker reserves half of the quota rounded down, never less than 250 millicores. The quota period must be known and the longest estimated pause must be at most 100 ms. Check `worker_pool.pair_millicores` for an eligible observation.
 
-Here the scheduler subtracts the **entire** delay before comparing usage with the smaller CPU quota. Delay must stay within 50% of wall time and runnable stalls within 10%. One worker must use at most 30% of the remaining quota. Doubling that load projects to 60%. A measured pair can keep its width at up to 75% of the remaining quota, allowing for the same 25% CPU cost margin. The pair must also save at least 25% of elapsed time and spend no more than 25% extra CPU compared with the single worker. It cannot earn a third slot. A different half-quota invalidates the pair. Below 500 millicores the worker floor permits just one.
+For the ordinary CPU check the scheduler subtracts the **entire** delay before comparing usage with the smaller CPU quota. Delay must stay within 50% of wall time and runnable stalls within 10%. One worker must use at most 30% of the remaining quota. Doubling that load projects to 60%. A measured pair can keep its width at up to 75% of the remaining quota, allowing for the same 25% CPU cost margin. The pair must also save at least 25% of elapsed time and spend no more than 25% extra CPU compared with the single worker. It cannot earn a third slot. A different half-quota invalidates the pair. Below 500 millicores the worker floor permits just one.
+
+### When the runner reports test durations
+
+If the usual CPU test fails, a [JUnit report](junit.md) with a duration for every pass gives the scheduler another way to assess a job with 500 to 999 millicores. To try two workers, the single worker must use at most 37.5% of the full quota. The longest pass may occupy at most half the command. Even excluding that pass, the remaining durations must add up to at least half the command. Reported time cannot exceed the available worker time by more than 12.5%. These checks limit trials on jobs dominated by one test, time spent outside tests or overlapping clocks.
+
+Inspect `worker_pool.timed_pair` for this decision. The table shows the maximum percentages for either observation. CPU cost uses the quota over the full elapsed time. Delay and runnable stalls use elapsed time directly.
+
+| Workers | CPU used | Delay | Runnable stalls |
+| ---: | ---: | ---: | ---: |
+| 1 | 37.5% | 25% | 20% |
+| 2 | 75% | 50% | 30% |
+
+The same two-worker ceiling, inventory, elapsed time savings, CPU cost comparison and per-test checks still apply. The limit on total delay allows for simultaneous throttling of several runnable threads. A worker count cannot change while the command is running.
 
 ### History and fallback
 
 `worker_pool.retained_max` limits a proven width or a subcore pair. An unprofitable increase normally defers another trial for three qualifying observations. Missing measurements can reset the policy sooner. A different reported count starts a new comparison or drops an unverified pair.
+
+For runners that can emit a single [JUnit XML report](junit.md), use `"report":"junit"` with an `@junit` output argument. A different case inventory clears the comparison even if the pass count stays the same. Pin the verified digest to require that inventory for the current run too.
+
+If the runner records durations for every pass, a shorter batch can still cost too much inside the tests. The adaptive pool drops back one level when any of the following occurs at a wider setting, including a width held through moderate throttling.
+
+- The sum of passing test durations grows by more than 25% and at least 250 ms.
+- The slowest passing duration grows by more than 50% and at least 100 ms.
+- With at least 100 passes, the 95th percentile grows by more than 50% and at least 25 ms.
+
+A wider run can delay a group of tests even if its slowest case and total stay flat. None of these measures identifies a particular test. History keeps the sum, maximum and, for larger inventories, 95th percentile alongside the inventory digest and aggregate counters. Switching between complete and incomplete timings clears the comparison. Two reports without complete timings still use the ordinary elapsed time, CPU and inventory checks. A slower test never changes the runner’s pass status.
 
 Hints are local to the checkout path and manifest. They contain no reusable test outcomes. Timing directories must be private, owned and writable by the current user, outside the checkout. A failed full run tries to clear the hints it used. Interruptions and storage errors can leave older hints on disk. Check a fresh control after moving a job or substantially changing its inputs.

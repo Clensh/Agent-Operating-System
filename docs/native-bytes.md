@@ -33,6 +33,12 @@ Only `runner: "node"` and direct `node` or `nodejs` commands get the Node preloa
 
 The step result includes `native_bytes.sdk` and `native_bytes.node_preloads`. The latter counts commands configured with the preload. Check the in-process counters to see how much work qualified.
 
+## Measure your runner
+
+With a Linux runner bundle and Node 24, run `python3 scripts/benchmark-adapters /path/to/bin/aos --rounds 6 > adapters.jsonl`. Use a private results path. The driver creates fresh JavaScript and TypeScript processes and rotates all orders of the standard, WebAssembly and Node-API paths. It uses the same [test cases](../scripts/qa/adapter_latency.mts), checks the expected answers, verifies actual backend use and requires matching JUnit inventories. It includes a callback with side effects that must run for every byte.
+
+Compare `wall_us` and `cpu_us` for full commands. Compare each `cases[].ns` with the same name and repetition count. The first cycle has `seq=-1`. Record it separately. The cases include full scans and immediate decisions. A speedup for sums does not predict the performance of a search that usually stops after its first byte.
+
 ## JavaScript and TypeScript
 
 For a standalone Node test outside a manifest, run the following in a trusted checkout.
@@ -80,7 +86,7 @@ Use the ordinary method for workloads dominated by short inputs or immediate mat
 
 ### Execution and counters
 
-Linux x86-64 uses a [Node-API](https://nodejs.org/api/n-api.html#napi_get_typedarray_info) add-on to read the exact view synchronously. Finish all writes, including pending asynchronous reads into the buffer, before making the call. If add-ons are unavailable, the adapter can use a WebAssembly module with no imports, a 64 KiB staging area and 128 KiB of linear memory per isolate. If neither backend loads, the methods stay unchanged. Neither backend retains the buffer.
+Linux x86-64 and ARM64 runners use a [Node-API](https://nodejs.org/api/n-api.html#napi_get_typedarray_info) add-on to read the exact view synchronously. Finish all writes, including pending asynchronous reads into the buffer, before making the call. If add-ons are unavailable, the adapter can use a WebAssembly module with no imports, a 64 KiB staging area and 128 KiB of linear memory per isolate. If neither backend loads, the methods stay unchanged. Neither backend retains the buffer.
 
 In a CommonJS test, compare the counters before and after the operation. Read them in the process running the test. Node's test runner may use a separate process for each file.
 
