@@ -89,14 +89,15 @@ def check(home, binary):
                 if reply.status != 200 or not json.loads(reply.read())["key"]:
                     raise RuntimeError("split claim was not accepted")
 
-            def run(expected, error=None):
+            def run(expected, error=None, resume=None):
                 out = io.StringIO()
                 with (
                     contextlib.closing(client["Tunnel"](str(path))) as http,
                     contextlib.redirect_stdout(out),
                 ):
                     args = SimpleNamespace(
-                        project="fixture", commit=expected, detach=False
+                        project="fixture", commit=expected, detach=False,
+                        run=client["Run"](resume) if resume else None,
                     )
                     try:
                         client["ci"](http, grant(), args)
@@ -227,6 +228,14 @@ def check(home, binary):
                     [binary, *args], cwd=project, env=env, timeout=5
                 ))
 
+            # The checkout now contains the long suite. Resuming the
+            # original job must read its own inputs and never run this one.
+            first = re.search(r"^VPS job ([0-9a-f-]{36}) ", passed).group(1)
+            before = [r["id"] for r in aos("jobs")]
+            resumed = run(None, resume=first)
+            if (resumed.splitlines()[-1] != passed.splitlines()[-1]
+                    or before != [r["id"] for r in aos("jobs")]):
+                raise RuntimeError("resumed CI queued work or changed its result")
             job = aos("check", "ci")["id"]
             live = home / "runtime/pipeline.json"
             tail = live.with_name("pipeline-log.json")

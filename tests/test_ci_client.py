@@ -36,7 +36,7 @@ class Tunnel:
         elif self.path == "/api/tool":
             status, value = next(self.replies)
         else:
-            status, value = self.job_status, {}
+            status, value = self.job_status, dict(self.jobs[-1], ended=None, state="queued")
         response = io.BytesIO(json.dumps(value).encode())
         response.status = status
         return response
@@ -88,3 +88,119 @@ class Client(unittest.TestCase):
                     self.assertTrue(1 < attempts <= 6)
                 else:
                     self.assertEqual(attempts, 1)
+
+
+class Reconnect(unittest.TestCase):
+    def follow(self, changes=None, expire=False, before_submit=False):
+        self.events = []
+        self.line = io.StringIO()
+        record = {}
+        attempts = 0
+
+        class Endpoint:
+            def request(inner, method, path, body, headers):
+                self.events.append((method, path))
+                inner.path = path
+                if path == "/api/jobs":
+                    record.update(json.loads(body), ended=1, elapsed_ms=2, state="passed",
+                                  verified_sha256=source["sha256"])
+                    # The worker accepted this submission, but the reply was lost.
+                    raise ConnectionResetError()
+
+            def getresponse(inner):
+                status = 200
+                if inner.path == "/api/claim":
+                    if before_submit:
+                        raise ConnectionResetError()
+                    data = {"key": "session"}
+                elif inner.path == "/api/tool":
+                    data = ready
+                else:
+                    self.assertEqual(inner.path, "/api/jobs/" + record["id"])
+                    if expire or attempts == 2:
+                        status = 503
+                    data = dict(record, **(changes or {}))
+                response = io.BytesIO(json.dumps(data).encode())
+                response.status = status
+                return response
+
+        def connect(args, folder):
+            nonlocal attempts
+            attempts += 1
+            ci(Endpoint(), "new grant", args)
+
+        options = SimpleNamespace(provider="ci", project="demo", commit=source["revision"], detach=False)
+        with patch.dict(ci.__globals__, connect=connect), patch("time.sleep"), \
+                contextlib.redirect_stdout(self.line), contextlib.redirect_stderr(self.line):
+            ci.__globals__["dispatch"](options)
+
+    def test_a_lost_receipt_can_only_reconnect_to_its_original_job(self):
+        self.follow()
+        self.assertIn("verified " + source["sha256"][:12], self.line.getvalue())
+        self.assertEqual(self.events.count(("POST", "/api/jobs")), 1)
+        self.assertEqual(self.events.count(("POST", "/api/tool")), 1)
+        reads = [p for method, p in self.events if method == "GET"]
+        self.assertEqual(len(reads), 2)
+        self.assertEqual(reads[0], reads[1])
+
+    def test_a_changed_identity_or_unverified_result_cannot_pass(self):
+        for attr in ("id", "task", "project", "expected_sha256", "verified_sha256"):
+            with self.subTest(attr=attr), self.assertRaises(SystemExit) as failure:
+                self.follow({attr: "sensitive"})
+            self.assertNotIn("sensitive", str(failure.exception) + self.line.getvalue())
+            self.assertNotIn("Passed", self.line.getvalue())
+            self.assertEqual(self.events.count(("POST", "/api/jobs")), 1)
+
+    def test_outage_is_bounded_and_gives_a_read_only_resume_command(self):
+        with self.assertRaisesRegex(SystemExit, r"agent-os ci --resume [a-f0-9-]{36}"):
+            self.follow(expire=True)
+        self.assertEqual(self.events.count(("POST", "/api/jobs")), 1)
+        self.assertLessEqual(len(self.events), 15)
+        with self.assertRaises(ConnectionResetError):
+            self.follow(before_submit=True)
+        self.assertEqual(self.events, [("POST", "/api/claim")])
+
+    def test_incomplete_or_contradictory_receipts_fail_closed(self):
+        for bad in (
+            {"state": "passed", "ended": "unknown"},
+            {"state": "running", "ended": 1},
+            {"state": "unknown"},
+            {"state": "passed", "ended": True},
+        ):
+            with self.subTest(bad=bad), self.assertRaises(SystemExit):
+                self.follow(bad)
+
+    def test_eof_on_live_stream_reconnects_to_the_same_id_once(self):
+        job = "e8f644e2-90e6-4179-9b67-a341558922a8"
+        run = ci.__globals__["Run"](job, "demo", source["sha256"])
+        args = SimpleNamespace(provider="ci", run=run, detach=False)
+        row = dict(id=job, project="demo", task="ci", expected_sha256=source["sha256"],
+                   state="running", ended=None)
+        calls = []
+        data = {"jobRevision": 10, "pipeline": {"id": job, "steps": []}}
+
+        def request(client, key, path, body=None):
+            calls.append(path)
+            if path == "events":
+                self.assertLessEqual(client.timeout, 30)
+                response = io.BytesIO(b"data: " + json.dumps(data).encode() + b"\n\n")
+            else:
+                self.assertIn(path, ("claim", "jobs/" + job))
+                if calls.count("claim") == 2:
+                    row.update(ended=1, state="passed", verified_sha256=source["sha256"])
+                value = {"key": "session"} if path == "claim" else row
+                response = io.BytesIO(json.dumps(value).encode())
+            response.status = 200
+            return response
+
+        def connect(opts, folder):
+            ci(SimpleNamespace(path=folder + "/test"), "grant", opts)
+
+        output = io.StringIO()
+        with patch.dict(ci.__globals__, request=request, connect=connect), patch("time.sleep"), \
+                contextlib.redirect_stdout(output), contextlib.redirect_stderr(output):
+            ci.__globals__["dispatch"](args)
+        read = "jobs/" + job
+        self.assertEqual(calls, ["claim", read, "events", read, "claim", read])
+        self.assertEqual(output.getvalue().count("· resumed"), 1)
+        self.assertEqual(output.getvalue().count("Passed ·"), 1)
