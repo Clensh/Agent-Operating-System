@@ -193,10 +193,8 @@ impl<'a> Pool<'a> {
         }
     }
 
-    pub fn short_refill(&self) -> bool {
-        self.current
-            .subcore_period_us
-            .is_some_and(|us| us <= 10_000)
+    pub fn subcore_gap_us(&self) -> Option<u64> {
+        self.current.subcore_gap_us
     }
 
     pub fn shares_remainder(&self) -> bool {

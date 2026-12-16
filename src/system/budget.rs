@@ -8,9 +8,9 @@ use serde::Serialize;
 #[derive(Debug, Clone, Copy, Serialize)]
 pub(crate) struct Budget {
     pub cpu_millicores: usize,
-    /// Longest replenishment period among caps below one CPU.
+    /// Longest period minus quota for one continuously runnable thread.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub subcore_period_us: Option<u64>,
+    pub subcore_gap_us: Option<u64>,
     /// CI can share a fractional core across runnable tasks. Reservations
     /// expressed in millicores always use the precise quota above.
     pub share_cpu_remainder: bool,
@@ -166,7 +166,7 @@ impl Budget {
         };
         Self {
             cpu_millicores,
-            subcore_period_us: l.subcore_period_us,
+            subcore_gap_us: l.subcore_gap_us,
             share_cpu_remainder,
             memory_available_bytes,
             task_slots: l.tasks,

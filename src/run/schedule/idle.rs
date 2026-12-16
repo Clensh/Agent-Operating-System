@@ -59,15 +59,26 @@ impl Waiting<'_> {
             .filter(|&&i| self.targets[i].waited)
             .count();
         if waits > 0 {
-            // A continuously runnable peer can consume a small CPU quota
-            // before a quiet command wakes. Keep predicted waits together
-            // until they finish, still requiring fresh evidence to expand.
-            if cpu < 500 && !pool.short_refill() {
-                if waits >= 2 && !self.evidence.0 {
-                    return None;
+            // A runnable process can exhaust a fractional quota before
+            // another wakes. Schedule the most sensitive waits first,
+            // then use what remains of longer waits for other work.
+            let gap = pool.subcore_gap_us().unwrap_or(u64::MAX);
+            if cpu < 1000 && gap > load::FIRST_SAMPLE_US {
+                let sensitive = |&i: &usize| {
+                    let t = &self.targets[i];
+                    // One quota gap could cost more than 10% of this wait.
+                    t.waited && t.expected_ms.is_none_or(|ms| gap > ms.saturating_mul(100))
+                };
+                let early = self.next_wait(ready.clone().filter(sensitive), width, waits);
+                if early.is_some() || pool.active.iter().any(sensitive) {
+                    if waits >= 2 && !self.evidence.0 {
+                        return None;
+                    }
+                    let quiet = ready.filter(|&i| self.targets[i].waited);
+                    return early
+                        .or_else(|| self.next_wait(quiet, width, waits))
+                        .map(|i| (cpu, i));
                 }
-                let quiet = ready.filter(|&i| self.targets[i].waited);
-                return self.next_wait(quiet, width, waits).map(|i| (cpu, i));
             }
             // A whole stage can wake together. When every command was a
             // waiter, try one extra before expanding the stage any further.

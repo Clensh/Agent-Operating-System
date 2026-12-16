@@ -5,6 +5,7 @@ use std::{future::Future, pin::pin, time::Duration};
 const LAUNCH: Duration = Duration::from_millis(8);
 const FIRST: Duration = Duration::from_millis(24);
 const STEADY: Duration = Duration::from_millis(500);
+pub(super) const FIRST_SAMPLE_US: u64 = LAUNCH.saturating_add(FIRST).as_micros() as u64;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(in crate::run::schedule) struct Watch {
