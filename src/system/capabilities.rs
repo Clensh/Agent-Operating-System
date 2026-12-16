@@ -90,7 +90,7 @@ pub fn capabilities(root: &Path) -> Value {
         "ci":{"enabled":mode.ci,"configured":root.join(".aos/ci.json").is_file(),
             "resource_hold":metrics.ci_restriction(),
             "preview":"aos ci plan","execute":"aos ci run","queue":"aos check ci","prepare":"aos ci prime --patch",
-            "select":"aos ci plan --base REF","create":"aos ci init [--scratch-mib N] [RUNNER ...]",
+            "select":"aos ci plan --base REF","create":"aos ci init [--scratch-mib N] [--toolchain node24] [RUNNER ...]",
             "capacity_wait":"Top-level capacity_wait_ms (0–30000, default 0) lets CI wait for temporary headroom before any step. It consumes graph time. Preview is immediate.",
             "node_compile_cache":"Optional on one trusted argv step with scratch_mib. Use fresh private V8 bytecode storage shared by children of this command only. Leave off for coverage or instrumentation.",
             "timeout_ms":"CI graphs default to one hour. Set an explicit graph deadline up to 14400000 ms (four hours) for long suites. Step and group deadlines can only shorten it. Framework timeouts are unchanged.",

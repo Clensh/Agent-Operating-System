@@ -1,5 +1,5 @@
 //! Detect installed project conventions without running any project code.
-use super::manifest::MAX_SCRATCH_MIB;
+use super::{manifest::MAX_SCRATCH_MIB, toolchain::Toolchain};
 use crate::{
     jobs::{CHECKS, ProjectChecks, Task},
     project::files,
@@ -13,9 +13,14 @@ use std::{fs, io::Write, path::Path};
 pub(super) fn init(root: &Path, args: &[String]) -> Result<Value> {
     let mut names = Vec::new();
     let mut scratch = None;
+    let mut toolchain = None;
     let mut options = args.iter();
     while let Some(name) = options.next() {
-        if name == "--scratch-mib" {
+        if name == "--toolchain" {
+            ensure!(toolchain.is_none(), "duplicate --toolchain");
+            let value = options.next().context("missing --toolchain name")?;
+            toolchain = Some(Toolchain::parse(value)?);
+        } else if name == "--scratch-mib" {
             ensure!(scratch.is_none(), "duplicate --scratch-mib");
             scratch = Some(
                 options
@@ -84,11 +89,20 @@ pub(super) fn init(root: &Path, args: &[String]) -> Result<Value> {
         !tasks.is_empty(),
         "no runners detected, use aos ci init RUNNER [RUNNER ...] or add an argv step"
     );
+    if let Some(selected) = toolchain {
+        ensure!(
+            tasks.iter().any(|&t| selected.applies_to(t)),
+            "no matching runner for --toolchain. Select npm or node"
+        );
+    }
     let steps: Vec<_> = tasks
         .into_iter()
         .map(|t| {
             let name = t.name().trim_start_matches("test_");
             let mut step = json!({"id":name,"runner":name});
+            if let Some(selection) = toolchain.filter(|selection| selection.applies_to(t)) {
+                step["toolchain"] = json!(selection);
+            }
             if let Some(mib) = scratch {
                 // Add scratch to the ordinary step reservation so temporary
                 // files cannot silently spend the test process's budget.

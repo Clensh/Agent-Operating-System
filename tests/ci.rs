@@ -181,6 +181,48 @@ fn changed_graph_covers_staged_and_untracked_paths_and_rejects_stale_results() {
 }
 
 #[test]
+fn init_selects_node24_for_node_runners_only_without_loading_the_project() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    for args in [
+        &["--toolchain"][..],
+        &["--toolchain", "node24", "rust"],
+        &["--toolchain", "node20", "node"],
+        &["--toolchain", "node24", "--toolchain", "node24", "npm"],
+    ] {
+        let mut options = vec!["init"];
+        options.extend(args);
+        invoke(root, &options, false);
+        assert!(!root.join(".aos").exists());
+    }
+    fs::write(
+        root.join("package.json"),
+        r#"{"scripts":{"test":"touch ran"}}"#,
+    )
+    .unwrap();
+    let detected = invoke(root, &["init", "--toolchain", "node24"], true);
+    assert_eq!(
+        detected["steps"],
+        json!([{"id":"npm","runner":"npm","toolchain":"node24"}])
+    );
+    assert!(!root.join("ran").exists());
+
+    let mixed = tempfile::tempdir().unwrap();
+    let output = invoke(
+        mixed.path(),
+        &["init", "node", "--toolchain", "node24", "python"],
+        true,
+    );
+    assert_eq!(
+        output["steps"],
+        json!([
+            {"id":"node","runner":"node","toolchain":"node24"},
+            {"id":"python","runner":"python"}
+        ])
+    );
+}
+
+#[test]
 fn init_detects_a_native_suite_and_never_overwrites_a_project_config() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();

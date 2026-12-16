@@ -53,7 +53,8 @@ aos ci run [--fresh] [--expect SHA256]  Run the whole graph. Tests execute even 
 aos ci run --summary [--base REF]       Read step results, logs and any omitted checks
 aos check ci                            Queue a full pipeline pinned to current Git inputs
 For Node 24 use aos with node24 -- npm ci and aos with node24 -- npm test.
-Select the same runtime with "toolchain":"node24" on a test step.
+Use aos ci init --toolchain node24 npm for a starter pipeline or set
+"toolchain":"node24" on an existing test step.
 From a trusted project run aos ci browsers chromium webkit to verify
 Playwright can launch both and render an offline page. Add chromium-full
 when code uses chromium.executablePath(). Firefox is optional.

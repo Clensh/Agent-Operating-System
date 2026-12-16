@@ -1,5 +1,6 @@
 //! Select a signed toolchain for one process tree. Pin its versioned
 //! directory once, without changing global links or running project code.
+use crate::jobs::Task;
 use anyhow::{Context, Result, bail, ensure};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -23,6 +24,19 @@ pub(super) struct Selected {
 }
 
 impl Toolchain {
+    pub fn parse(name: &str) -> Result<Self> {
+        Self::deserialize(serde_json::Value::String(name.into()))
+            .context("unknown toolchain. Try node24")
+    }
+
+    // Only attach a starter pin to runners that actually use this tool.
+    // Custom steps may still need a scoped runtime for their children.
+    pub fn applies_to(self, task: Task) -> bool {
+        match self {
+            Self::Node24 => matches!(task, Task::TestNpm | Task::TestNode),
+        }
+    }
+
     pub fn select(self) -> Result<Selected> {
         let path = env::var_os("PATH").unwrap_or_else(|| "/usr/bin:/bin".into());
         self.at(Path::new("/opt/agent-os"), &path)
@@ -77,9 +91,7 @@ pub fn launch(args: &[String]) -> Result<()> {
         sep == "--" && !exe.is_empty(),
         "usage: aos with node24 -- COMMAND [ARG ...]"
     );
-    let chain = Toolchain::deserialize(serde_json::Value::String(name.clone()))
-        .context("unknown toolchain. Try node24")?
-        .select()?;
+    let chain = Toolchain::parse(name)?.select()?;
     // Replace this process. Signals, inherited stdio and the exact exit
     // status reach the caller without a shell or forwarding process.
     Err(Command::new(exe).args(argv).env("PATH", chain.path).exec())

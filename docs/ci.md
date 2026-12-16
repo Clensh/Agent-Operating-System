@@ -24,6 +24,8 @@ A queued check can wait for memory, process slots, disk space or lower storage p
 
 ### Choose Node for one project
 
+For a project with an `npm test` script, `aos ci init --toolchain node24 npm` creates a starter manifest with the runtime pinned. Omit the final `npm` to detect runners. Only the `npm` and `node` runners receive this pin. Creating the manifest reads project markers without starting Node. Planning and running it require the selected SDK.
+
 Agent OS installs the primary Node LTS line and Node 24 side by side. Keep the primary version for the host and use the version the project tests in CI. For a trusted project that needs Node 24, run the following from the checkout.
 
 ```sh
