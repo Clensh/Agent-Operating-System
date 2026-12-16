@@ -2,6 +2,7 @@
 //! The array order and exact number tokens belong to the contract. A key
 //! lookup always compares decoded bytes, even after a matching hash.
 mod compare;
+mod lookup;
 mod output;
 mod scan;
 #[cfg(test)]
@@ -16,9 +17,14 @@ const MAX_VALUES: usize = 1 << 20;
 const MAX_OPEN_KEYS: usize = 1 << 16;
 const MAX_DEPTH: usize = 64;
 
+// The high bit of a key's end selects a length-prefixed decoded spelling. Both pools
+// are bounded by the maximum encoded document length.
+const DECODED: u32 = 1 << 31;
+const _: () = assert!(MAX_MIB * (MIB as u64) < DECODED as u64);
+
 // Items form a flat preorder traversal. next jumps over the full subtree,
 // so an array never needs child pointers. Every object owns a sorted range
-// in keys. Names are decoded once into a separate byte pool.
+// in keys. Only escaped names need their own byte pool.
 #[derive(Default, Copy, Clone)]
 struct Item {
     begin: u32,
@@ -36,12 +42,50 @@ struct Member {
     value: u32,
 }
 
+/// Avoid repeatedly comparing long, nearly identical nested values.
+const SHORT: usize = 512;
+const _: () =
+    assert!(MAX_VALUES.is_power_of_two() && MAX_VALUES <= (u32::MAX as usize) / (SHORT + 1));
+impl Member {
+    // All item offsets fit in the low bits. Keeping the span of a
+    // short member here avoids another dependent read per match.
+    fn item(self) -> usize {
+        self.value as usize & (MAX_VALUES - 1)
+    }
+
+    fn span(self) -> usize {
+        self.value as usize / MAX_VALUES
+    }
+
+    fn finish(&mut self, pos: usize) {
+        let span = pos + 1 - self.key as usize;
+        if span <= SHORT {
+            self.value |= (span * MAX_VALUES) as u32;
+        }
+    }
+
+    // Keep the original position even when the name contains escapes.
+    // The usual case only needs the reference and an end position.
+    fn name<'a>(self, doc: &'a [u8], names: &'a [u8]) -> &'a [u8] {
+        if self.stop & DECODED == 0 {
+            &doc[self.key as usize..self.stop as usize]
+        } else {
+            let at = (self.stop & !DECODED) as usize;
+            let (len, data) = names[at..].split_first_chunk::<4>().unwrap();
+            &data[..u32::from_le_bytes(*len) as usize]
+        }
+    }
+}
+
 #[derive(Default)]
 pub(crate) struct Plan {
     limit: usize,
     text: Vec<u8>,
     hash: foldhash::fast::RandomState,
     names: Vec<u8>,
+    directory: usize,
+    stride: usize,
+    wide: bool,
     items: Vec<Item>,
     keys: Vec<Member>,
 }
@@ -56,7 +100,7 @@ fn capacities(len: usize) -> (usize, usize) {
 pub(crate) fn memory(max_mib: u64) -> (u64, u64) {
     let (items, keys) = capacities(max_mib as usize * MIB);
     let arrays = items * size_of::<Item>() + keys * size_of::<Member>();
-    // Shared text and names, item and field arrays, and scratch for open
+    // Shared text and key storage, item and field arrays, and scratch for open
     // keys and escaped strings. A stream has its own output buffer, one
     // bit per item, a pipe and bounded escaped-string scratch space.
     (2 * max_mib + arrays.div_ceil(MIB) as u64 + 6, max_mib + 7)
@@ -100,10 +144,6 @@ impl Plan {
         self.hash.hash_one(s) as u32
     }
 
-    fn name(&self, key: Member) -> &[u8] {
-        &self.names[key.key as usize..key.stop as usize]
-    }
-
     pub(super) fn build(text: Vec<u8>, max_mib: u64, deadline: Instant) -> Result<Self> {
         ensure!(
             (1..=MAX_MIB).contains(&max_mib) && text.len() <= max_mib as usize * MIB,
@@ -119,7 +159,6 @@ impl Plan {
             ..Plan::default()
         };
         plan.items.try_reserve_exact(items)?;
-        plan.names.try_reserve_exact(text.len())?;
         plan.keys.try_reserve_exact(keys)?;
         let mut pending = Vec::new();
         pending.try_reserve_exact(MAX_OPEN_KEYS.min(keys))?;
@@ -127,7 +166,9 @@ impl Plan {
         plan.visit(&mut p, 0, &mut pending, deadline)?;
         p.skip();
         ensure!(p.pos == text.len(), "trailing output");
+        drop(pending);
         plan.text = text;
+        plan.index(deadline)?;
         Ok(plan)
     }
 
@@ -149,15 +190,26 @@ impl Plan {
                 p.skip();
             }
             ensure!(pending.len() < MAX_OPEN_KEYS, "too many open keys");
+            let start_byte = p.pos + 1;
             let name = p
                 .string::<false>()
                 .context("invalid or oversized JSON key")?;
-            let key = self.names.len() as u32;
-            self.names.extend_from_slice(&name);
+            let stop = if matches!(name, std::borrow::Cow::Borrowed(_)) {
+                (start_byte + name.len()) as u32
+            } else {
+                if self.names.capacity() == 0 {
+                    self.names.try_reserve_exact(p.doc.len())?;
+                }
+                let index = self.names.len() as u32;
+                self.names
+                    .extend_from_slice(&(name.len() as u32).to_le_bytes());
+                self.names.extend_from_slice(&name);
+                DECODED | index
+            };
             pending.push(Member {
                 tag: self.tag(&name),
-                key,
-                stop: self.names.len() as u32,
+                key: start_byte as u32,
+                stop,
                 value: self.items.len() as u32,
             });
             // Escaped names own a decoding buffer. The pool holds the
@@ -165,6 +217,7 @@ impl Plan {
             drop(name);
             ensure!(p.at(b':'), "missing JSON colon");
             self.visit(p, depth + 1, pending, deadline)?;
+            pending.last_mut().unwrap().finish(p.pos);
         }
         let keys = &mut pending[start..];
         keys.sort_unstable_by_key(|m| m.tag);
@@ -176,7 +229,10 @@ impl Plan {
                     break;
                 }
                 ensure!(i - j < 32, "too many JSON key hash collisions");
-                ensure!(self.name(k) != self.name(prev), "duplicate JSON field");
+                ensure!(
+                    k.name(p.doc, &self.names) != prev.name(p.doc, &self.names),
+                    "duplicate JSON field"
+                );
             }
         }
         item.first = self.keys.len() as u32;

@@ -224,3 +224,6 @@ fn escaped_value_cannot_consume_the_next_token_or_read_past_its_limit() {
         assert_eq!(invalid.pos, 0);
     }
 }
+
+mod arrays;
+mod fields;

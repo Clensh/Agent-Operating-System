@@ -9,12 +9,35 @@ pub(super) struct Cursor<'a> {
 }
 
 impl<'a> Cursor<'a> {
+    // Both the reference and the input supply eight readable bytes.
+    // Compare just the requested prefix, independent of byte alignment.
+    #[inline]
+    pub fn prefix(&self, expected: u64, len: usize) -> bool {
+        self.doc[self.pos..].first_chunk::<8>().is_some_and(|s| {
+            (u64::from_le_bytes(*s) ^ expected).trailing_zeros() as usize >= len * 8
+        })
+    }
+
     #[inline]
     pub fn skip(&mut self) {
         while matches!(self.doc.get(self.pos), Some(b' ' | b'\r' | b'\n' | b'\t')) {
             self.pos += 1;
         }
     }
+    // Most indentation fits in one word. Consume only verified space
+    // bytes, then allow arbitrary legal whitespace after that prefix.
+    #[inline]
+    pub fn leading<const INDENT: bool>(&mut self) {
+        if INDENT
+            && let Some(s) = self.doc[self.pos..].first_chunk::<16>()
+            && s[0] == b'\n'
+        {
+            let mismatch = u128::from_le_bytes(*s) ^ u128::from_le_bytes(*b"\n               ");
+            self.pos += mismatch.trailing_zeros() as usize / 8;
+        }
+        self.skip();
+    }
+
     #[inline]
     pub fn at(&mut self, byte: u8) -> bool {
         self.skip();

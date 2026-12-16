@@ -27,6 +27,12 @@ struct Pass {
 
 impl Pass {
     #[inline]
+    fn visit(&mut self) -> bool {
+        self.visits += 1;
+        !self.visits.is_multiple_of(2048) || Instant::now() < self.deadline
+    }
+
+    #[inline]
     fn exact(&mut self, pos: usize, original: &[u8], check: &Cursor<'_>) -> bool {
         let bytes = &check.doc[check.pos..];
         if original.len() < PREFIX_MIN {
@@ -78,11 +84,22 @@ impl Plan {
             // The whole subtree occupies a contiguous range in preorder.
             // Charge just one bit per value in this particular comparison.
             root,
-            used: vec![0; (item.next as usize - root).div_ceil(64)],
+            used: if self.wide {
+                vec![0; (item.next as usize - root).div_ceil(64)]
+            } else {
+                Vec::new()
+            },
             deadline,
             visits: 0,
         };
-        if !self.matches(root, &mut check, &mut pass) {
+        // Formatting is only a prediction. Both paths still recognize
+        // every legal layout and have the same failure positions.
+        let matched = if actual.len() >= 64 && actual[..64].contains(&b'\n') {
+            self.matches::<true>(root, &mut check, &mut pass)
+        } else {
+            self.matches::<false>(root, &mut check, &mut pass)
+        };
+        if !matched {
             return Err(check.pos);
         }
         check.skip();
@@ -101,23 +118,85 @@ impl Plan {
         } else {
             entries.partition_point(|m| m.tag < tag)
         };
-        for &m in &entries[at..] {
+        for (i, &m) in entries[at..].iter().enumerate() {
             if m.tag > tag {
                 return None;
             }
-            if m.tag == tag && self.name(m) == key {
-                return Some(m.value as usize);
+            if m.tag == tag && m.name(&self.text, &self.names) == key {
+                return Some(at + i);
             }
         }
         None
     }
 
-    fn matches(&self, id: usize, check: &mut Cursor, pass: &mut Pass) -> bool {
-        pass.visits += 1;
-        if pass.visits.is_multiple_of(2048) && Instant::now() >= pass.deadline {
+    #[inline]
+    fn array<const SPACED: bool>(
+        &self,
+        id: usize,
+        item: Item,
+        check: &mut Cursor,
+        pass: &mut Pass,
+    ) -> bool {
+        if !check.at(b'[') {
             return false;
         }
-        check.skip();
+        let mut next = id + 1;
+        // In preorder, one item per child proves there are no descendants.
+        let flat = item.size as usize + next == item.next as usize;
+        let mut gap = None;
+        while next < item.next as usize {
+            // Learn the first comma and surrounding whitespace. Reuse
+            // them only after checking the entire separator. Give up on
+            // that prediction immediately when the layout changes.
+            if let Some((word, len)) = gap
+                && check.prefix(word, len)
+            {
+                check.pos += len;
+            } else {
+                gap = None;
+                let start = check.pos;
+                if next > id + 1 && !check.at(b',') {
+                    return false;
+                }
+                check.leading::<SPACED>();
+                if next == id + 2
+                    && check.pos - start <= 8
+                    && let Some(s) = check.doc[start..].first_chunk::<8>()
+                {
+                    gap = Some((u64::from_le_bytes(*s), check.pos - start));
+                }
+            }
+            let value = self.items[next];
+            let width = (value.end - value.begin) as usize;
+            let original = &self.text[value.begin as usize..];
+            let same = if width <= 8
+                && let Some(a) = original.first_chunk::<8>()
+            {
+                check.prefix(u64::from_le_bytes(*a), width)
+            } else {
+                width <= super::SHORT && check.doc[check.pos..].starts_with(&original[..width])
+            };
+            if same {
+                if !pass.visit() {
+                    return false;
+                }
+                check.pos += width;
+            } else {
+                gap = None;
+                if !self.matches::<SPACED>(next, check, pass) {
+                    return false;
+                }
+            }
+            next = if flat { next + 1 } else { value.next as usize };
+        }
+        check.at(b']')
+    }
+
+    fn matches<const SPACED: bool>(&self, id: usize, check: &mut Cursor, pass: &mut Pass) -> bool {
+        if !pass.visit() {
+            return false;
+        }
+        check.leading::<SPACED>();
         let item = self.items[id];
         let original = &self.text[item.begin as usize..item.end as usize];
         if pass.exact(item.begin as usize, original, check) {
@@ -129,53 +208,52 @@ impl Plan {
                 if !check.at(b'{') {
                     return false;
                 }
+                let fields = self.fields(item);
+                let mut local = 0u64;
                 for n in 0..item.size {
                     if n != 0 && !check.at(b',') {
                         return false;
                     }
-                    check.skip();
+                    check.leading::<SPACED>();
                     let before = check.pos;
-                    let Some(name) = check.string::<true>() else {
-                        return false;
+                    let (member, exact) = if let Some(value) = fields.direct::<SPACED>(self, check)
+                    {
+                        value
+                    } else {
+                        let Some(name) = check.string::<true>() else {
+                            return false;
+                        };
+                        let Some(slot) = self.key(item, &name) else {
+                            check.pos = before;
+                            return false;
+                        };
+                        (slot, false)
                     };
-                    let Some(slot) = self.key(item, &name) else {
-                        check.pos = before;
-                        return false;
-                    };
-                    // Release an escaped name before descending into its value.
-                    drop(name);
                     // Consume exactly size different keys from this object.
                     // This rejects both omissions and duplicate aliases.
-                    let at = slot - pass.root;
-                    let seen = &mut pass.used[at / 64];
-                    let bit = 1u64 << (at % 64);
+                    let slot = fields.keys[member].item();
+                    let (seen, bit) = if item.size <= 64 {
+                        (&mut local, 1u64 << member)
+                    } else {
+                        let at = slot - pass.root;
+                        (&mut pass.used[at / 64], 1u64 << (at % 64))
+                    };
                     if *seen & bit != 0 {
                         check.pos = before;
                         return false;
                     }
                     *seen |= bit;
-                    if !check.at(b':') || !self.matches(slot, check, pass) {
+                    if exact {
+                        if !pass.visit() {
+                            return false;
+                        }
+                    } else if !check.at(b':') || !self.matches::<SPACED>(slot, check, pass) {
                         return false;
                     }
                 }
                 check.at(b'}')
             }
-            b'[' => {
-                if !check.at(b'[') {
-                    return false;
-                }
-                let mut next = id + 1;
-                while next < item.next as usize {
-                    if next > id + 1 && !check.at(b',') {
-                        return false;
-                    }
-                    if !self.matches(next, check, pass) {
-                        return false;
-                    }
-                    next = self.items[next].next as usize
-                }
-                check.at(b']')
-            }
+            b'[' => self.array::<SPACED>(id, item, check, pass),
             b'"' => {
                 let mut p = Cursor {
                     doc: original,
