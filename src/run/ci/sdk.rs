@@ -121,6 +121,18 @@ impl Bytes {
     }
 }
 
+// Both wrappers use the same release's JSON and record library.
+// Advertising a partial installation would give tests a broken import.
+fn checks(sdk: &Path) -> Option<serde_json::Value> {
+    let node = sdk.join("aos_checks.cjs");
+    let types = sdk.join("aos_checks.d.cts");
+    let python = sdk.join("aos_checks.py");
+    [&node, &types, &python, &sdk.join("checks.node")]
+        .into_iter()
+        .all(|p| regular(p))
+        .then(|| json!({"abi":1,"node":node,"typescript":types,"python":python}))
+}
+
 pub(super) fn show(options: &[String]) -> Result<()> {
     let sdk = directory()?;
     let header = sdk.join("aos_bytes.h");
@@ -147,6 +159,9 @@ pub(super) fn show(options: &[String]) -> Result<()> {
             }
             if has_records {
                 info["records"] = json!({"abi":1,"header":records_header,"library":json_library});
+                if let Some(paths) = checks(&sdk) {
+                    info["checks"] = paths;
+                }
             }
             let python = sdk.join("aos_bytes.py");
             if regular(&python) {

@@ -29,15 +29,26 @@ if [[ $(uname -sm) != 'Linux x86_64' ]]; then
 fi
 work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
-"$cc" -c -std=c17 -O3 -fPIC -fvisibility=hidden -fstack-protector-strong \
-    -Wall -Wextra -Werror -I "$include" -I os/runtime/ci src/command/bytes/node.c -o "$work/node.o"
 echo '{ global: napi_register_module_v1; node_api_module_get_api_version_v1; local: *; };' >"$work/exports"
-"$linker" -flavor gnu -shared -z relro -z now -z noexecstack --strip-all \
-    --version-script="$work/exports" "$work/node.o" "$dest/aos_bytes.o" -o "$dest/bytes.node"
+build_node_binding() {
+    local source=$1 name=$2
+    shift 2
+    "$cc" -c -std=c17 -O3 -fPIC -fvisibility=hidden -fstack-protector-strong \
+        -Wall -Wextra -Werror -I "$include" -I os/runtime/ci "src/command/$source/node.c" \
+        -o "$work/node.o"
+    "$linker" -flavor gnu -shared -z relro -z now -z noexecstack --strip-all \
+        --version-script="$work/exports" "$work/node.o" "$@" -o "$dest/$name.node"
+    chmod 0644 "$dest/$name.node"
+}
+build_node_binding bytes bytes "$dest/aos_bytes.o"
+# Load the structured comparison library from this same release directory.
+if [[ -f "$dest/libaos_json.so.1" ]]; then
+    build_node_binding assertions checks -z origin -rpath '$ORIGIN' "$dest/libaos_json.so.1"
+fi
 
 # A bounded fallback for Node builds without native add-ons.
 rustc --edition 2024 --target wasm32-unknown-unknown --crate-type cdylib \
     -C opt-level=3 -C panic=abort -C strip=symbols -C target-feature=+simd128 \
     -C link-arg=-zstack-size=16384 -C link-arg=--max-memory=131072 -D warnings \
     src/command/bytes/wasm.rs -o "$dest/bytes.wasm"
-chmod 0644 "$dest/bytes.node" "$dest/aos_bytes.o" "$dest/libaos_bytes.so.1" "$dest/bytes.wasm"
+chmod 0644 "$dest/aos_bytes.o" "$dest/libaos_bytes.so.1" "$dest/bytes.wasm"

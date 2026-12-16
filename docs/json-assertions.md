@@ -110,6 +110,43 @@ aos ci sdk --json-library
 aos ci sdk --include
 ```
 
+### JavaScript, TypeScript and Python
+
+Use `aos ci sdk` once to locate the bindings in a trusted, installed release. They check serialized bytes directly. Opt in only when the comparison rules above match your test. Existing test assertions keep their own semantics.
+
+```js
+const { execFileSync } = require('node:child_process')
+const sdk = JSON.parse(execFileSync('aos', ['ci', 'sdk'], { encoding: 'utf8' }))
+const { json } = require(sdk.checks.node)
+const expected = json(Buffer.from('[{"x":1,"y":0},false]'), { count: 2 })
+try {
+  expected.assertEqual(Buffer.from('{"y":0, "x":1}'), 1)
+  expected.assertEqual(Buffer.from('false'), 2)
+} finally {
+  expected.close()
+}
+```
+
+```python
+import subprocess
+import sys
+
+sdk = subprocess.check_output(["aos", "ci", "sdk", "--include"], text=True).strip()
+sys.path.insert(0, sdk)
+from aos_checks import json
+
+with json(b'{"x":1,"y":0}') as expected:
+    expected.assert_equal(b'{"y":0, "x":1}')
+```
+
+- In TypeScript, import `json`, `records` and `type Reference` from `aos_checks.cjs` using a static path to the SDK. Keep the adjacent `aos_checks.d.cts` declaration. The [strict compile and execution check](../scripts/qa/checks_api.cts) uses a temporary `sdk` link to the installed directory.
+- Node accepts attached, unshared `Uint8Array` views including `Buffer`. Keep native add-ons enabled for this API. Python accepts immutable `bytes`. Use a fresh process for each Python worker or import the module after forking. Handles cannot move between workers. The Python check still runs under `-O`.
+- Omit `count` and the index for a single document. With `count`, supply an array of exactly that size and a one-based index on each call. The test runner must still exercise every intended case. Set `maxMiB` in Node or `max_mib` in Python to raise the default 1 MiB limit, up to 16 MiB.
+- `firstDifference` and `first_difference` return `null` and `None` respectively on equality. A mismatch returns the one-based byte position. Invalid calls, closed references and exceeded limits throw. Use the assertion methods above to fail the test directly. Close each reference when done. Repeated close is safe.
+- Both bindings also support [unordered records](record-assertions.md#call-from-the-test-process). Other runtimes can use the C entry points below or the [pipe protocol](#one-session-for-many-assertions).
+
+### Direct C interface
+
 The [C header](../os/runtime/ci/aos_json.h) is the API contract. A language with a [C-compatible interface](https://doc.rust-lang.org/reference/linkage.html#linkcdylib) can load the same functions. In Node.js 26.15, [`node:ffi`](https://nodejs.org/api/ffi.html) is experimental. The pipe option requires no special runtime features.
 
 - `aos_json_open_v1` copies the reference. Pass 0 for the count to reuse one document, or a positive count for an array of exactly that many documents. Zero **returned** means setup failed. Allow the shared index budget above. A sequence adds four bytes per entry.

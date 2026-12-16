@@ -45,6 +45,34 @@ This example fits in memory. For larger batches write and flush one frame, read 
 
 ## Call from the test process
 
+Use the [JavaScript, TypeScript or Python binding](json-assertions.md#javascript-typescript-and-python) if available. Resolve the same SDK once. Pass `delimiter` 0 for NUL or 10 for LF, the default. Keep the final delimiter.
+
+```js
+const { execFileSync } = require('node:child_process')
+const sdk = JSON.parse(execFileSync('aos', ['ci', 'sdk'], { encoding: 'utf8' }))
+const { records } = require(sdk.checks.node)
+const expected = records(Buffer.from('a\nb\0c\0c\0'), { delimiter: 0 })
+try {
+  expected.assertEqual(Buffer.from('c\0a\nb\0c\0'))
+} finally {
+  expected.close()
+}
+```
+
+```python
+import subprocess
+import sys
+
+sdk = subprocess.check_output(["aos", "ci", "sdk", "--include"], text=True).strip()
+sys.path.insert(0, sdk)
+from aos_checks import records
+
+with records(b"a\nb\0c\0c\0", delimiter=0) as expected:
+    expected.assert_equal(b"c\0a\nb\0c\0")
+```
+
+### Direct C interface
+
 The Linux x86-64 bundle exports the functions in [`aos_records.h`](../os/runtime/ci/aos_records.h). Get the header and library from `aos ci sdk` under `records`. The [JSON checker](json-assertions.md) shares the same library to keep existing applications compatible. Resolve the path once per process.
 
 ```python

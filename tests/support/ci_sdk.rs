@@ -71,7 +71,26 @@ fn locate_the_exact_installed_test_sdk_from_any_workspace() {
         json!({"abi":1,"header":records,"library":json_lib})
     );
     assert_eq!(Path::new(&run(&["--records-library"], true)), json_lib);
+    assert!(info.get("checks").is_none());
+    let node = sdk.join("aos_checks.cjs");
+    let types = sdk.join("aos_checks.d.cts");
+    let python = sdk.join("aos_checks.py");
+    let binding = sdk.join("checks.node");
+    for path in [&node, &types, &python] {
+        fs::write(path, "example").unwrap();
+    }
+    let checks = || serde_json::from_str::<Value>(&run(&[], true)).unwrap()["checks"].clone();
+    assert!(checks().is_null());
+    symlink(&object, &binding).unwrap();
+    assert!(checks().is_null());
+    fs::remove_file(&binding).unwrap();
+    fs::write(&binding, "example").unwrap();
+    assert_eq!(
+        checks(),
+        json!({"abi":1,"node":node,"typescript":types,"python":python})
+    );
     fs::remove_file(&records).unwrap();
+    assert!(checks().is_null());
     symlink(&object, &records).unwrap();
     assert!(run(&["--records-library"], false).is_empty());
     fs::remove_file(&json_lib).unwrap();

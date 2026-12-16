@@ -42,6 +42,24 @@ def check(home, binary, names):
                 "library": library,
             }
         check_assertions(sdk)
+        assert info["checks"] == {
+            "abi": 1, "node": str(sdk / "aos_checks.cjs"),
+            "typescript": str(sdk / "aos_checks.d.cts"), "python": str(sdk / "aos_checks.py")
+        }
+        api = Path(__file__).resolve().parent / "qa/checks_api"
+        subprocess.run([sys.executable, "-IB", api.with_suffix(".py"), sdk, "-q"], check=True, timeout=15)
+        if "node" in names or "typescript" in names:
+            subprocess.run(["node", api.with_suffix(".cjs"), sdk], check=True, timeout=15)
+        if "typescript" in names:
+            types = home / "types"
+            types.mkdir()
+            (types / "sdk").symlink_to(sdk, target_is_directory=True)
+            (types / "checks_api.cts").write_bytes(api.with_suffix(".cts").read_bytes())
+            subprocess.run(
+                ["tsc", "--strict", "--module", "nodenext", "--target", "ES2022", "checks_api.cts"],
+                cwd=types, check=True, timeout=30,
+            )
+            subprocess.run(["node", "checks_api.cjs"], cwd=types, check=True, timeout=15)
         print("Byte, JSON and record comparison ABIs passed", flush=True)
     with isolated_worker(home, binary) as env:
         for name in names:

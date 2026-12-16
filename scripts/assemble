@@ -17,9 +17,10 @@ for bin in aos aos-worker aosd; do
 done
 git archive --format=tar HEAD -- os/runtime os/native os/update os/trust \
     os/host/create-volume os/host/volume.mount os/providers.json web | tar -xf - -C "$dest"
-./scripts/build-bytes "$dest/os/runtime/ci"
 install -m 0644 target/x86_64-unknown-linux-gnu/release/libagent_os.so \
     "$dest/os/runtime/ci/libaos_json.so.1"
+./scripts/build-bytes "$dest/os/runtime/ci"
+test -s "$dest/os/runtime/ci/checks.node"
 chmod -R u+rwX,go+rX,go-w "$dest"
 git rev-parse HEAD >.build/release.commit
 du -sh "$dest"

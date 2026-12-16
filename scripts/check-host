@@ -114,6 +114,11 @@ if sdk.is_dir():
             "abi":1,"header":str(header),"library":str(sdk / "libaos_json.so.1")
         }:
             sys.exit(f"Inconsistent {kind} test SDK")
+    if (sdk / "aos_checks.py").exists() and info.get("checks") != {
+        "abi":1, "node":str(sdk / "aos_checks.cjs"), "typescript":str(sdk / "aos_checks.d.cts"),
+        "python":str(sdk / "aos_checks.py")
+    }:
+        sys.exit("Incomplete structured check bindings")
     print("Verified the installed test SDK paths.")
 summary=json.loads(c.run_agent("/usr/local/bin/aos","activity"))
 for label,count in summary.items():
