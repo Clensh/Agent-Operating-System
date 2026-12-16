@@ -1,14 +1,19 @@
 #!/bin/bash
 set -eu
 # cc-rs passes LLVM's four-part target. Zig expects the three-part spelling.
+arch=${AOS_CROSS_ARCH:-x86_64}
+case "$arch" in x86_64|aarch64) ;; *) echo "Unsupported CPU" >&2; exit 2 ;; esac
 args=()
 for arg in "$@"; do
     case "$arg" in
-        --target=x86_64-unknown-linux-musl|--target=x86_64-unknown-linux-gnu) ;;
+        --target="$arch"-unknown-linux-musl|--target="$arch"-unknown-linux-gnu) ;;
+        # sha2-asm enables crypto only in its ARM assembly. Forward the
+        # architecture to the assembler. Zig treats -march as a CPU name.
+        -march=armv8-a+crypto) args+=("-Wa,$arg") ;;
         -Wl,-O1) ;;  # Ignored by Zig's linker.
         *) args+=("$arg") ;;
     esac
 done
 abi=musl
 if [[ "${AOS_CROSS_ABI:-}" == gnu ]]; then abi=gnu.2.28; fi
-exec "${ZIG:-zig}" cc -target "x86_64-linux-$abi" "${args[@]}"
+exec "${ZIG:-zig}" cc -target "$arch-linux-$abi" "${args[@]}"

@@ -2,7 +2,7 @@ name: Agent OS CI
 description: Run the project's .aos/ci.json using a local or verified release of aos
 inputs:
   binary:
-    description: Path to an existing aos executable. Defaults to PATH, then a signed Linux x86-64 download.
+    description: Path to an existing aos executable. Defaults to PATH, then a signed Linux x86-64 or ARM64 download.
     required: false
     default: ''
   base:

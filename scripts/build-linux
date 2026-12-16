@@ -11,24 +11,38 @@ if [ -z "$flags" ] && [ -n "${RUSTFLAGS:-}" ]; then
     flags=$(printf '%s' "$RUSTFLAGS" | tr ' ' '\037')
 fi
 export CARGO_ENCODED_RUSTFLAGS="${flags:+$flags$sep}--remap-path-prefix=$HOME=/builder$sep--remap-path-prefix=$PWD=/agent-os"
-if [ "${1:-}" = --json-sdk ]; then
+export AOS_CROSS_ARCH=x86_64 AOS_CROSS_ABI=musl
+if [ "${1:-}" = --arm64 ]; then
+    export AOS_CROSS_ARCH=aarch64
     shift
-    export AOS_CROSS_ABI=gnu
-else
-    export AOS_CROSS_ABI=musl
 fi
-if [ "$(uname -sm)" != 'Linux x86_64' ]; then
+if [ "${1:-}" = --json-sdk ]; then
+    export AOS_CROSS_ABI=gnu
+    shift
+fi
+if [ "$(uname -sm)" != "Linux $AOS_CROSS_ARCH" ]; then
     if [ -x "$PWD/.build/tooling/ziglang/zig" ]; then export ZIG="$PWD/.build/tooling/ziglang/zig"; fi
-    export "CC_x86_64_unknown_linux_${AOS_CROSS_ABI}=$PWD/scripts/cross-cc"
-    export "AR_x86_64_unknown_linux_${AOS_CROSS_ABI}=$PWD/scripts/cross-ar"
+    export "CC_${AOS_CROSS_ARCH}_unknown_linux_${AOS_CROSS_ABI}=$PWD/scripts/cross-cc"
+    export "AR_${AOS_CROSS_ARCH}_unknown_linux_${AOS_CROSS_ABI}=$PWD/scripts/cross-ar"
     if [ "$AOS_CROSS_ABI" = gnu ]; then
-        export CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER="$PWD/scripts/cross-cc"
+        if [ "$AOS_CROSS_ARCH" = aarch64 ]; then
+            # Keep rustc's Cortex-A53 linker workaround. Some Zig versions
+            # reject that option when used as a GNU linker driver.
+            linker=${CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER:-aarch64-linux-gnu-gcc}
+            if ! command -v "$linker" >/dev/null; then
+                echo "Install the ARM64 GNU cross linker or set CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER" >&2
+                exit 2
+            fi
+            export CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER="$linker"
+        else
+            export CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER="$PWD/scripts/cross-cc"
+        fi
     fi
 fi
 if [ "$AOS_CROSS_ABI" = gnu ]; then
     cargo rustc --locked --release --lib --features json-sdk --crate-type cdylib \
-        --target x86_64-unknown-linux-gnu "$@" -- \
+        --target "$AOS_CROSS_ARCH-unknown-linux-gnu" "$@" -- \
         -C link-arg=-Wl,-soname,libaos_json.so.1 -C link-arg=-Wl,-z,now,-z,relro,-z,noexecstack
 else
-    cargo build --locked --target x86_64-unknown-linux-musl --release "$@"
+    cargo build --locked --target "$AOS_CROSS_ARCH-unknown-linux-musl" --release "$@"
 fi

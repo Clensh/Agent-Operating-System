@@ -8,37 +8,29 @@ import sys
 
 def download(work: str) -> str:
     import platform
-    import re
     from pathlib import Path
 
     root = Path(__file__).resolve().parents[1]
-    folder = Path(work)
-    if (platform.system(), platform.machine()) != ("Linux", "x86_64"):
-        raise SystemExit(
-            "Pass an aos executable using the binary input for this runner"
-        )
     if sys.version_info < (3, 12):
         raise SystemExit(
             "Install Python 3.12+ for automatic download or pass the binary input"
         )
     import tomllib
 
-    sys.path.insert(0, str(root / "os/update"))
-    import artifact
+    sys.path[:0] = [str(root / "os/update"), str(root / "scripts")]
+    import cli_assets
 
+    arch = platform.machine()
+    if platform.system() != "Linux" or arch not in cli_assets.MACHINES:
+        raise SystemExit("Pass an aos executable using the binary input for this runner")
     version = tomllib.loads((root / "Cargo.toml").read_text())["package"]["version"]
-    prefix = f"{artifact.RELEASES_URL}/download/v{version}"
-    meta = artifact.fetch_signed(prefix, folder, root / "os/trust/release-signers")
-    ref = os.environ.get("AOS_ACTION_REF", "")
-    if meta["version"] != version or (
-        re.fullmatch(r"[a-fA-F0-9]{40}", ref) and meta["commit"] != ref.lower()
-    ):
-        raise SystemExit("The signed release does not match the requested action")
-    source = folder / artifact.BUNDLE
-    artifact.fetch(f"{prefix}/{artifact.BUNDLE}", source, meta["size"])
-    verified = artifact.verify_bundle(source, meta, folder / "verified")
-    artifact.unpack(verified, folder / "release")
-    return str(folder / "release/bin/aos")
+    return cli_assets.download(
+        Path(work),
+        root / "os/trust/release-signers",
+        version,
+        os.environ.get("AOS_ACTION_REF", ""),
+        arch,
+    )
 
 
 def run(binary: str) -> int:

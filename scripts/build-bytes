@@ -3,17 +3,25 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 dest=${1:?pass an output directory}
+export AOS_CROSS_ARCH=${2:-x86_64} AOS_CROSS_ABI=musl
+target="$AOS_CROSS_ARCH-unknown-linux-musl"
 mkdir -p "$dest"
 host=$(rustc -vV | awk '/^host:/ {print $2}')
 linker="$(rustc --print sysroot)/lib/rustlib/$host/bin/rust-lld"
-# Ask Cargo for the pinned package. Avoid stale hashed artifacts in deps/.
-./scripts/build-linux --package cpufeatures@0.2 --target-dir target
-rustc --extern cpufeatures=target/x86_64-unknown-linux-musl/release/libcpufeatures.rlib \
-    --edition 2024 --target x86_64-unknown-linux-musl --crate-name aos_bytes \
+link_flags=(-flavor gnu)
+# Only the x86-64 kernel needs runtime instruction detection.
+case "$AOS_CROSS_ARCH" in
+    x86_64)
+        ./scripts/build-linux --package cpufeatures@0.2 --target-dir target
+        set -- --extern "cpufeatures=target/$target/release/libcpufeatures.rlib" ;;
+    aarch64) link_flags+=(--fix-cortex-a53-843419); set -- ;;
+    *) echo "Unsupported CPU" >&2; exit 2 ;;
+esac
+rustc "$@" --edition 2024 --target "$target" --crate-name aos_bytes \
     --crate-type lib --emit=obj -C panic=abort -C opt-level=3 -C relocation-model=pic \
     --remap-path-prefix="$PWD=/agent-os" -D warnings \
     src/command/bytes/abi.rs -o "$dest/aos_bytes.o"
-"$linker" -flavor gnu -shared -z defs -z relro -z now -z noexecstack --strip-all \
+"$linker" "${link_flags[@]}" -shared -z defs -z relro -z now -z noexecstack --strip-all \
     --soname=libaos_bytes.so.1 "$dest/aos_bytes.o" -o "$dest/libaos_bytes.so.1"
 # Linux resolves Node-API, the stack protector and the bounded request copy
 # at load time. Keep all byte symbols private to the add-on.
@@ -23,7 +31,7 @@ if [[ ! -r "$include/node_api.h" ]]; then
     exit 1
 fi
 cc=${CC:-cc}
-if [[ $(uname -sm) != 'Linux x86_64' ]]; then
+if [[ $(uname -sm) != "Linux $AOS_CROSS_ARCH" ]]; then
     if [[ -x .build/tooling/ziglang/zig ]]; then export ZIG="$PWD/.build/tooling/ziglang/zig"; fi
     cc="$PWD/scripts/cross-cc"
 fi
@@ -36,7 +44,7 @@ build_node_binding() {
     "$cc" -c -std=c17 -O3 -fPIC -fvisibility=hidden -fstack-protector-strong \
         -Wall -Wextra -Werror -I "$include" -I os/runtime/ci "src/command/$source/node.c" \
         -o "$work/node.o"
-    "$linker" -flavor gnu -shared -z relro -z now -z noexecstack --strip-all \
+    "$linker" "${link_flags[@]}" -shared -z relro -z now -z noexecstack --strip-all \
         --version-script="$work/exports" "$work/node.o" "$@" -o "$dest/$name.node"
     chmod 0644 "$dest/$name.node"
 }

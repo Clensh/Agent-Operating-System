@@ -2,19 +2,20 @@
 """Package a tested build and sign the channel metadata with an operator key."""
 
 import argparse
-import gzip
 import hashlib
 import json
 import subprocess
 import sys
-import tarfile
 import time
 import tomllib
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "os/update"))
+sys.path[:0] = [str(ROOT / "os/update"), str(ROOT / "scripts")]
 import artifact
+import cli_assets
+import release_inputs
+import runner_archive
 
 
 def create(
@@ -22,25 +23,11 @@ def create(
 ):
     folder.mkdir(mode=0o700, parents=True, exist_ok=True)
     bundle = folder / artifact.BUNDLE
-    names = (artifact.BUNDLE, artifact.MANIFEST, artifact.SIGNATURE, artifact.SIGNED)
+    names = (artifact.BUNDLE, artifact.MANIFEST, artifact.SIGNATURE, artifact.SIGNED,
+             cli_assets.INDEX, *(cli_assets.name(arch) for arch in cli_assets.MACHINES))
     if any(path.exists() or path.is_symlink() for path in (folder / f for f in names)):
         raise FileExistsError("choose a fresh output directory")
-    with (
-        bundle.open("xb") as raw,
-        gzip.GzipFile(filename="", fileobj=raw, mode="wb", mtime=0) as zipped,
-        tarfile.open(fileobj=zipped, mode="w", format=tarfile.USTAR_FORMAT) as tar,
-    ):
-        for path in sorted(source.rglob("*")):
-            if path.is_symlink() or not (path.is_dir() or path.is_file()):
-                raise ValueError(f"unsupported release entry {path.name}")
-            if path.is_dir():
-                continue
-            info = tar.gettarinfo(str(path), str(path.relative_to(source)))
-            info.uid = info.gid = info.mtime = 0
-            info.uname = info.gname = ""
-            info.mode = 0o755 if info.mode & 0o111 else 0o644
-            with path.open("rb") as stream:
-                tar.addfile(info, stream)
+    runner_archive.write(source, bundle)
     issued = int(time.time())
     meta = {
         "schema": 1,
@@ -60,16 +47,12 @@ def create(
     path = folder / artifact.MANIFEST
     with path.open("x", encoding="utf-8") as file:
         file.write(json.dumps(meta, sort_keys=True, indent=2) + "\n")
-    subprocess.run(
-        ["ssh-keygen", "-Y", "sign", "-q", "-f", str(key), "-n", "agent-os-v1", str(path)],
-        check=True,
-    )
     # Keep detached assets for existing installations and offline checks.
-    packet = path.read_bytes() + (folder / artifact.SIGNATURE).read_bytes()
-    artifact.split_signed(packet)
+    packet = cli_assets.sign(path, key)
     with (folder / artifact.SIGNED).open("xb") as file:
         file.write(packet)
     print(f"Signed {version} · sequence {sequence} · {meta['size']} bytes")
+    return meta
 
 
 if __name__ == "__main__":
@@ -83,17 +66,23 @@ if __name__ == "__main__":
     revision = subprocess.check_output(
         ["git", "-C", str(ROOT), "rev-parse", "HEAD"], text=True
     ).strip()
-    if (ROOT / ".build/release.commit").read_text().strip() != revision:
+    changes = subprocess.check_output(
+        ["git", "-C", str(ROOT), "status", "--porcelain", "--untracked-files=all", "--",
+         "Cargo.toml", "Cargo.lock", ".cargo", "scripts", "src", "os", "web"]
+    )
+    if changes or (ROOT / ".build/release.commit").read_text().strip() != revision:
         parser.error("assemble the current checkout before signing")
     # Keep networked advisory checks out of the fast test loop. A failed
     # audit, unavailable database or missing tool must block release signing.
     subprocess.run(["cargo", "deny", "--locked", "check", "advisories"], cwd=ROOT, check=True)
-    create(
-        ROOT / ".build/release",
-        args.output,
-        args.key,
-        revision,
-        args.sequence,
-        version,
-        args.reboot,
-    )
+    with release_inputs.verified(ROOT / ".build", revision) as (source, binaries):
+        release = create(
+            source,
+            args.output,
+            args.key,
+            revision,
+            args.sequence,
+            version,
+            args.reboot,
+        )
+        cli_assets.publish(binaries, args.output, args.key, release)

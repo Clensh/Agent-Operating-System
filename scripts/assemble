@@ -3,24 +3,56 @@
 # contains no provider binaries, credentials, project data or SSH keys.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-if [[ -n $(git status --porcelain -- Cargo.toml Cargo.lock .cargo src scripts os web) ]]; then
-    echo "Commit the build inputs before assembling a release." >&2
-    exit 1
+if (( $# > 1 )) || [[ $# -eq 1 && $1 != --arm64-cli ]]; then
+    echo "Usage: scripts/assemble [--arm64-cli]" >&2
+    exit 2
+fi
+py=${PYTHON:-python3}
+if ! "$py" -c 'import sys; sys.exit(sys.version_info < (3,12))'; then
+    py=$(uv python find --offline '>=3.12')
+fi
+revision=$(git rev-parse HEAD)
+check_inputs() {
+    local changes
+    changes=$(git status --porcelain --untracked-files=all -- Cargo.toml Cargo.lock .cargo src scripts os web)
+    if [[ -n "$changes" || $(git rev-parse HEAD) != "$revision" ]]; then
+        echo "Commit the build inputs before assembling a release." >&2
+        exit 1
+    fi
+}
+check_inputs
+# A failed or partial rebuild must not be eligible for signing.
+rm -f -- .build/release.commit .build/release.inputs
+rm -rf -- .build/release-arm64
+build_sdk() {
+    local sdk="$1/os/runtime/ci" arch="$2"
+    shift 2
+    ./scripts/build-linux "$@" --json-sdk --target-dir target
+    install -m 0644 "target/$arch-unknown-linux-gnu/release/libagent_os.so" "$sdk/libaos_json.so.1"
+    ./scripts/build-bytes "$sdk" "$arch"
+    test -s "$sdk/checks.node"
+}
+if [[ ${1:-} == --arm64-cli ]]; then
+    arm=.build/release-arm64
+    ./scripts/build-linux --arm64 --bin aos
+    mkdir -p "$arm/bin"
+    install -m 0755 target/aarch64-unknown-linux-musl/release/aos "$arm/bin/"
+    git archive --format=tar "$revision" -- os/runtime/ci | tar -xf - -C "$arm"
+    build_sdk "$arm" aarch64 --arm64
+    chmod -R u+rwX,go+rX,go-w "$arm"
 fi
 ./scripts/build-linux
-./scripts/build-linux --json-sdk --target-dir target
 dest=.build/release
 rm -rf -- "$dest"
 mkdir -p "$dest/bin" "$dest/os/host" "$dest/web"
 for bin in aos aos-worker aosd; do
     install -m 0755 "target/x86_64-unknown-linux-musl/release/$bin" "$dest/bin/"
 done
-git archive --format=tar HEAD -- os/runtime os/native os/update os/trust \
+git archive --format=tar "$revision" -- os/runtime os/native os/update os/trust \
     os/host/create-volume os/host/volume.mount os/providers.json web | tar -xf - -C "$dest"
-install -m 0644 target/x86_64-unknown-linux-gnu/release/libagent_os.so \
-    "$dest/os/runtime/ci/libaos_json.so.1"
-./scripts/build-bytes "$dest/os/runtime/ci"
-test -s "$dest/os/runtime/ci/checks.node"
+build_sdk "$dest" x86_64
 chmod -R u+rwX,go+rX,go-w "$dest"
-git rev-parse HEAD >.build/release.commit
+check_inputs
+"$py" -IB scripts/release_inputs.py "$revision" "$@"
+printf '%s\n' "$revision" >.build/release.commit
 du -sh "$dest"
