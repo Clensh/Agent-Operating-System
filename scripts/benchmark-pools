@@ -111,10 +111,15 @@ def run(exe, where, argv, workers, env, mode, seq, expected):
         data.update(
             prior=bool(step.get("previous_wait")),
             observed=bool(step.get("observed_wait")),
+            policy=pool.get("learned_worker_millicores"),
+            spare=pool.get("spare_cpu"),
+            measured=pool.get("measured_cpu_us"),
             reservation=step["reserved_mib"],
             step_ms=step["elapsed_ms"],
         )
         assert mode == "learned" or not data["prior"]
+        assert data["policy"] in ((250, 500) if data["prior"] else (None,))
+        assert width * (data["policy"] or 1000) <= workers * 1000
     assert (
         "Result: SUCCESS" in out
         and "Total test files: run=8/8" in out

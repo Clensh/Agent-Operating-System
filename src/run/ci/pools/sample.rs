@@ -2,33 +2,53 @@
 //! subprocess (or work in a sibling step) must not look like idle time.
 use crate::command::Cost;
 
+pub(in crate::run::ci) struct Wait {
+    pub charged_us: u64,
+    pub spare: bool,
+}
+
 pub(in crate::run::ci) fn pool_wait(
     ms: u128,
     workers: usize,
     cost: Cost,
     sample: impl FnOnce() -> Option<(u64, u64)>,
-) -> bool {
-    let Some(command) = cost.cpu_us else {
-        return false;
-    };
+) -> Option<Wait> {
+    let command = cost.cpu_us?;
     if ms < 1000 || command == 0 || !cost.blocked {
-        return false;
+        return None;
     }
-    let Some((group, lost)) = sample() else {
-        return false;
-    };
+    let (group, lost) = sample()?;
     let elapsed = ms * 1000;
     let lost = u128::from(lost);
-    // Veto stalls above 10%. Exclude them even below that ceiling.
-    // Require at most 20% of one CPU per worker in the remaining time.
-    group > 0
-        && lost * 10 <= elapsed
-        && u128::from(group.max(command)) * 5 <= (elapsed - lost) * workers as u128
+    if group == 0 || lost * 10 > elapsed {
+        return None;
+    }
+    // Subtract stalls even below the veto threshold. Only a wider pool
+    // using <=10% of one CPU per worker can earn a second increase.
+    let available = (elapsed - lost) * workers as u128;
+    let charged_us = group.max(command);
+    (u128::from(charged_us) * 5 <= available).then_some(Wait {
+        charged_us,
+        spare: u128::from(charged_us) * 10 <= available,
+    })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn use_every_descendant_and_exclude_stalls_before_a_second_increase() {
+        let signal = Cost {
+            cpu_us: Some(352_000),
+            blocked: true,
+            ..Cost::default()
+        };
+        let measure = |used| pool_wait(2000, 2, signal, || Some((used, 100_000))).unwrap();
+        assert_eq!(measure(1).charged_us, 352_000);
+        assert!(measure(380_000).spare);
+        assert!(!measure(380_001).spare);
+    }
+
     #[test]
     fn only_long_voluntary_waits_with_low_whole_group_usage_can_widen_a_pool() {
         let signal = Cost {
@@ -36,7 +56,7 @@ mod tests {
             blocked: true,
             ..Cost::default()
         };
-        let wait = |workers, ms, cost, sample| pool_wait(ms, workers, cost, || sample);
+        let wait = |workers, ms, cost, sample| pool_wait(ms, workers, cost, || sample).is_some();
         assert!(wait(2, 1000, signal, Some((360_000, 100_000))));
         assert!(!wait(1, 1000, signal, Some((360_000, 100_000))));
         assert!(!wait(2, 1000, signal, Some((360_001, 100_000))));

@@ -1,6 +1,8 @@
 //! A trusted argv command can own its own process pool. Charge each
 //! additional worker before launch, then freeze the count for the command.
+mod feedback;
 mod sample;
+pub(super) use feedback::Advice;
 
 use super::manifest::{MAX_LANES, provided};
 use crate::run::{Step, admission::Target};

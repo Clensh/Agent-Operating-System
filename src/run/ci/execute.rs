@@ -169,31 +169,40 @@ impl Runner<'_> {
         }
         if let Some(workers) = pool {
             page["worker_pool"] = workers.report(threads);
+            if let Some(share) = spec.worker_share {
+                page["worker_pool"]["learned_worker_millicores"] = json!(share);
+            }
         }
-        if pipeline.recipes[i].target.waited || spec.worker_wait {
+        if pipeline.recipes[i].target.waited || spec.worker_share.is_some() {
             page["previous_wait"] = json!(true);
         }
         if output.ok
             && let Some(sample) = watch
-            && if adaptive {
-                super::pools::pool_wait(output.elapsed_ms, threads, output.cost, || {
-                    sample.used_and_lost_us()
-                })
-            } else {
-                output.elapsed_ms >= 64
-                    && output
-                        .cost
-                        .cpu_us
-                        .is_some_and(|us| u128::from(us) <= 100 * output.elapsed_ms)
-                    && super::history::waiting_after(
-                        started.elapsed().as_micros(),
-                        output.elapsed_ms,
-                        output.cost,
-                        || sample.lost_us(),
-                    )
-            }
         {
-            page["observed_wait"] = json!(true);
+            if adaptive {
+                if let Some(wait) =
+                    super::pools::pool_wait(output.elapsed_ms, threads, output.cost, || {
+                        sample.used_and_lost_us()
+                    })
+                {
+                    page["observed_wait"] = json!(true);
+                    page["worker_pool"]["measured_cpu_us"] = json!(wait.charged_us);
+                    page["worker_pool"]["spare_cpu"] = json!(wait.spare);
+                }
+            } else if output.elapsed_ms >= 64
+                && output
+                    .cost
+                    .cpu_us
+                    .is_some_and(|us| u128::from(us) <= 100 * output.elapsed_ms)
+                && super::history::waiting_after(
+                    started.elapsed().as_micros(),
+                    output.elapsed_ms,
+                    output.cost,
+                    || sample.lost_us(),
+                )
+            {
+                page["observed_wait"] = json!(true);
+            }
         }
         finish(&mut page);
         if let Some(workspace) = scratch {

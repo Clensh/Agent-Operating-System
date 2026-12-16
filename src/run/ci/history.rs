@@ -1,6 +1,6 @@
 //! Only advisory costs live here. Neither a command nor an outcome is reusable.
 //! Hashing into 256 replaceable slots bounds storage without a daemon or index.
-use super::{cache, manifest::Pipeline, records};
+use super::{cache, manifest::Pipeline, pools::Advice, records};
 use crate::{command::Cost, system::Paths};
 use anyhow::{Result, ensure};
 use serde::{Deserialize, Serialize};
@@ -8,6 +8,7 @@ use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::{
     cell::RefCell,
+    io::ErrorKind,
     path::{Path, PathBuf},
 };
 
@@ -45,6 +46,8 @@ pub(super) struct Record {
     pub costs_ms: Vec<u64>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub waits: Vec<usize>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pools: Vec<(usize, Advice)>,
 }
 
 pub(super) struct History {
@@ -52,13 +55,20 @@ pub(super) struct History {
     key: String,
     staged: RefCell<Vec<Record>>,
     pub track_waits: bool,
+    pool_count: usize,
+    pools: Vec<(usize, Advice)>,
 }
 
 impl History {
     pub fn load(root: &Path, paths: &Paths, pipeline: &mut Pipeline) -> Option<Self> {
+        let pool_count = pipeline
+            .recipes
+            .iter()
+            .filter(|r| r.adaptive_pool())
+            .count();
         let track_waits = cfg!(target_os = "linux")
             && pipeline.plan.parallelism != Some(1)
-            && (pipeline.recipes.iter().any(|r| r.adaptive_pool())
+            && (pool_count != 0
                 || pipeline
                     .recipes
                     .iter()
@@ -80,13 +90,22 @@ impl History {
         if dir.starts_with(root) {
             return None;
         }
+        // Never take advice from a directory where we cannot replace
+        // stale advice. A first plan must still leave the filesystem alone.
+        let dir = match dir.symlink_metadata() {
+            Ok(meta) => cache::private_dir(&dir, root, &meta).ok()?,
+            Err(err) if err.kind() == ErrorKind::NotFound => dir,
+            Err(_) => return None,
+        };
         let mut hash = Sha256::new();
         hash.update(root.as_os_str().as_encoded_bytes());
         hash.update(pipeline.hash.as_bytes());
-        let this = Self {
+        let mut this = Self {
             dir,
+            pools: Vec::new(),
             staged: RefCell::default(),
             track_waits,
+            pool_count,
             key: format!("{:x}", hash.finalize()),
         };
         if let Ok(record) = this.read(&this.key, pipeline.recipes.len()) {
@@ -96,9 +115,16 @@ impl History {
                     let step = &mut pipeline.plan.steps[i];
                     // Pool hints spend a fixed share. Keep them out of the
                     // in-run command lending path, including sibling loans.
-                    step.worker_wait = recipe.adaptive_pool();
+                    step.worker_share = recipe.adaptive_pool().then_some(500);
                     recipe.target.waited = recipe.target.can_wait(step);
                 }
+                // Old records only encoded the first increase in waits.
+                for &(i, advice) in &record.pools {
+                    if pipeline.recipes[i].adaptive_pool() {
+                        pipeline.plan.steps[i].worker_share = advice.share();
+                    }
+                }
+                this.pools = record.pools;
             }
             for (r, cost) in pipeline.recipes.iter_mut().zip(record.costs_ms) {
                 if r.estimate_ms.is_none() && r.prepare.is_none() && cost != 0 {
@@ -120,13 +146,18 @@ impl History {
 
     pub fn read(&self, key: &str, len: usize) -> Result<Record> {
         // A duration, an optional sorted group index and JSON separators.
-        let limit = 256 + len as u64 * 16;
+        // Only the top-level graph can have a worker pool for each step.
+        let pool_limit = if self.key == key { self.pool_count } else { 0 };
+        let limit = 256 + len as u64 * 16 + pool_limit as u64 * 176;
         let record: Record = records::read(&self.dir, &key[..2], limit)?;
         ensure!(
             record.key == key
                 && record.costs_ms.len() == len
                 && record.waits.last().is_none_or(|&i| i < len)
                 && record.waits.windows(2).all(|pair| pair[0] < pair[1])
+                && record.pools.len() <= pool_limit
+                && record.pools.windows(2).all(|pair| pair[0].0 < pair[1].0)
+                && record.pools.iter().all(|(i, a)| *i < len && a.valid())
                 && record.costs_ms.iter().all(|&ms| ms <= super::MAX_TEST_MS),
             "stale timing data"
         );
@@ -141,8 +172,9 @@ impl History {
         elapsed_ms: u64,
         previous_waits: &[usize],
         waits: Vec<usize>,
+        pools: Vec<(usize, Advice)>,
     ) {
-        let mut changed = waits != previous_waits;
+        let mut changed = waits != previous_waits || (key == self.key && pools != self.pools);
         let costs_ms = costs
             .map(|(old, ms)| {
                 if ms == 0 {
@@ -163,6 +195,7 @@ impl History {
                 key,
                 costs_ms,
                 waits,
+                pools,
             });
         }
     }
@@ -170,9 +203,12 @@ impl History {
     /// On a failed full run, forget permission to widen adaptive pools.
     /// Keep the last successful timings and unrelated command observations.
     pub fn retire_pools(&self, root: &Path, pipeline: &Pipeline) -> Result<()> {
-        if pipeline.plan.steps.iter().any(|s| s.worker_wait) {
+        if pipeline.plan.steps.iter().any(|s| s.worker_share.is_some()) {
             let mut last = self.read(&self.key, pipeline.recipes.len())?;
-            last.waits.retain(|&i| !pipeline.plan.steps[i].worker_wait);
+            last.waits
+                .retain(|&i| pipeline.plan.steps[i].worker_share.is_none());
+            last.pools
+                .retain(|&(i, _)| pipeline.plan.steps[i].worker_share.is_none());
             records::save(&cache::storage(&self.dir, root)?, &self.key[..2], &last)?;
         }
         Ok(())
@@ -182,15 +218,27 @@ impl History {
         if pipeline.recipes.len() > 1 || self.track_waits {
             let mut last = Vec::new();
             let mut waits = Vec::new();
+            let mut pools = Vec::new();
             if self.track_waits {
                 for (i, r) in pipeline.recipes.iter().enumerate() {
                     let step = &pipeline.plan.steps[i];
-                    if r.target.waited || step.worker_wait {
+                    if r.target.waited || step.worker_share.is_some() {
                         last.push(i);
                     }
-                    if (r.target.can_wait(step) || r.adaptive_pool())
-                        && result["steps"][i]["observed_wait"] == true
-                    {
+                    let outcome = &result["steps"][i];
+                    if r.adaptive_pool() {
+                        let prior = self
+                            .pools
+                            .binary_search_by_key(&i, |&(id, _)| id)
+                            .ok()
+                            .map(|pos| self.pools[pos].1);
+                        if let Some(advice) = Advice::observe(prior, outcome, r.target.max) {
+                            if advice.share().is_some() {
+                                waits.push(i);
+                            }
+                            pools.push((i, advice));
+                        }
+                    } else if r.target.can_wait(step) && outcome["observed_wait"] == true {
                         waits.push(i);
                     }
                 }
@@ -212,6 +260,7 @@ impl History {
                 result["elapsed_ms"].as_u64().unwrap_or(0),
                 &last,
                 waits,
+                pools,
             );
         }
         if self.staged.borrow().is_empty() {

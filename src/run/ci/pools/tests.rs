@@ -140,12 +140,20 @@ fn an_active_pool_keeps_its_fractional_cpu_and_descendant_reservations() {
 }
 
 #[test]
-fn learned_share_at_half_a_cpu_still_fits_a_smaller_quota() {
+fn both_learned_shares_follow_live_limits_and_fit_a_smaller_quota() {
     // All memory and task charges stay the same. A learned wait cannot
     // prevent the last worker from running on a smaller machine.
     let spec = json!([{"id":"probe","argv":["true","@workers"],"memory_mib":260,
         "worker_pool":{"max":10,"worker_tasks":80,"worker_mib":100,"adaptive":true}}]);
-    for (millis, normal, learned) in [(2000, 2, 4), (1600, 2, 3), (1499, 2, 2), (400, 1, 1)] {
+    for (millis, normal, learned, wide) in [
+        (2000, 2, 4, 5),
+        (1600, 2, 3, 5),
+        (1499, 2, 2, 5),
+        (1000, 1, 2, 4),
+        (999, 1, 1, 3),
+        (499, 1, 1, 1),
+        (100, 1, 1, 1),
+    ] {
         let mut p = recipe(16, spec.clone());
         let cap = Budget {
             cpu_millicores: millis,
@@ -160,8 +168,20 @@ fn learned_share_at_half_a_cpu_still_fits_a_smaller_quota() {
             preview["thread_plan"]["probe"].as_u64().unwrap()
         };
         assert_eq!(width(&p, cap), normal);
-        p.plan.steps[0].worker_wait = true;
+        p.plan.steps[0].worker_share = Some(500);
         assert_eq!(width(&p, cap), learned);
+        p.plan.steps[0].worker_share = Some(250);
+        assert_eq!(width(&p, cap), wide);
+        assert_eq!(
+            width(
+                &p,
+                Budget {
+                    task_slots: Some(239),
+                    ..cap
+                }
+            ),
+            wide.min(2)
+        );
         assert_eq!(
             width(
                 &p,

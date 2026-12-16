@@ -57,10 +57,14 @@ pub(super) fn storage(path: &Path, root: &Path) -> Result<PathBuf> {
         .recursive(true)
         .mode(0o700)
         .create(path)?;
-    let meta = path.symlink_metadata()?;
+    private_dir(path, root, &path.symlink_metadata()?)
+}
+
+pub(super) fn private_dir(path: &Path, root: &Path, meta: &fs::Metadata) -> Result<PathBuf> {
     ensure!(
         meta.is_dir()
             && meta.mode() & 0o077 == 0
+            && meta.mode() & 0o300 == 0o300
             && meta.uid() == rustix::process::geteuid().as_raw(),
         "expected private CI storage"
     );

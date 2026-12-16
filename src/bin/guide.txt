@@ -71,7 +71,10 @@ For measured waits set worker_millicores (250 to 1000) inside worker_pool.
 Reserve worker_tasks per worker including its threads and children.
 Include the parent or charge it once with coordinator_tasks.
 For independent, similar tests on Linux use adaptive true with worker_tasks
-and no fixed worker_millicores to learn a half-CPU share after a measured wait.
+and no fixed worker_millicores. A successful wait can earn 500 millicores
+per worker. Only a faster wider run with spare CPU can earn 250.
+Check worker_pool.workers and learned_worker_millicores. Small savings
+or high CPU cost cause a return to fewer workers. Always set a safe max.
 Use --fresh to compare ordinary sizing without changing history.
 Use a list of env names only for phases that never run at the same time.
 For pytest use report pytest, a plain terminal summary and --color=no.

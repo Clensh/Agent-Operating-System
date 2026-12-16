@@ -43,7 +43,7 @@ struct Step {
     coordinator_tasks: u32,
     // Set only from an opted-in pool's previous successful timing.
     #[serde(skip)]
-    worker_wait: bool,
+    worker_share: Option<usize>,
     memory_mib: Option<u64>,
     exclusive: Option<String>,
     timeout_ms: Option<u64>,

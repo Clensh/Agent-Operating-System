@@ -246,6 +246,7 @@ impl Execution<'_, '_> {
                 elapsed.as_millis() as u64,
                 &old.waits,
                 std::mem::take(&mut outcomes.waits),
+                Vec::new(),
             );
         }
         let peak = if budget.costs.is_empty() {

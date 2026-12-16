@@ -1,7 +1,21 @@
 use super::ci;
 use serde_json::json;
 use sha2::{Digest, Sha256};
-use std::fs;
+use std::{
+    fs,
+    os::unix::fs::{DirBuilderExt, PermissionsExt},
+    path::{Path, PathBuf},
+};
+
+fn directory(cache: &Path) -> PathBuf {
+    let folder = cache.join("agent-os/ci-v1/timings");
+    fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(&folder)
+        .unwrap();
+    folder
+}
 
 #[test]
 fn previous_waits_are_advisory_for_a_matching_graph_only() {
@@ -24,8 +38,7 @@ fn previous_waits_are_advisory_for_a_matching_graph_only() {
     sha.update(root.canonicalize().unwrap().as_os_str().as_encoded_bytes());
     sha.update(plain["manifest_sha256"].as_str().unwrap().as_bytes());
     let key = format!("{:x}", sha.finalize());
-    let folder = cache.join("agent-os/ci-v1/timings");
-    fs::create_dir_all(&folder).unwrap();
+    let folder = directory(&cache);
     let record = folder.join(&key[..2]);
     for invalid in [json!([2]), json!([1, 0]), json!([1, 1])] {
         fs::write(
@@ -82,8 +95,7 @@ fn learned_pool_is_opt_in_fresh_bypasses_and_failure_retires_it() {
     sha.update(root.canonicalize().unwrap().as_os_str().as_encoded_bytes());
     sha.update(initial["manifest_sha256"].as_str().unwrap().as_bytes());
     let key = format!("{:x}", sha.finalize());
-    let folder = cache.join("agent-os/ci-v1/timings");
-    fs::create_dir_all(&folder).unwrap();
+    let folder = directory(&cache);
     let record = folder.join(&key[..2]);
     let learn = || {
         fs::write(
@@ -115,4 +127,66 @@ fn learned_pool_is_opt_in_fresh_bypasses_and_failure_retires_it() {
     recipe["steps"][0]["worker_pool"]["adaptive"] = json!(false);
     ci::write(&root, recipe);
     assert_eq!(run(&["plan"], true)["steps"][0]["previous_wait"], false);
+}
+
+#[test]
+fn feedback_respects_fresh_runs_caps_and_malformed_records() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("repo");
+    let cache = dir.path().join("private");
+    ci::write(
+        &root,
+        json!({"version":1,"steps":[{
+            "id":"work","argv":["sh","-ec","echo \"$PILOT_WORKERS\" >> calls; test ! -f fail"],
+            "memory_mib":56,"worker_pool":{"env":"PILOT_WORKERS","max":3,"worker_mib":24,
+                "worker_tasks":4,"adaptive":true}
+        }]}),
+    );
+    let run = |args: &[&str], ok| ci::with_cache(&root, &cache, args, ok);
+    let initial = run(&["plan"], true);
+    let mut sha = Sha256::new();
+    sha.update(root.canonicalize().unwrap().as_os_str().as_encoded_bytes());
+    sha.update(initial["manifest_sha256"].as_str().unwrap().as_bytes());
+    let key = format!("{:x}", sha.finalize());
+    let folder = directory(&cache);
+    let record = folder.join(&key[..2]);
+    let sample = json!({"anchor":{"workers":2,"ms":6200,"cpu_us":800000,"reported":null},
+        "rate":"Quarter","hold":0});
+    let save = |v: serde_json::Value| {
+        fs::write(
+            &record,
+            json!({"key":key,"costs_ms":[6200],"pools":v}).to_string(),
+        )
+        .unwrap()
+    };
+    let preview = || run(&["plan"], true)["steps"][0]["learned_worker_millicores"].clone();
+    for invalid in [json!([[0, sample], [0, sample]]), json!([[1, sample]])] {
+        save(invalid);
+        assert!(preview().is_null());
+    }
+    let mut invalid = sample.clone();
+    invalid["anchor"]["workers"] = json!(65);
+    save(json!([[0, invalid]]));
+    assert!(preview().is_null());
+    save(json!([[0, sample]]));
+    for mode in [0o755, 0o500] {
+        fs::set_permissions(&folder, fs::Permissions::from_mode(mode)).unwrap();
+        assert!(preview().is_null());
+    }
+    fs::set_permissions(&folder, fs::Permissions::from_mode(0o700)).unwrap();
+    assert_eq!(preview(), 250);
+    assert!(!root.join("calls").exists());
+    let fresh = run(&["run", "--fresh"], true);
+    assert!(fresh["steps"][0]["worker_pool"]["learned_worker_millicores"].is_null());
+    assert_eq!(preview(), 250);
+    fs::write(root.join("fail"), "").unwrap();
+    let failed = run(&["run"], false);
+    assert_eq!(
+        failed["steps"][0]["worker_pool"]["learned_worker_millicores"],
+        250
+    );
+    assert!(preview().is_null());
+    let calls = fs::read_to_string(root.join("calls")).unwrap();
+    assert_eq!(calls.lines().count(), 2);
+    assert!(calls.lines().all(|n| matches!(n, "1" | "2" | "3")));
 }

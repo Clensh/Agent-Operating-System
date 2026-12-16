@@ -43,7 +43,7 @@ impl Step {
     }
 
     fn slot_share(&self) -> Option<usize> {
-        self.cpu_millicores.or(self.worker_wait.then_some(500))
+        self.cpu_millicores.or(self.worker_share)
     }
 
     fn automatic_cpu(&self) -> bool {

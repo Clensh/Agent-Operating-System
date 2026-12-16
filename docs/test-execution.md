@@ -57,12 +57,18 @@ Here the first worker, coordinator and temporary data share a reservation of 896
 For independent files with similar workloads, try `"worker_pool":{"env":"BROWSER_TEST_WORKERS","max":4,"worker_mib":420,"worker_tasks":112,"adaptive":true}`. This opts in to learning on Linux. Include the parent, threads and all child processes in the task estimates. Leave out `worker_millicores`. Keep `max` safe even if every worker starts at once.
 
 1. Run `aos ci run` with the full selection. The first run uses ordinary CPU sizing. Every test still executes. Check `observed_wait` in the step.
-2. Run `aos ci plan`. A matching `previous_wait` lets the next command reserve half a CPU per worker, subject to all ordinary memory, task, pressure and concurrency limits. A two-CPU machine can then run up to four workers. A smaller quota can still fit one worker.
+2. Run `aos ci plan`. Check `previous_wait` and `learned_worker_millicores`. After the first qualifying wait, a worker can reserve 500 millicores. A two-CPU machine can then run up to four workers. Memory, task, pressure and concurrency limits still apply. The scheduler can fit one worker under a smaller quota.
 3. Compare `worker_pool.workers`, elapsed and CPU times and test outcomes. Confirm the file list and process isolation match. Use `aos ci run --fresh` for the ordinary sizing control. It ignores timing history and leaves it unchanged.
 
 Learning requires at least one second of command time, a voluntary wait, precise child CPU accounting and Linux cgroup CPU usage and pressure counters. The scheduler charges the higher of command and whole-cgroup CPU usage. It rejects stalls over 10% of command time and subtracts the measured stalls before checking for at most 20% of one CPU per worker. Sibling activity can suppress a hint. Missing evidence leaves the next full run on ordinary sizing.
 
-The hint belongs to this project path and manifest. It never authorizes reuse of a test result. A successful full run replaces the observation. A failed full run tries to clear the pool hints it used. Interruptions and storage errors can leave old timing data. When inputs or hardware change substantially, review the limits and run a fresh control. Keep automatic sizing off for CPU-heavy sections, workloads that change during a single invocation or runners that cannot vary concurrency safely.
+The scheduler compares a wider run with a successful narrower run. Check the actual width in `worker_pool.workers`. The next decision depends on elapsed time and total CPU cost.
+
+- A further increase to as many as four workers per CPU requires at least 25% less elapsed time, at most 25% more CPU time and no more than 10% of one available CPU per worker. That earns a 250 millicore reservation. A smaller `max` takes precedence.
+- An increase that saves less than 10% of elapsed time or adds more than 50% CPU time drops back one level. A 250 millicore pool also drops back when its spare CPU margin disappears. Under stable limits the scheduler waits for three more successful observations before trying again. A missing wait resets sizing.
+- The result shows `worker_pool.measured_cpu_us` and `worker_pool.spare_cpu` for a qualifying wait. When reported test counts change, the scheduler starts a new comparison. Equal counts cannot detect substitutions. Pin the [expected inventory](#require-an-exact-count) and compare identities when benchmarking.
+
+The hint belongs to this project path and manifest. It never authorizes reuse of a test result. Existing timing directories must be private, owned and writable by the current user, outside the checkout. A failed full run tries to clear the pool hints it used. Interruptions and storage errors can leave old timing data. When inputs or hardware change substantially, review the limits and run a fresh control. Keep automatic sizing off for CPU-heavy sections, workloads that change during a single invocation or runners that cannot vary concurrency safely.
 
 #### Check learning with an independent test suite
 
@@ -74,7 +80,7 @@ python3.12 -IB scripts/benchmark-pools /path/to/aos --direct --rounds 4 > pools.
 
 The first line for each workload records a training run. Each round then compares ordinary Python, a fresh CI run and CI with history. The order reverses in alternate rounds. Use `--kind blocking` for tests that wait on queues, timers and child processes, or `--kind compute` for the CPU-heavy modules.
 
-Compare `wall_us` across complete runs and `group_us` for CPU cost. Check `workers`, `prior` and `observed` to see whether learning changed the pool. The driver reads the JUnit output after each command and rejects a different module list, test count, test name or skip status. Each training row has a sorted list of hashed names and skip flags in `identities`. Every row reports durations in microseconds in the same order in `times`. Combine repeated names or omit them from individual comparisons.
+Compare `wall_us` across complete runs and `group_us` for CPU cost. Check `workers`, `prior` and `policy` to see the applied limit. Check `observed`, `measured` and `spare` for the new observation. The driver reads the JUnit output after each command and rejects a different module list, test count, test name or skip status. Each training row has a sorted list of hashed names and skip flags in `identities`. Every row reports durations in microseconds in the same order in `times`. Combine repeated names or omit them from individual comparisons.
 
 ### Pass the worker count on the command line
 
