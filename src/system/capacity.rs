@@ -78,12 +78,12 @@ fn pressure(path: &Path) -> f64 {
     stall(path, "full ").map_or(0., |(avg, _)| avg)
 }
 
-fn quota(s: &str) -> Option<usize> {
+fn quota(s: &str) -> Option<(usize, u64)> {
     let mut fields = s.split_whitespace();
     let micros = fields.next()?.parse::<u64>().ok()?;
     let period = fields.next()?.parse::<u64>().ok()?;
     let millis = micros.checked_mul(1000)?.checked_div(period)?;
-    usize::try_from(millis.max(1)).ok()
+    Some((usize::try_from(millis.max(1)).ok()?, period))
 }
 
 #[derive(Default, Debug, Clone, Copy)]
@@ -91,6 +91,7 @@ pub(super) struct Limits {
     pub memory: Option<u64>,
     pub tasks: Option<u64>,
     pub millicores: Option<usize>,
+    pub subcore_period_us: Option<u64>,
     pub memory_pressure: f64,
     pub io_pressure: f64,
     pub io_stalls: stalls::Counters,
@@ -128,8 +129,14 @@ impl Limits {
         for (i, suffix) in relative.ancestors().enumerate() {
             let path = mount.join(suffix);
             let tasks = number(&path, "pids.max");
-            let cpu = counters::value(path.join("cpu.max"), quota);
-            self.millicores = self.millicores.into_iter().chain(cpu).min();
+            if let Some((cpu, period)) = counters::value(path.join("cpu.max"), quota) {
+                self.millicores = Some(cpu.min(self.millicores.unwrap_or(cpu)));
+                // A looser parent can still halt a runnable thread for
+                // longer than the child quota's entire refill period.
+                if cpu < 1000 {
+                    self.subcore_period_us = self.subcore_period_us.max(Some(period));
+                }
+            }
             if maximum {
                 self.tasks = self.tasks.into_iter().chain(tasks).min();
                 self.memory = self.memory.into_iter().chain(ceiling(&path)).min();
@@ -257,6 +264,28 @@ mod tests {
             (Some(900), Some(250), Some(10))
         );
     }
+    #[test]
+    fn fast_subcore_periods_cannot_hide_a_slower_enclosing_quota() {
+        let dir = tempfile::tempdir().unwrap();
+        let base = dir.path();
+        let leaf = base.join("worker");
+        fs::create_dir(&leaf).unwrap();
+        let read = || {
+            let mut limits = Limits::default();
+            limits.hierarchy(base, Path::new("worker"), false, None);
+            (limits.millicores, limits.subcore_period_us)
+        };
+        fs::write(leaf.join("cpu.max"), "2500 10000").unwrap();
+        for parent in ["max 100000", "200000 100000", "1 0"] {
+            fs::write(base.join("cpu.max"), parent).unwrap();
+            assert_eq!(read(), (Some(250), Some(10_000)));
+        }
+        fs::write(base.join("cpu.max"), "50000 100000").unwrap();
+        assert_eq!(read(), (Some(250), Some(100_000)));
+        fs::write(leaf.join("cpu.max"), "max 100000").unwrap();
+        assert_eq!(read(), (Some(500), Some(100_000)));
+    }
+
     #[test]
     fn reserve_dirty_shared_and_mapped_data_but_reuse_clean_cache() {
         let dir = tempfile::tempdir().unwrap();

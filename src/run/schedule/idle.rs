@@ -59,14 +59,30 @@ impl Waiting<'_> {
             .filter(|&&i| self.targets[i].waited)
             .count();
         if waits > 0 {
+            // A continuously runnable peer can consume a small CPU quota
+            // before a quiet command wakes. Keep predicted waits together
+            // until they finish, still requiring fresh evidence to expand.
+            if cpu < 500 && !pool.short_refill() {
+                if waits >= 2 && !self.evidence.0 {
+                    return None;
+                }
+                let quiet = ready.filter(|&i| self.targets[i].waited);
+                return self.next_wait(quiet, width, waits).map(|i| (cpu, i));
+            }
+            // A whole stage can wake together. When every command was a
+            // waiter, try one extra before expanding the stage any further.
+            let busy = ready.clone().find(|&i| !self.targets[i].waited);
+            if !self.evidence.0 && waits > width && waits == pool.active.len() && busy.is_none() {
+                return None;
+            }
+            let companion = busy.filter(|_| pool.active.len() - waits < width);
             if waits < 2 * width
                 && let Some(i) = self.next_wait(ready.clone(), width, waits)
+                && companion.is_none_or(|j| pool.room_after(i, j))
             {
                 return Some((cpu, i));
             }
-            if pool.active.len() - waits < width
-                && let Some(i) = ready.clone().find(|&i| !self.targets[i].waited)
-            {
+            if let Some(i) = companion {
                 return Some((cpu, i));
             }
             if !self.evidence.0 && waits >= 2 * width {

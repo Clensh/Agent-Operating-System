@@ -193,6 +193,12 @@ impl<'a> Pool<'a> {
         }
     }
 
+    pub fn short_refill(&self) -> bool {
+        self.current
+            .subcore_period_us
+            .is_some_and(|us| us <= 10_000)
+    }
+
     pub fn shares_remainder(&self) -> bool {
         self.capacity(true) > self.capacity(false)
     }
@@ -202,17 +208,23 @@ impl<'a> Pool<'a> {
     }
 
     pub fn fits(&self, next: &Step) -> bool {
-        self.fits_with(next, false)
+        self.fits_with(next, false, None)
     }
 
-    fn fits_with(&self, next: &Step, overlap: bool) -> bool {
+    // Look ahead one eligible waiter without mutating reservations.
+    // The full check runs again against live capacity before any launch.
+    pub fn room_after(&self, first: usize, next: usize) -> bool {
+        self.fits_with(&self.plan.steps[next], true, Some(first))
+    }
+
+    fn fits_with(&self, next: &Step, overlap: bool, pending: Option<usize>) -> bool {
         let now = self.current;
         let limit = if overlap {
             self.initial.hinted_parallelism.min(now.hinted_parallelism)
         } else {
             self.limit.min(self.plan.concurrency(now))
         };
-        if self.active.len() >= limit {
+        if self.active.len() + usize::from(pending.is_some()) >= limit {
             return false;
         }
         let available = self.capacity(false);
@@ -230,7 +242,7 @@ impl<'a> Pool<'a> {
         // The latest headroom already reflects running children. Charge it
         // once for all newer launches, including those still waiting to spawn.
         let mut fresh = total;
-        for &idx in &self.active {
+        for idx in self.active.iter().copied().chain(pending) {
             let step = &self.plan.steps[idx];
             if next.exclusive.is_some() && next.exclusive == step.exclusive {
                 return false;
@@ -273,7 +285,7 @@ impl<'a> Pool<'a> {
     }
 
     pub fn can_overlap(&self, i: usize, targets: &[Target]) -> bool {
-        targets[i].can_wait(&self.plan.steps[i]) && self.fits_with(&self.plan.steps[i], true)
+        targets[i].can_wait(&self.plan.steps[i]) && self.fits_with(&self.plan.steps[i], true, None)
     }
 
     fn cost(&self, i: usize) -> Reservation {
