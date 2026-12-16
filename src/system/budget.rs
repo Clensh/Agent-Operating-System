@@ -113,7 +113,7 @@ impl Budget {
     }
 
     pub(crate) fn pools(window: &mut QuietIo) -> (Self, bool) {
-        let limits = Limits::current();
+        let limits = Limits::for_pools();
         let quiet = window.observe(&limits, std::time::Instant::now());
         (Self::sample(64, limits, true), quiet)
     }

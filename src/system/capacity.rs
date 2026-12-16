@@ -63,7 +63,10 @@ fn headroom(path: &Path) -> Option<(u64, u64)> {
 }
 
 pub(super) fn stall(path: &Path, kind: &str) -> Option<(f64, Option<u64>)> {
-    let data = counters::report(path).ok()?;
+    stall_fields(&counters::report(path).ok()?, kind)
+}
+
+fn stall_fields(data: &str, kind: &str) -> Option<(f64, Option<u64>)> {
     let fields = data.lines().find_map(|line| line.strip_prefix(kind))?;
     let value = |key| {
         fields
@@ -100,20 +103,42 @@ pub(super) struct Limits {
     pub io_stalls: stalls::Counters,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Measure {
+    Ceiling,
+    Live,
+    Pool,
+}
+
 impl Limits {
-    fn host() -> Self {
+    fn base(mode: Measure) -> Self {
+        if mode == Measure::Ceiling {
+            return Self::default();
+        }
         let mut limits = Self {
             memory_pressure: pressure(Path::new("/proc/pressure/memory")),
             ..Default::default()
         };
-        limits.observe_io(0, Path::new("/proc/pressure/io"));
+        limits.observe_io(0, Path::new("/proc/pressure/io"), mode);
         limits
     }
 
-    fn observe_io(&mut self, level: usize, path: &Path) {
-        if let Some((avg, total)) = stall(path, "full ") {
+    fn observe_io(&mut self, level: usize, path: &Path, mode: Measure) {
+        if let Ok(data) = counters::report(path)
+            && let Some((avg, full)) = stall_fields(&data, "full ")
+        {
             self.io_pressure = self.io_pressure.max(avg);
+            // Launch decisions fix the worker count. Include partial stalls
+            // in that short window, even while a sibling can make progress.
+            // Live suites use the full-stall counter as before.
+            let total = if mode == Measure::Pool {
+                full.and_then(|all| stall_fields(&data, "some ")?.1.filter(|&any| any >= all))
+            } else {
+                full
+            };
             self.io_stalls.add(level, total);
+        } else if mode == Measure::Pool {
+            self.io_stalls.add(level, None);
         }
     }
 
@@ -123,7 +148,7 @@ impl Limits {
         &mut self,
         mount: &Path,
         relative: &Path,
-        maximum: bool,
+        mode: Measure,
         mut watch: Option<&mut wake::Sample>,
     ) {
         if !clean_path(relative) {
@@ -140,7 +165,7 @@ impl Limits {
                     self.subcore_gap_us = self.subcore_gap_us.max(Some(gap));
                 }
             }
-            if maximum {
+            if mode == Measure::Ceiling {
                 self.tasks = self.tasks.into_iter().chain(tasks).min();
                 self.memory = self.memory.into_iter().chain(ceiling(&path)).min();
                 continue;
@@ -167,44 +192,45 @@ impl Limits {
             self.memory_pressure = self
                 .memory_pressure
                 .max(pressure(&path.join("memory.pressure")));
-            self.observe_io(i + 1, &path.join("io.pressure"));
+            self.observe_io(i + 1, &path.join("io.pressure"), mode);
         }
     }
 
     pub(super) fn current() -> Self {
-        Self::for_process(false, None)
+        Self::for_process(Measure::Live, None)
+    }
+
+    pub(super) fn for_pools() -> Self {
+        Self::for_process(Measure::Pool, None)
     }
 
     pub(super) fn maximum() -> Self {
-        Self::for_process(true, None)
+        Self::for_process(Measure::Ceiling, None)
     }
 
     pub(super) fn admission(sample: &mut wake::Sample) -> Self {
-        Self::for_process(false, Some(sample))
+        Self::for_process(Measure::Live, Some(sample))
     }
 
-    fn for_process(maximum: bool, watch: Option<&mut wake::Sample>) -> Self {
-        let mut limits = Self::base(maximum);
+    fn for_process(mode: Measure, watch: Option<&mut wake::Sample>) -> Self {
+        let mut limits = Self::base(mode);
         if let Some(relative) = current_group() {
-            limits.hierarchy(Path::new(CGROUP_ROOT), &relative, maximum, watch);
+            limits.hierarchy(Path::new(CGROUP_ROOT), &relative, mode, watch);
         }
         limits
     }
 
-    fn base(maximum: bool) -> Self {
-        if maximum {
-            Self::default()
-        } else {
-            Self::host()
-        }
-    }
-
     pub(super) fn worker(maximum: bool) -> Self {
-        let mut limits = Self::base(maximum);
+        let mode = if maximum {
+            Measure::Ceiling
+        } else {
+            Measure::Live
+        };
+        let mut limits = Self::base(mode);
         limits.hierarchy(
             Path::new(SLICE),
             Path::new("agent-worker.service"),
-            maximum,
+            mode,
             None,
         );
         limits
@@ -223,6 +249,33 @@ pub(crate) fn build_cap() -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn pool_uses_any_wait_total_with_the_same_full_pressure_average() {
+        let d = tempfile::tempdir().unwrap();
+        let file = d.path().join("io.pressure");
+        let sample = |mode, partial: &str| {
+            fs::write(&file, format!("{partial}\nfull avg10=6.2 total=120\n")).unwrap();
+            let mut observed = Limits::default();
+            observed.observe_io(0, &file, mode);
+            assert_eq!(observed.io_pressure, 6.2);
+            observed.io_stalls
+        };
+        let row = "some avg10=7.1 total=800";
+        let live = sample(Measure::Live, row);
+        let pool = sample(Measure::Pool, row);
+        assert_eq!(pool.growth(live), Some(680));
+        let unknown = sample(Measure::Pool, "some avg10=7.1");
+        assert_eq!(unknown.growth(live), None);
+        let invalid = sample(Measure::Pool, "some avg10=7.1 total=110");
+        assert_eq!(invalid.growth(invalid), None);
+        let mut incomplete = Limits {
+            io_stalls: pool,
+            ..Limits::default()
+        };
+        incomplete.observe_io(1, &d.path().join("missing"), Measure::Pool);
+        assert_eq!(incomplete.io_stalls.growth(pool), None);
+    }
+
     #[test]
     fn intersect_parent_and_leaf_quotas_without_trusting_path_traversal() {
         let dir = tempfile::tempdir().unwrap();
@@ -250,9 +303,9 @@ mod tests {
         )
         .unwrap();
         let mut observed = Limits::default();
-        observed.hierarchy(base, Path::new("../team/step"), false, None);
+        observed.hierarchy(base, Path::new("../team/step"), Measure::Live, None);
         assert!(observed.memory.is_none());
-        observed.hierarchy(base, Path::new("team/step"), false, None);
+        observed.hierarchy(base, Path::new("team/step"), Measure::Live, None);
         assert_eq!(
             (observed.millicores, observed.memory, observed.tasks),
             (Some(900), Some(90), Some(2))
@@ -261,7 +314,7 @@ mod tests {
         assert!(quota("2 0").is_none());
         fs::write(base.join("team/memory.high"), "250").unwrap();
         let mut maximum = Limits::default();
-        maximum.hierarchy(base, Path::new("team/step"), true, None);
+        maximum.hierarchy(base, Path::new("team/step"), Measure::Ceiling, None);
         assert_eq!(
             (maximum.millicores, maximum.memory, maximum.tasks),
             (Some(900), Some(250), Some(10))
@@ -275,7 +328,7 @@ mod tests {
         fs::create_dir(&leaf).unwrap();
         let read = || {
             let mut limits = Limits::default();
-            limits.hierarchy(base, Path::new("worker"), false, None);
+            limits.hierarchy(base, Path::new("worker"), Measure::Live, None);
             (limits.millicores, limits.subcore_gap_us)
         };
         fs::write(leaf.join("cpu.max"), "2500 10000").unwrap();

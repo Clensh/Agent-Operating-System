@@ -130,7 +130,7 @@ mod tests {
         fs::write(base.join("memory.current"), format!("{}\n", 30 * MIB)).unwrap();
         let mut sample = Sample::default();
         let mut limits = super::super::Limits::default();
-        limits.hierarchy(base, group, false, Some(&mut sample));
+        limits.hierarchy(base, group, super::super::Measure::Live, Some(&mut sample));
         assert_eq!((limits.tasks, limits.memory), (Some(4), Some(10 * MIB)));
         fs::write(leaf.join("pids.current"), "4\n").unwrap();
         fs::write(base.join("memory.current"), format!("{}\n", 10 * MIB)).unwrap();
@@ -162,7 +162,12 @@ mod tests {
         fs::write(&memory, format!("{}\n", 30 * MIB)).unwrap();
         fs::write(&pids, "41\n").unwrap();
         let mut sample = Sample::default();
-        super::super::Limits::default().hierarchy(base, group, false, Some(&mut sample));
+        super::super::Limits::default().hierarchy(
+            base,
+            group,
+            super::super::Measure::Live,
+            Some(&mut sample),
+        );
         let probes = sample.probes();
         let changes = || probes.iter().flatten().filter(|p| p.changed()).count();
         assert!(probes.iter().all(Option::is_some));

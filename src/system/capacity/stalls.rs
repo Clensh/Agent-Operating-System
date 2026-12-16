@@ -21,13 +21,8 @@ impl Counters {
         }
     }
 
-    fn max_lanes(self, old: Self, elapsed: Duration) -> Option<usize> {
-        if self.unknown
-            || old.unknown
-            || self.scopes == 0
-            || self.scopes != old.scopes
-            || elapsed < IoWindow::MIN_SAMPLE
-        {
+    pub(super) fn growth(self, old: Self) -> Option<u64> {
+        if self.unknown || old.unknown || self.scopes == 0 || self.scopes != old.scopes {
             return None;
         }
         // The same disk wait can appear in the child, slice and host. Use
@@ -36,7 +31,14 @@ impl Counters {
         for (now, before) in self.micros.iter().zip(old.micros) {
             worst = worst.max(now.checked_sub(before)?);
         }
-        let scaled = u128::from(worst) * 100;
+        Some(worst)
+    }
+
+    fn max_lanes(self, old: Self, elapsed: Duration) -> Option<usize> {
+        if elapsed < IoWindow::MIN_SAMPLE {
+            return None;
+        }
+        let scaled = u128::from(self.growth(old)?) * 100;
         let us = elapsed.as_micros();
         if scaled <= us * 2 {
             Some(64)
@@ -64,9 +66,8 @@ impl IoWindow {
     }
 }
 
-// A worker pool fixes its width until the command exits. Require a longer
-// sample than a live suite, no new full IO stalls anywhere and no increase
-// in the rolling average. Never sample by delaying a launch.
+// A worker pool fixes its width until the command exits. Observe the
+// existing gap between scheduling decisions without delaying a launch.
 #[derive(Default)]
 pub(crate) struct QuietIo(Option<(Instant, Counters, f64)>);
 
@@ -83,10 +84,22 @@ impl QuietIo {
         self.0
             .replace((now, c, io))
             .is_some_and(|(then, prev, avg)| {
-                now.saturating_duration_since(then) >= Duration::from_millis(100)
-                    && io <= avg
-                    && c.scopes == prev.scopes
-                    && c.micros == prev.micros
+                let elapsed = now.saturating_duration_since(then);
+                if elapsed < Duration::from_millis(100) || c.micros[1] != prev.micros[1] {
+                    return false;
+                }
+                let Some(worst) = c.growth(prev) else {
+                    return false;
+                };
+                // PSI averages can update after the reported waits ended.
+                // With a quarter second of direct evidence, tolerate up to
+                // 5 ms (at most 2%) elsewhere. The job itself must stay idle
+                // on disk, including partial waits, for the entire window.
+                if elapsed >= Duration::from_millis(250) {
+                    worst <= 5_000
+                } else {
+                    io <= avg && worst == 0
+                }
             })
     }
 }
@@ -95,7 +108,7 @@ impl QuietIo {
 mod tests {
     use super::*;
     #[test]
-    fn only_a_complete_flat_counter_window_can_fix_the_launch_width() {
+    fn a_short_window_requires_complete_flat_counters() {
         use super::super::Limits;
         let mut sample = Limits {
             io_pressure: 8.,
@@ -142,7 +155,7 @@ mod tests {
         ] {
             let mut changed = sample;
             changed.io_stalls.add(level, value);
-            assert!(!allows(changed, 500));
+            assert!(!allows(changed, 200));
         }
         for level in [0, 2, 16] {
             let mut incomplete = Limits {
@@ -155,6 +168,42 @@ mod tests {
             assert!(!probe.observe(&incomplete, now));
             assert!(!probe.observe(&incomplete, now + Duration::from_secs(2)));
         }
+    }
+
+    #[test]
+    fn distinguish_lagging_averages_and_brief_system_io_from_waits_in_the_job() {
+        use super::super::Limits;
+        let mut sample = Limits {
+            io_pressure: 8.87,
+            ..Limits::default()
+        };
+        for level in 0..=2 {
+            sample.io_stalls.add(level, Some(1000));
+        }
+        let now = Instant::now();
+        let allows = |ms, avg, host, job, parent| {
+            let mut probe = QuietIo::default();
+            assert!(!probe.observe(&sample, now));
+            let mut current = Limits {
+                io_pressure: avg,
+                ..sample
+            };
+            for (level, total) in [host, job, parent].into_iter().enumerate() {
+                current.io_stalls.add(level, Some(total));
+            }
+            probe.observe(&current, now + Duration::from_millis(ms))
+        };
+        // A rolling average advanced on a different tick with no new
+        // waits. A separate sample saw 31 us on the host over 473 ms.
+        assert!(allows(258, 9.29, 1000, 1000, 1000));
+        assert!(allows(473, 8.96, 1031, 1000, 1000));
+        assert!(allows(250, 8.87, 6000, 1000, 6000));
+        assert!(!allows(249, 8.87, 1001, 1000, 1000));
+        assert!(!allows(500, 8.87, 6001, 1000, 1000));
+        assert!(!allows(500, 8.87, 1000, 1001, 1000));
+        assert!(!allows(500, 8.87, 1000, 1000, 6001));
+        assert!(!allows(500, 8.87, 1000, 1000, 999));
+        assert!(!allows(500, 10.01, 1000, 1000, 1000));
     }
 
     #[test]

@@ -45,7 +45,13 @@ Place this object in `worker_pool`. Set `memory_mib` to cover the parent and the
 
 The scheduler checks actual room again as steps complete. A stall during setup can limit the first command. Once a later sample is clear, another pool can use the available slots. It keeps both the original resource envelope and the current limits. A command that has already started keeps its worker count.
 
-A cold build can leave the ten-second I/O average high even after the disk is idle. On Linux, a single pending worker pool can start up to four workers while this average is above 5% and at most 10%. The scheduler needs two samples at least 100 ms apart with a flat or falling average, no new full I/O stalls at the host or any observed cgroup, and memory pressure at or below 2%. Missing host or process counters, another active command or a changing set of counters prevent this recovery. The scheduler uses samples it already takes between commands. It never waits for this check, expands other steps with it or carries it into the next launch. All normal CPU, memory, process and command reservations still apply. Look for `worker_pool.io_recovered` when the check allowed more than one worker.
+A cold build can leave the ten-second I/O average high even after the disk is idle. On Linux, a single pending worker pool can start up to four workers while this average is above 5% and at most 10%. The scheduler checks the cumulative [Linux pressure stall counters](https://docs.kernel.org/accounting/psi.html) in two existing samples. It uses the “some” counter so a partial wait still counts while another process runs.
+
+- The samples must be at least 100 ms apart with no new I/O waits in the job’s cgroup. Memory pressure must stay at or below 2% at both readings.
+- For a gap under 250 ms, the ten-second average must be flat or falling. The host and ancestors must show zero new I/O waits.
+- With at least 250 ms of direct evidence, the average can rise within the same band. A host or ancestor may record at most 5 ms of waits over the entire interval, at most 2% of the shortest qualifying gap. The job still has to record zero.
+
+Missing or reset counters, another active command or a changing set of counters prevent this recovery. The scheduler never delays a launch to obtain a sample and never carries this decision into the next launch. All normal CPU, memory, process and command reservations still apply. Look for `worker_pool.io_recovered` when the check allowed more than one worker.
 
 The plan maps each constrained step to one reason in `worker_limits`. A completed step records its own `worker_pool.limited_by`. Both fields are optional. A command meeting its configured or learned maximum may have no entry. Several constraints can apply at once.
 
