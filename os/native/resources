@@ -31,7 +31,7 @@ LIMITS
 done
 cat >/etc/agent-os/resources <<LIMITS
 CARGO_BUILD_JOBS=$jobs
-npm_config_jobs=$jobs
+npm_package_config_node_gyp_jobs=$jobs
 CARGO_INCREMENTAL=0
 LIMITS
 echo "Agent budget ${max} MiB, $jobs build slots"

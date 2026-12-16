@@ -83,8 +83,7 @@ pub(crate) fn plan(
             let mut cmd = Command::new("npm");
             cmd.args(["--offline", "test"])
                 .env("CI", "true")
-                .env("npm_config_update_notifier", "false")
-                .env("npm_config_jobs", &slots);
+                .env("npm_config_update_notifier", "false");
             vec![cmd]
         }
         Task::TestNode => vec![check(&[

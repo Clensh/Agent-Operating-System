@@ -5,6 +5,25 @@ use serde_json::json;
 use std::{fs, path::Path};
 
 #[test]
+fn suite_caps_nested_compute_pools_for_each_command() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    // Discovery and test execution each pass through a different launcher.
+    let proof = r#"test "$AOS_THREADS:$OMP_NUM_THREADS:$MKL_NUM_THREADS:$OPENBLAS_NUM_THREADS:$BLIS_NUM_THREADS:$NUMEXPR_NUM_THREADS:$POLARS_MAX_THREADS" = 1:1:1:1:1:1:1"#;
+    let group = json!([{"id":"vectors","argv":["sh","-ec",proof]}]);
+    fs::write(root.join("cases"), group.to_string()).unwrap();
+    write(
+        root,
+        json!({"version":1,"steps":[{
+            "id":"numeric","memory_mib":64,"threads":1,
+            "suite":{"case_memory_mib":32,"discover":["sh","-ec",format!("{proof} && cat cases")]}
+        }]}),
+    );
+    let run = invoke(root, &["run", "--fresh"], true);
+    assert_eq!(run["steps"][0]["suite"]["passed"], 1);
+}
+
+#[test]
 fn discovered_costs_are_checked_before_starting_any_group() {
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path();

@@ -1,5 +1,6 @@
 //! Validate all reservations before starting a command. Share a resource
 //! model between preview and execution, without pretending a hint is a limit.
+mod environment;
 mod threads;
 use super::{Plan, Step};
 use crate::system::Budget;
@@ -61,25 +62,7 @@ impl Step {
     }
 
     pub(super) fn thread_env(cmd: &mut Command, n: usize) {
-        // CLI flags and project configuration may take precedence. Keep
-        // explicitly smaller numeric limits from the user's environment.
-        for key in [
-            "CARGO_BUILD_JOBS",
-            "RUST_TEST_THREADS",
-            "GOMAXPROCS",
-            "RAYON_NUM_THREADS",
-            "CMAKE_BUILD_PARALLEL_LEVEL",
-            "OMP_NUM_THREADS",
-            "DOTNET_PROCESSOR_COUNT",
-            "npm_config_jobs",
-        ] {
-            let value = std::env::var(key)
-                .ok()
-                .and_then(|v| v.parse::<usize>().ok())
-                .filter(|&v| v > 0)
-                .map_or(n, |v| v.min(n));
-            cmd.env(key, value.to_string());
-        }
+        environment::configure(cmd, n);
     }
 }
 
