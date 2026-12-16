@@ -2,6 +2,10 @@
 
 Agent OS runs on Ubuntu 24.04 LTS. The useful comparison is how quickly a specific job finishes on the same machine. Agent OS can schedule independent work, shorten a dependency chain's idle time, share file reads and move a build into review time. It cannot change a provider's response time or the CPU's peak throughput.
 
+## Agent OS 0.9.15 time inside tests
+
+On two CPUs, a job with 84 JavaScript, TypeScript and Python tests took **345 ms**, down from 4,471 ms, with eight byte checks per test. With one check it took 315 ms, down from 880 ms. The Node tests used the optional preload. Python used explicit SDK calls. Across four conditions, 235 of 336 test medians at least halved and 32 at least doubled, mostly on tiny inputs. See [the timings, optimized alternatives and 17-language output checks](benchmarks/0.9.15.md).
+
 ## Agent OS 0.9.14 CI under resource limits
 
 On the two-vCPU VPS, a mixed job with 629 passes and five skips took **1.84 seconds** at the median, down from 2.23. At 1½ CPUs, every paired job finished sooner but the median CPU cost rose 19%. Across 381 individually timed tests, only 53 had a lower median at that cap. Separately, a small job blocked on process slots finished **38 ms** after the slots became available, down from 372 ms. See [CPU limits, queue recovery and per-test measurements](benchmarks/0.9.14.md).
