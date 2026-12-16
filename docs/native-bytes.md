@@ -204,6 +204,34 @@ int count_and_last(const void *data, size_t n, uint64_t out[2]) {
 
 The native implementation can use a zero count to rule out related searches over the same bytes. It discards these deductions after each chunk. It never keeps the input or the results for another call.
 
+### Mix numeric, range and set checks
+
+For Node, TypeScript or Python, pass all the operations to one `batch`. A mixed list can now cross the native boundary in a single call. The adapter returns a fresh result in request order each time, including on an empty input. Older libraries can still run the checks separately.
+
+For bindings that call C, inspect `byte_program` in `aos ci sdk`. If present, `aos_check_many_v1` accepts one to 32 consecutive records of 33 bytes each.
+
+| Check | First byte | Next 32 bytes |
+| --- | --- | --- |
+| Numeric or range | Opcode from the header | Unsigned 32-bit argument, least significant byte first, followed by 28 zero bytes |
+| Set | `AOS_BYTE_SET_FLAG` combined with the opcode using bitwise OR | Membership bitmap as above |
+
+Pass a separate, aligned array of `uint64_t` results. The function validates every record before writing. Reject a return value different from the requested count. Each input must remain valid and unchanged for the duration of the call.
+
+This example returns the byte sum, the number of tabs or line feeds and the position of the first non-ASCII byte. On `{9, 10, 65, 255}` it returns `{339, 2, 4}`.
+
+```c
+#include "aos_bytes.h"
+
+int inspect_bytes(const void *data, size_t n, uint64_t out[3]) {
+    uint8_t ops[3][AOS_BYTE_SET_RECORD_SIZE] = {
+        {AOS_SUM},
+        {AOS_BYTE_SET_FLAG | AOS_COUNT, 0, 6},
+        {AOS_FIRST_OUT, 127}
+    };
+    return aos_check_many_v1(data, n, &ops[0][0], 3, out) == 3;
+}
+```
+
 ### Compile the list once
 
 In a step with `native_bytes` enabled, a Node or TypeScript test can load the [explicit API](../os/runtime/ci/aos_bytes.cjs). The module itself leaves prototypes alone. `aos ci sdk` reports the declaration file in `byte_typescript` when it is available. For an ES module, obtain `require` with `createRequire(import.meta.url)` from `node:module`. Outside Agent OS, point `AOS_BYTES_SDK` at the directory printed by `aos ci sdk --include`.
@@ -263,6 +291,12 @@ For mixed masks, AVX2 can test each 8 KiB block for high bytes and share that de
 The WebAssembly fallback copies each block once when a batch includes a sum, XOR or count. It keeps searches separate when all the operations could finish near either end. Short buffers take a simpler path. Every invocation reads the current contents of the view.
 
 If a single check usually finds the first byte, use the direct call. A batch that requests a sum must still read the entire input.
+
+The [run detector](../src/command/bytes/runs.rs) looks for a short repeating pattern when a batch already needs multiple full scans. A sample only identifies a candidate. The code checks **every byte** of a proposed run, then combines counts and first and last positions in a [small table](../src/command/bytes/tally.rs). Varying headers, separators, changed bytes and partial endings still contribute. The table covers one part of one call. It never lets a later test reuse an earlier answer.
+
+This helps with padded exports, generated rows and repeated fixtures. Random data can pay for an unsuccessful probe. A one-off search for a nearby delimiter can finish before building any table would help. Measure the actual mixture of inputs, including changed bytes. For exact equality use the comparison API.
+
+On Arm builds with NEON, sums and byte counts use independent counters. A range search can exclude a whole 128-byte block by checking the smallest distance from its lower bound. If a match is possible, the original direction and exact position still apply. The packaged Linux SDK targets x86-64.
 
 ## Any language over a pipe
 

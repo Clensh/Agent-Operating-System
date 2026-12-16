@@ -153,12 +153,18 @@ fn locate_the_exact_installed_test_sdk_from_any_workspace() {
     let single = serde_json::from_str::<Value>(&run(&[], true)).unwrap();
     assert_eq!(single["byte_set"]["symbol"], "aos_classify_bytes_v1");
     assert!(single["byte_set"].get("batch_symbol").is_none());
+    assert!(single.get("byte_program").is_none());
     let ts_batch = sdk.join("aos_bytes.d.cts");
     assert!(batch.get("byte_typescript").is_none());
     fs::write(&ts_batch, "example").unwrap();
     fs::write(&header, include_bytes!("../../os/runtime/ci/aos_bytes.h")).unwrap();
     let sets = serde_json::from_str::<Value>(&run(&[], true)).unwrap();
     assert_eq!(sets["byte_typescript"], json!(ts_batch));
+    assert_eq!(
+        sets["byte_program"],
+        json!({"abi":1,"symbol":"aos_check_many_v1","record_bytes":33,
+          "set_flag":128,"argument":"u32_le","max_operations":32})
+    );
     fs::remove_file(&ts_batch).unwrap();
     symlink(&object, &ts_batch).unwrap();
     let alias = serde_json::from_str::<Value>(&run(&[], true)).unwrap();

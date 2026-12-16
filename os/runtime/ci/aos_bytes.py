@@ -24,10 +24,11 @@ def _load():
         classify = lib.aos_classify_bytes_v1
         classify.argtypes = [c.c_char_p, c.c_size_t, c.c_uint32, c.c_char_p]
         classify.restype = c.c_uint64
-    if hasattr(lib, "aos_classify_many_v1"):
-        sets = lib.aos_classify_many_v1
-        sets.argtypes = [c.c_char_p, c.c_size_t, c.c_char_p, c.c_size_t, c.POINTER(c.c_uint64)]
-        sets.restype = c.c_uint32
+    for symbol in ("aos_classify_many_v1", "aos_check_many_v1"):
+        packed = getattr(lib, symbol, None)
+        if packed is not None:
+            packed.argtypes = [c.c_char_p, c.c_size_t, c.c_char_p, c.c_size_t, c.POINTER(c.c_uint64)]
+            packed.restype = c.c_uint32
     if hasattr(lib, "aos_reduce_many_v1"):
         many = lib.aos_reduce_many_v1
         many.argtypes = [c.c_char_p, c.c_size_t, c.POINTER(c.c_uint32), c.c_size_t, c.POINTER(c.c_uint64)]
@@ -195,25 +196,31 @@ def _ordinary(data, op, arg):
     return functools.reduce(_OPERATORS[op], data, 255 if op == 3 else 0)
 
 
-def _batch_call(lib, ops, *, sets=False):
-    method = "aos_classify_many_v1" if sets else "aos_reduce_many_v1"
+def _batch_call(lib, ops, method):
     call = getattr(lib, method, None)
     if not ops or call is None:
         return None
     import ctypes as c
+    from struct import Struct
 
     n = len(ops)
-    if sets:
+    if method == "aos_check_many_v1":
+        codes = b"".join(bytes([code]) + arg.to_bytes(32, "little") if type(arg) is int
+                         else bytes([code | 128]) + arg for code, arg in ops)
+    elif method == "aos_classify_many_v1":
         codes = b"".join(bytes([code]) + mask for code, mask in ops)
     else:
         codes = (c.c_uint32 * (2 * n))(*(x for pair in ops for x in pair))
     output = c.c_uint64 * n
 
+    # Read all native-endian u64 results together. Each call owns its output.
+    unpack = Struct(f"={n}Q").unpack
+
     def execute(data):
         result = output()
         if call(data, len(data), codes, n, result) != n:
             raise RuntimeError("native batch rejected")
-        return result
+        return unpack(result)
 
     return execute
 
@@ -243,9 +250,10 @@ def batch(spec):
     simple = tuple(type(arg) is int for _, arg in ops)
     plain = tuple(op for op, flag in zip(ops, simple) if flag)
     masks = tuple(op for op, flag in zip(ops, simple) if not flag)
-    ordinary = _batch_call(lib, plain)
-    grouped = _batch_call(lib, masks, sets=True) if len(masks) > 1 else None
-    if classify is None and grouped is None:
+    mixed = _batch_call(lib, ops, "aos_check_many_v1") if plain and masks else None
+    ordinary = None if mixed else _batch_call(lib, plain, "aos_reduce_many_v1")
+    grouped = _batch_call(lib, masks, "aos_classify_many_v1") if not mixed and len(masks) > 1 else None
+    if not mixed and classify is None and grouped is None:
         masks = tuple((code, _table(mask)) for code, mask in masks)
 
     single = len(masks) == 1 and not plain
@@ -260,6 +268,8 @@ def batch(spec):
             raise TypeError("expected immutable bytes")
         if len(data) > 0xFFFFFFFF:
             raise ValueError("too many input bytes")
+        if mixed:
+            return mixed(data)
         if single:
             # Avoid the FFI call on a small input or an immediate search hit.
             if len(data) <= 384:
@@ -272,7 +282,7 @@ def batch(spec):
                     return (start + hit + 1,)
             return (_members(data, code, mask, classify),)
         if not plain and grouped:
-            return tuple(grouped(data))
+            return grouped(data)
         values = ordinary(data) if ordinary else (_ordinary(data, *op) for op in plain)
         if not masks:
             return tuple(values)

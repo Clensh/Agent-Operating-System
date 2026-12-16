@@ -184,6 +184,11 @@ pub(super) fn show(options: &[String]) -> Result<()> {
                     sets["record_bytes"] = json!(33);
                     sets["max_operations"] = json!(crate::command::MAX_BYTE_CHECKS);
                 }
+                if api.contains("aos_check_many_v1(") {
+                    info["byte_program"] = json!({"abi":1,"symbol":"aos_check_many_v1",
+                        "record_bytes":33,"set_flag":128,"argument":"u32_le",
+                        "max_operations":crate::command::MAX_BYTE_CHECKS});
+                }
             }
             let batch = sdk.join("aos_bytes.cjs");
             if regular(&batch) && regular(&sdk.join("byte-kernel.cjs")) {

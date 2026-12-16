@@ -41,6 +41,8 @@ Positions start at 1. No match returns 0. Prefix each frame with its 4-byte
 big-endian size. These results cannot establish equality. For byte-heavy tests
 opt in per step with native_bytes. This sets AOS_BYTES_SDK and preloads an
 adapter for direct Node runs. Use only on stable buffers without instrumentation.
+For mixed checks see byte_program in aos ci sdk. Use batch in the Node or
+Python SDK, or call aos_check_many_v1 with up to 32 operations from a C client.
 Suite cases can set expect_bytes with length, ops and equals to check properties
 of stdout during execution. Use expect_stdout for exact fixture comparisons.
 aos ci assert-json COUNT MAX_MIB [--sequence]  Check COUNT serialized responses on stdin

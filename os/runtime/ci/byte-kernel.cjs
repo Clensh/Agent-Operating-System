@@ -21,6 +21,7 @@ const put = Function.prototype.call.bind(WeakMap.prototype.set)
 const octet = Function.prototype.call.bind(String.prototype.charCodeAt)
 const masks = new WeakMap()
 const Bytes = Uint8Array
+const copy = proto.set
 
 function argument(op) {
     if (typeof op.arg !== 'string') return op.arg
@@ -33,6 +34,22 @@ function argument(op) {
     return mask
 }
 
+function packOperations(ops) {
+    const count = ops.length
+    const packed = new Bytes(count * 33)
+    for (let i = 0; i < count; i++) {
+        const {code, arg} = ops[i]
+        if (typeof arg === 'number') {
+            packed[33 * i] = code
+            for (let j = 0; j < 4; j++) packed[33 * i + 1 + j] = arg >>> (8 * j)
+        } else {
+            packed[33 * i] = code | 128
+            apply(copy, packed, [arg, 33 * i + 1])
+        }
+    }
+    return packed
+}
+
 let many, sets, together
 let backend = 'none'
 function kernel(View, proto) {
@@ -43,6 +60,26 @@ function kernel(View, proto) {
                 backend = 'node-api'
                 many = native.many
                 sets = native.sets
+                const Result = Float64Array
+                const clear = Result.prototype.fill
+                const mixed = native.mixed
+                if (typeof mixed === 'function') {
+                    together = function prepare(ops) {
+                        const packed = packOperations(ops)
+                        // One private, fixed-length destination per plan. A
+                        // successful call overwrites every slot before copying.
+                        const array = new Result(ops.length)
+                        return function check(self) {
+                            const values = mixed(self, packed, array)
+                            if (values === undefined) throw new Error('Native batch rejected')
+                            try {
+                                return new Result(values)
+                            } finally {
+                                apply(clear, array, [0])
+                            }
+                        }
+                    }
+                }
                 return (self, _n, op, _buffer, code) => native(self, code, argument(op))
             }
         } catch { /* Optional on runtimes without Node-API support. */ }
@@ -62,18 +99,10 @@ function kernel(View, proto) {
         const program = new View(memory.buffer, request_start(), 33 * 32)
         const result = output_start()
         together = function prepare(ops) {
+            // Search-only lists can finish early without staging a full input.
+            if (!ops.some(op => op.code === 4 || op.code < 2)) return
             const count = ops.length
-            const packed = new View(count * 33)
-            for (let i = 0; i < count; i++) {
-                const {code, arg} = ops[i]
-                if (typeof arg === 'number') {
-                    packed[33 * i] = code
-                    for (let j = 0; j < 4; j++) packed[33 * i + 1 + j] = arg >>> (8 * j)
-                } else {
-                    packed[33 * i] = code | 128
-                    apply(set, packed, [arg, 33 * i + 1])
-                }
-            }
+            const packed = packOperations(ops)
             const values = new Results(memory.buffer, result, count)
             return function check(self, n, buffer) {
                 const out = new Results(count)

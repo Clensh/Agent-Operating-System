@@ -11,6 +11,8 @@ export AOS_BYTES_SDK
 
 Use only the SDK from the trusted release. Keep the memory initialized, private and unchanged for the duration of a call. The [C header](../os/runtime/ci/aos_bytes.h) defines all eleven operations and the error value. Where a binding needs a number, 4 selects count and 0 is the target byte. Operation 17 finds the first byte outside the inclusive interval. Its argument is `(lo << 8) | hi`, which is 127 for the range 0 through 127. The examples check a known value, so they also fail on an error return. When using computed results, reject `UINT64_MAX` or its signed representation, −1, before comparing.
 
+For several properties of the same input, a binding can use [one mixed call](native-bytes.md#mix-numeric-range-and-set-checks). Look up `byte_program` in `aos ci sdk` and keep the individual calls as a fallback. Without an FFI, send the same list to [`aos ci reduce`](native-bytes.md#any-language-over-a-pipe) or have the runner [check stdout directly](test-execution.md#check-properties-of-a-binary-stream).
+
 Save each example under the indicated name in an empty working directory. For [Node, TypeScript, Python, C or any language using standard streams](native-bytes.md), start with the main guide.
 
 ## C++

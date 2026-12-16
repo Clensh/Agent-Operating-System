@@ -30,18 +30,21 @@ static napi_value reduce(napi_env env, napi_callback_info info) {
     return output;
 }
 
-static napi_value batch(napi_env env, napi_callback_info info, bool sets) {
-    napi_value args[3], storage, output;
-    size_t argc = 3, size, len;
+enum layout { NUMBERS, MASKS, MIXED };
+
+static napi_value batch(napi_env env, napi_callback_info info, enum layout kind) {
+    napi_value args[4], storage, output;
+    size_t argc = 4, size, len;
     void *data;
     union {
         uint32_t pairs[2 * AOS_MAX_BYTE_CHECKS];
         uint8_t masks[AOS_BYTE_SET_RECORD_SIZE * AOS_MAX_BYTE_CHECKS];
     } ops;
     uint64_t values[AOS_MAX_BYTE_CHECKS];
+    const bool sets = kind != NUMBERS;
     const size_t width = sets ? AOS_BYTE_SET_RECORD_SIZE : 2;
     const napi_typedarray_type type = sets ? napi_uint8_array : napi_uint32_array;
-    if (napi_get_cb_info(env, info, &argc, args, NULL, NULL) != napi_ok || argc != 2 ||
+    if (napi_get_cb_info(env, info, &argc, args, NULL, NULL) != napi_ok || argc != (kind == MIXED ? 3U : 2U) ||
         !view(env, args[1], type, width * AOS_MAX_BYTE_CHECKS, &data, &size) ||
         !size || size % width)
         return NULL;
@@ -51,28 +54,40 @@ static napi_value batch(napi_env env, napi_callback_info info, bool sets) {
     else memcpy(ops.pairs, data, size * sizeof(*ops.pairs));
     size_t count = size / width;
     if (!view(env, args[0], napi_uint8_array, UINT32_MAX, &data, &len)) return NULL;
-    size_t written = sets ? aos_classify_many_v1(data, len, ops.masks, count, values)
-                          : aos_reduce_many_v1(data, len, ops.pairs, count, values);
+    uint32_t written;
+    if (kind == MIXED) written = aos_check_many_v1(data, len, ops.masks, count, values);
+    else if (sets) written = aos_classify_many_v1(data, len, ops.masks, count, values);
+    else written = aos_reduce_many_v1(data, len, ops.pairs, count, values);
     if (written != count) return NULL;
 
-    if (napi_create_arraybuffer(env, count * sizeof(double), &data, &storage) != napi_ok)
+    if (kind == MIXED) {
+        // All reads are complete. Validate the entire destination before
+        // writing, including for direct users of this private entry point.
+        if (!view(env, args[2], napi_float64_array, count, &data, &len) || len != count)
+            return NULL;
+    } else if (napi_create_arraybuffer(env, count * sizeof(double), &data, &storage) != napi_ok)
         return NULL;
     for (size_t i = 0; i < count; ++i) {
         // Even the largest sum fits in 40 bits and is exact in binary64.
         double v = (double)values[i];
         memcpy((unsigned char *)data + i * sizeof(v), &v, sizeof(v));
     }
+    if (kind == MIXED) return args[2];
     if (napi_create_typedarray(env, napi_float64_array, count, storage, 0, &output) != napi_ok)
         return NULL;
     return output;
 }
 
 static napi_value many(napi_env env, napi_callback_info info) {
-    return batch(env, info, false);
+    return batch(env, info, NUMBERS);
 }
 
 static napi_value sets(napi_env env, napi_callback_info info) {
-    return batch(env, info, true);
+    return batch(env, info, MASKS);
+}
+
+static napi_value mixed(napi_env env, napi_callback_info info) {
+    return batch(env, info, MIXED);
 }
 
 NAPI_MODULE_INIT() {
@@ -81,9 +96,10 @@ NAPI_MODULE_INIT() {
     napi_property_descriptor methods[] = {
         {.utf8name = "many", .method = many},
         {.utf8name = "sets", .method = sets},
+        {.utf8name = "mixed", .method = mixed},
     };
     if (napi_create_function(env, "reduce", NAPI_AUTO_LENGTH, reduce, NULL, &fn) != napi_ok ||
-        napi_define_properties(env, fn, 2, methods) != napi_ok)
+        napi_define_properties(env, fn, sizeof(methods) / sizeof(*methods), methods) != napi_ok)
         return NULL;
     return fn;
 }

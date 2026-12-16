@@ -318,18 +318,44 @@ test('compiled checks stay ordered across calls and reject unstable or malformed
         new Uint8Array(new ArrayBuffer(16, {maxByteLength: 32})), new Uint32Array(2),
         new Proxy(bytes, {}), null, []]) assert.throws(() => run(invalid), TypeError)
     if (backend !== 'node-api') return
-    const {many, sets} = require(join(process.env.AOS_BYTES_SDK, 'bytes.node'))
+    const {many, sets, mixed} = require(join(process.env.AOS_BYTES_SDK, 'bytes.node'))
     const selector = new Uint8Array(33 * 2)
     selector[0] = 4
     selector[1] = 1
     selector[33] = 18
     selector[34] = 1
     assert.deepEqual([...sets(bytes, selector)], [1, bytes.lastIndexOf(0) + 1])
+    const program = selector.slice()
+    program[0] |= 128
+    program.fill(0, 33)
+    assert.equal(mixed(bytes, program), undefined)
+    const combined = mixed(bytes, program, new Float64Array(2))
+    assert.deepEqual([...combined], [1, total])
+    const buf = new Float64Array(4).fill(-1)
+    const dest = buf.subarray(1, 3)
+    assert.equal(mixed(bytes, program, dest), dest)
+    assert.deepEqual([...buf], [-1, 1, total, -1])
+    for (const bad of [buf, new Float64Array(1), new Int32Array(2), new Proxy(dest, {}),
+        new Float64Array(new SharedArrayBuffer(16)), null, {}]) {
+        assert.equal(mixed(bytes, program, bad), undefined)
+    }
+    const gone = new Float64Array(2)
+    structuredClone(gone.buffer, {transfer: [gone.buffer]})
+    assert.equal(mixed(bytes, program, gone), undefined)
+    assert.equal(mixed(bytes, program, dest, 0), undefined)
+    dest.fill(-1)
+    program[65] = 1
+    assert.equal(mixed(bytes, program, dest), undefined)
+    assert.deepEqual([...buf], [-1, -1, -1, -1])
+    assert.deepEqual([...combined], [1, total])
+    assert.equal(mixed(detached, selector, dest), undefined)
+    assert.equal(mixed(bytes, selector, null), undefined)
     selector[33] = 0
     for (const bad of [null, selector, detached, new Uint8Array(), new Uint8Array(32),
         new Uint8Array(33 * 33), new Uint8Array(new SharedArrayBuffer(33)),
         new Uint32Array(33), new Proxy(selector, {})]) {
         assert.equal(sets(bytes, bad), undefined)
+        assert.equal(mixed(bytes, bad, dest), undefined)
     }
     const codes = new Uint32Array([0, 0, 4, 0])
     assert.deepEqual([...many(bytes, codes)], [total, 1])

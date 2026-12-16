@@ -103,6 +103,11 @@ if sdk.is_dir():
             "abi":1,"symbol":"aos_reduce_many_v1","max_operations":32,"node":str(sdk / "aos_bytes.cjs")
         }:
             sys.exit("Incomplete byte batch support")
+        if "aos_check_many_v1" in header and info.get("byte_program") != {
+            "abi":1,"symbol":"aos_check_many_v1","record_bytes":33,
+            "set_flag":128,"argument":"u32_le","max_operations":32
+        }:
+            sys.exit("Incomplete mixed byte checks")
         if "aos_classify_bytes_v1" in header:
             expected_sets = {
                 "abi":1,"symbol":"aos_classify_bytes_v1","mask_bytes":32,"count":4,

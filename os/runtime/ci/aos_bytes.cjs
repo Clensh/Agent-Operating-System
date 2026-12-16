@@ -59,15 +59,14 @@ function batch(spec) {
     const names = spec.split(',', 33)
     if (names.length > 32) throw new TypeError('At most 32 operations per buffer')
     const ops = names.map(decode)
-    const combined = together && ops.length > 1 && ops.some(op => op.code === 4 || op.code < 2)
-        ? together(ops) : null
-    const ordinary = many ? ops.filter(op => typeof op.arg === 'number') : []
+    const combined = together && ops.length > 1 ? together(ops) : null
+    const ordinary = many && !combined ? ops.filter(op => typeof op.arg === 'number') : []
     const pairs = ordinary.length ? new Uint32Array(2 * ordinary.length) : null
     for (let i = 0; i < ordinary.length; i++) {
         pairs[2 * i] = ordinary[i].code
         pairs[2 * i + 1] = ordinary[i].arg
     }
-    const groups = sets && ops.length - ordinary.length > 1 ?
+    const groups = sets && !combined && ops.length - ordinary.length > 1 ?
         ops.filter(op => typeof op.arg !== 'number') : []
     const packed = groups.length ? new View(33 * groups.length) : null
     for (let i = 0; i < groups.length; i++) {
