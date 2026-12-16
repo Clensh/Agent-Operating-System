@@ -5,6 +5,7 @@ import argparse
 import contextlib
 import http.client
 import json
+import os
 import re
 import socket
 import subprocess
@@ -144,9 +145,13 @@ def report_steps(steps, previous):
             continue
         suite = step.get("suite") or {}
         failed = suite.get("first_failure")
+        workers = step.get("workers")
+        count = ""
+        if type(workers) is int and 1 <= workers <= 64:
+            count = f" · {workers} worker{'s' if workers != 1 else ''}"
         # A first snapshot can already contain a failed group.
         if state == "running" and previous.get(name) != state:
-            print(f"{state:<8} {name}", flush=True)
+            print(f"{state:<8} {name}{count}", flush=True)
             previous[name] = state
         # A long suite can fail while independent siblings are still running.
         # Only print a validated group ID, never a command or log excerpt.
@@ -163,6 +168,12 @@ def report_steps(steps, previous):
         elapsed = f"  {ms} ms" if type(ms) is int and state in ("passed", "failed") else ""
         percent = step.get("overlap_cpu_percent")
         metrics = f" · overlap at {percent}% CPU" if type(percent) is int and 0 <= percent <= 100 else ""
+        metrics += count
+        detail = step.get("test_detail")
+        if isinstance(detail, str) and re.fullmatch(r"[a-z0-9 %·]{1,220}", detail):
+            metrics += " · " + detail
+        elif state == "passed" and type(step.get("reported_tests")) is int:
+            metrics += f" · {step['reported_tests']} tests reported"
         if state in ("passed", "failed") and type(suite.get("execution_ms")) is int:
             metrics = f" · {suite['execution_ms']} ms execution"
             if type(suite.get("reported_tests")) is int:
@@ -324,6 +335,30 @@ def ci(client, grant, args):
     print(f"Passed · {row.get('elapsed_ms', 0)} ms · verified {run.digest[:12]}")
 
 
+class Unreachable(Exception):
+    """The SSH client reported a failed TCP connection before any request."""
+
+
+def grant_for(path, control):
+    try:
+        return subprocess.check_output(
+            SSH + ["-M", "-S", control, "-o", "ControlPersist=20s",
+                   "-o", "ExitOnForwardFailure=yes",
+                   "-L", path + ":/run/agent-os-link/console.sock", "agent-os"],
+            stdin=subprocess.DEVNULL, stderr=subprocess.PIPE, timeout=20,
+            env={**os.environ, "LC_ALL": "C"},
+        ).strip()
+    except subprocess.CalledProcessError as error:
+        # Fail closed on banners, host key or authentication errors, output
+        # from a remote command and diagnostics outside this narrow list.
+        if error.returncode == 255 and not error.output and re.fullmatch(
+            rb"ssh: connect to host \S+ port [0-9]+: (?:Connection refused|Connection timed out|"
+            rb"Operation timed out|Network is unreachable|No route to host)\r?\n?", error.stderr or b""
+        ):
+            raise Unreachable from None
+        raise
+
+
 def connect(args, folder):
     # A per-invocation socket replaces a TCP listener. Grant bytes exist only
     # in memory and the host-key-verified SSH connection.
@@ -333,12 +368,7 @@ def connect(args, folder):
     # regular samples, so a silent connection should time out quickly.
     client = Tunnel(path, timeout=1000 if args.provider == "github" else 30)
     try:
-        grant = subprocess.check_output(
-            SSH + ["-M", "-S", control, "-o", "ControlPersist=20s",
-                   "-o", "ExitOnForwardFailure=yes",
-                   "-L", path + ":/run/agent-os-link/console.sock", "agent-os"],
-            stdin=subprocess.DEVNULL, timeout=20,
-        ).strip()
+        grant = grant_for(path, control)
         if not re.fullmatch(rb"grant\.\d+\.[a-f0-9]{32}\.[a-zA-Z0-9_-]{43}", grant):
             sys.exit("Could not verify the private connection.")
         token = grant.decode("ascii")
@@ -356,28 +386,47 @@ def connect(args, folder):
                                capture_output=True, timeout=5, check=False)
 
 
-TRANSPORT = (OSError, subprocess.SubprocessError, http.client.HTTPException, json.JSONDecodeError)
+TRANSPORT = (OSError, http.client.HTTPException, json.JSONDecodeError)
 
 
 def dispatch(args):
-    for delay in (0, 0.25, 1, 3):
-        if delay:
+    # A refused connection spends no request retry. Keep both budgets finite.
+    retries = iter((0.25, 1, 3))
+    pauses = iter((1, 2, 4, 8, 10, 10, 10, 10, 10, 10))
+    deadline = None
+    try:
+        while True:
+            try:
+                with tempfile.TemporaryDirectory(prefix="aos-", dir="/tmp") as folder:
+                    return connect(args, folder)
+            except Unreachable:
+                if deadline is None:
+                    deadline = time.monotonic() + 80
+                    print("VPS temporarily unreachable. Retrying SSH…", file=sys.stderr, flush=True)
+                delay = next(pauses, None)
+                if delay is None or time.monotonic() + delay >= deadline:
+                    break
+            except subprocess.SubprocessError:
+                if not getattr(args, "run", None):
+                    raise
+                break
+            except TRANSPORT:
+                run = getattr(args, "run", None)
+                if args.provider != "ci" or not run:
+                    raise
+                delay = next(retries, None)
+                if delay is None:
+                    break
+                if delay == 0.25:
+                    print(f"Reconnecting to VPS job {run.id}…", file=sys.stderr, flush=True)
             time.sleep(delay)
-        try:
-            # Each connection uses a different socket and a fresh SSH grant.
-            with tempfile.TemporaryDirectory(prefix="aos-", dir="/tmp") as folder:
-                return connect(args, folder)
-        except KeyboardInterrupt:
-            if getattr(args, "run", None):
-                sys.exit(f"Disconnected. Check this job with agent-os ci --resume {args.run.id}")
-            raise
-        except TRANSPORT:
-            run = getattr(args, "run", None)
-            if args.provider != "ci" or not run:
-                raise
-            if not delay:
-                print(f"Reconnecting to VPS job {run.id}…", file=sys.stderr, flush=True)
-    sys.exit(f"Could not confirm this job. Check Jobs or run agent-os ci --resume {run.id}")
+    except KeyboardInterrupt:
+        if getattr(args, "run", None):
+            sys.exit(f"Disconnected. Check this job with agent-os ci --resume {args.run.id}")
+        raise
+    if getattr(args, "run", None):
+        sys.exit(f"Could not confirm this job. Check Jobs or run agent-os ci --resume {args.run.id}")
+    sys.exit("Could not connect to the VPS. No request was sent.")
 
 
 def main():

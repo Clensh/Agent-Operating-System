@@ -42,6 +42,26 @@ class Tunnel:
         return response
 
 
+class Progress(unittest.TestCase):
+    def test_worker_count_and_file_failures_survive_reconnect_without_duplicate_lines(self):
+        show = ci.__globals__["report_steps"]
+        seen = {}
+        running = {"id": "browser", "state": "running", "workers": 2}
+        detail = "8 passed · 0 failed tests · 1 failed file · 1 skipped · 83% of tracked time in tests"
+        failed = dict(running, state="failed", test_detail=detail, elapsed_ms=1791)
+        unsafe = dict(failed, id="other", workers=0, test_detail="private\npassed   example")
+        stream = io.StringIO()
+        with contextlib.redirect_stdout(stream):
+            for snapshot in (running, running, failed, failed, unsafe):
+                show([snapshot], seen)
+        lines = stream.getvalue().splitlines()
+        self.assertEqual(len(lines), 3)
+        self.assertEqual(lines[0], "running  browser · 2 workers")
+        self.assertIn("2 workers · " + detail, lines[1])
+        self.assertNotIn("private", lines[2])
+        self.assertNotIn("workers", lines[2])
+
+
 class Client(unittest.TestCase):
     def submit(self, replies, error=None, job_status=200):
         http = Tunnel(replies, job_status)
