@@ -186,7 +186,19 @@ fn problem_count(text: &str, one: &str, many: &str) -> Option<u32> {
 }
 
 pub(super) fn parse(stdout: &str) -> Option<Breakdown> {
-    let mut lines = stdout.trim_end().lines().rev();
+    let mut lines = stdout.trim_end().lines().rev().peekable();
+    // With both default and JSON reporters, Vitest 5 can announce the
+    // output file after the terminal summary. Never open that path.
+    if let Some(path) = lines.peek()?.strip_prefix("JSON report written to ") {
+        if !path.starts_with('/') || !path.ends_with(".json") || path.chars().any(char::is_control)
+        {
+            return None;
+        }
+        lines.next();
+        if !lines.next()?.is_empty() {
+            return None;
+        }
+    }
     let time = duration(&mut lines)?;
     let start = field(lines.next()?, "Start at")?;
     let mut clock = start.split(':');
@@ -246,6 +258,32 @@ mod tests {
         ] {
             assert_eq!(count(&summary.replace(old, new)), None, "{new}");
         }
+    }
+
+    #[test]
+    fn a_single_json_notice_may_follow_a_complete_summary() {
+        let summary = " Test Files  2 passed (2)\n Tests  4 passed (4)\n Start at  12:03:04\n Duration  285ms (tests 4%)\n\n";
+        let notice = "JSON report written to /work/QA reports/second.json\n";
+        assert_eq!(count(&format!("{summary}{notice}")), Some(4));
+        for tail in [
+            "JSON report written to \n",
+            "JSON report written to relative.json\n",
+            "JSON report written to /work/test.json 1 error\n",
+            "JSON report written to /work/\ttest.json\n",
+            "JSON report written to /work/test.json\n1 error\n",
+            "Tests 7 failed (7)\n\nJSON report written to /work/test.json\n",
+        ] {
+            assert_eq!(count(&format!("{summary}{tail}")), None, "{tail}");
+        }
+        assert_eq!(count(&format!("{summary}{notice}\n{notice}")), None);
+        assert_eq!(count(&format!("{}\n{notice}", summary.trim_end())), None);
+        assert_eq!(
+            count(&format!(
+                "{}{notice}",
+                summary.replace("2 passed", "2 failed")
+            )),
+            None
+        );
     }
 
     #[test]
