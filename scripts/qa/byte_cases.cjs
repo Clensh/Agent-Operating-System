@@ -41,6 +41,40 @@ test('each reduction sees just the requested slice, including partial blocks', (
     assert.equal(after.bytes - before.bytes, sizes.reduce(add, 0) * cases.length * 2)
 })
 
+test('short searches reuse validated predicates only after the method scans a long input', () => {
+    const data = new Uint8Array(2053).fill(7).subarray(5)
+    const short = data.subarray(0, 272)
+    const needle = () => pixel => pixel === 201 || pixel === 221
+    const before = stats().calls
+    assert.equal(short.findIndex(needle()), -1)
+    data[0] = 201
+    assert.equal(data.findIndex(needle()), 0)
+    assert.equal(short.findIndex(needle()), 0)
+    assert.equal(stats().calls, before + 1)
+
+    data[0] = 7
+    assert.equal(data.findIndex(needle()), -1)
+    short[271] = 221
+    assert.equal(short.findIndex(needle()), 271)
+    short[127] = 201
+    assert.equal(short.subarray(0, 128).findIndex(needle()), 127)
+    assert.equal(stats().calls, before + 4)
+
+    assert.equal(short.subarray(0, 127).findIndex(needle()), -1)
+    assert.equal(short.findLastIndex(needle()), 271)
+    const other = pixel => pixel === 143
+    assert.equal(short.findIndex(other), -1)
+    assert.equal(stats().calls, before + 4)
+
+    assert.equal(data.findIndex(other), -1)
+    short[1] = 143
+    assert.equal(short.findIndex(other), 1)
+    assert.equal(data.findLastIndex(needle()), 271)
+    short[271] = 7
+    assert.equal(short.findLastIndex(needle()), 127)
+    assert.equal(stats().calls, before + 8)
+})
+
 test('byte predicates preserve results, direction, view offsets and signed boundaries', () => {
     const data = Buffer.alloc(3 * 65536 + 181, 65).subarray(73, -45)
     data[65536] = 9

@@ -59,7 +59,7 @@ For counts, start at zero. The expression `a + (b === 10)` also works, as do the
 
 ### Find the first or last matching byte
 
-On inputs of 1,024 to 4,294,967,295 bytes, the same opt-in covers `every`, `some`, `find`, `findLast`, `findIndex` and `findLastIndex`. Use a single-parameter arrow that compares the byte with decimal literals from 0 to 255. Use `===`, `!==`, `<`, `<=`, `>` or `>=` with the byte parameter on the left. Combine comparisons with parentheses, `&&` and `||`. The adapter computes which of the 256 byte values satisfy the expression. It recognizes a contiguous interval or its complement and uses a 32-byte membership table for other sets. It never evaluates source text.
+For inputs from 1,024 to 4,294,967,295 bytes, the same opt-in covers `every`, `some`, `find`, `findLast`, `findIndex` and `findLastIndex`. Use a single-parameter arrow that compares the byte with decimal literals from 0 to 255. Use `===`, `!==`, `<`, `<=`, `>` or `>=` with the byte parameter on the left. Combine comparisons with parentheses, `&&` and `||`. The adapter computes which of the 256 byte values satisfy the expression. It recognizes a contiguous interval or its complement and uses a 32-byte membership table for other sets. It never evaluates source text.
 
 ```ts
 const printable = packet.every((b: number) => b >= 32 && b <= 126)
@@ -73,6 +73,8 @@ const identifierBytes = packet.every(b =>
 ```
 
 [JavaScript results](https://tc39.es/ecma262/multipage/indexed-collections.html#sec-%typedarray%.prototype.findindex) stay the same. Index methods return a zero-based index or −1. Value methods return the byte or `undefined`. `every` can stop on the first counterexample. Captured variables, extra parameters, calls, blocks, noncanonical numbers and source longer than 384 UTF-16 code units use the original callback. The adapter keeps up to 16 recognized spellings across repeated closures. No test result or buffer is reused. The adapter can remember that a spelling needs delegation. It always passes the current closure to the original method.
+
+After a search method sends a long input to the backend successfully, that method can reuse recognized predicates on views of 128 to 1,023 bytes. A match in the first 24 bytes checked in JavaScript does not enable this. Each method warms up separately. A short call with a new predicate runs the original callback.
 
 Use the ordinary method for workloads dominated by short inputs or immediate matches. Include existing library alternatives such as [Buffer.includes](https://nodejs.org/api/buffer.html#bufincludesvalue-byteoffset-encoding) in your measurements.
 
@@ -90,7 +92,7 @@ const after = stats()
 console.log(after.backend, after.calls - before.calls, after.bytes - before.bytes)
 ```
 
-`calls` counts eligible calculations completed by the adapter. `edges` counts the subset resolved in JavaScript by checking up to 24 bytes at the requested end. Subtract `edges` from `calls` for the number sent to the backend. `bytes` counts submitted bytes. Searches, minimum, maximum, AND and OR may finish reading as soon as the answer cannot change. `operations` gives counts by reduction or search method. `fallback` counts calls delegated to the original methods. The input must remain valid for the entire call. Use public test data. These operations have data-dependent timing.
+`calls` counts eligible calculations completed by the adapter. `edges` counts the subset resolved in JavaScript by checking up to 24 bytes at the requested end of a view of at least 1,024 bytes. Subtract `edges` from `calls` for the number sent to the backend. `bytes` counts submitted bytes. Searches, minimum, maximum, AND and OR may finish reading as soon as the answer cannot change. `operations` gives counts by reduction or search method. `fallback` counts calls delegated to the original methods. The input must remain valid for the entire call. Use public test data. These operations have data-dependent timing.
 
 ## Python
 
@@ -247,6 +249,10 @@ int main(void) {
 The function validates every operation before writing any answer. Invalid requests return zero with the output unchanged. Only consume results when the return value matches the nonzero count. All the usual pointer and lifetime rules in the [header](../os/runtime/ci/aos_bytes.h) still apply.
 
 ### What gets faster
+
+The [x86-64 dispatcher](../src/command/bytes.rs) waits until enough work has accumulated to justify the first AVX2 check. The baseline already handles comparisons and simple reductions efficiently, so these accumulate more slowly than set checks. A short job can finish without a feature probe. The work estimate never grants permission to use AVX2.
+
+With AVX2 enabled, the [set matcher](../src/command/bytes/class/avx2.rs) can check 32 to 128 bytes with overlapping reads from inside the view. Each byte contributes one bit. Longer searches check up to 64 bytes per step and reuse an in-bounds block for a partial ending. Count operations ignore repeated lanes.
 
 One request amortizes a language bridge or pipe transfer. On x86-64 with AVX2, [the reducer](../src/command/bytes/fused.rs) shares loads across suitable operations on chunks of at least 32 KiB. It can count up to six different bytes per pass. It widens each byte counter after at most 255 contributions. Smaller chunks and other CPUs use the existing individual kernels. Searches still begin at the requested end. An empty count or a known range can [rule out a match](../src/command/bytes/batch.rs) for this chunk only.
 

@@ -179,7 +179,7 @@ const recent = new Map()
 const keys = new Array(16).fill(undefined)
 let next = 0
 let previous, plan, declined
-module.exports = function operation(fn) {
+module.exports = function operation(fn, cachedOnly = false) {
     if (typeof fn !== 'function') return null
     const old = get(cache, fn)
     if (old !== undefined) return old
@@ -193,6 +193,8 @@ module.exports = function operation(fn) {
     }
     const prepared = lookup(recent, s)
     if (prepared) return prepared
+    // A short call must not classify a new expression or mark it declined.
+    if (cachedOnly) return null
     const op = identify(s)
     if (op) {
         if (keys[next] !== undefined) forget(recent, keys[next])

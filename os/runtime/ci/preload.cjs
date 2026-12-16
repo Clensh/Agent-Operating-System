@@ -61,12 +61,15 @@ function enable() {
         const search = name !== 'reduce' && name !== 'reduceRight'
         const slot = search ? ops.indexOf(name) : -1
         const adjust = name === 'every' ? 1 : (name === 'findLast' || name === 'findLastIndex' ? 2 : 0)
-        const minimum = search ? 1024 : 64
+        // A long scan pays for recognizing a predicate. Only then allow
+        // this method to reuse a verified plan on smaller views.
+        const longSearch = 1024
+        let minimum = search ? longSearch : 64
         function evaluate(self, callback, count, initial) {
             if (count < 1 || count > 2 || typeOf(self) !== 'Uint8Array') return
             const n = lengthOf(self)
             if (n < minimum || n > 0xffffffff) return
-            const op = operation(callback)
+            const op = operation(callback, search && n < longSearch)
             if (!op || (op.code >= 16) !== search) return
             if (!search && (count === 1 ? op.code === 4 : !is(initial, op.initial))) return
             const buffer = storage(self)
@@ -76,14 +79,13 @@ function enable() {
             // the direction bit. The backend always returns a number on success.
             const code = op.code ^ adjust
             let value
-            if (search) {
+            if (search && n >= longSearch) {
                 // A proven, side-effect-free comparison can often decide
                 // immediately. Inspect only the requested end of this view.
                 const masked = typeof op.arg === 'string'
                 const low = masked ? 0 : op.arg >> 8
                 const high = masked ? 0 : op.arg & 255
                 const inside = (code & 1) === 0
-                // The search cutoff above ensures at least 1,024 bytes.
                 for (let i = 0; i < 24; i++) {
                     const at = code < 18 ? i : n - 1 - i
                     const byte = self[at]
@@ -96,7 +98,10 @@ function enable() {
                     }
                 }
             }
-            if (value === undefined) value = compute(self, n, op, buffer, code)
+            if (value === undefined) {
+                value = compute(self, n, op, buffer, code)
+                if (search && value !== undefined) minimum = 128
+            }
             if (value !== undefined) {
                 hits[search ? slot : op.code]++
                 calls++
