@@ -16,7 +16,17 @@ The initial installation needs at least 3 GiB RAM and 16 GiB free **after** base
 
 Run `aos resources` from the process that will launch the work. The `local` section describes foreground commands. The `build_*` fields describe the separate verification worker. They can differ on the same host. Agent OS reads the applicable [cgroup v2 limits](https://docs.kernel.org/admin-guide/cgroup-v2.html) through the parent hierarchy. Memory estimates use the tighter of `memory.high` and `memory.max`, subtract current usage and allow for clean cache. They reserve shared, dirty, mapped and writeback pages. CPU quota, available tasks and 10-second memory and I/O pressure can also reduce concurrency.
 
-The worker holds builds and Git verification below 640 MiB of estimated service headroom. Python unittest, pytest, Ruby, PHP, Perl, Lua and Bash checks use a 320 MiB service threshold. Both groups wait when the host has under 640 MiB available RAM, the worker has fewer than 12 spare task slots, the workspace has under 768 MiB free, the host filesystem has under 2 GiB free or pressure is high. Map and diff checks can still run. Inspect `restriction`, `script_restriction` or the check's `resource_hold` in `aos capabilities`.
+The minimum service headroom depends on the kind of job.
+
+| Job | Minimum free in the service | Additional check |
+| --- | ---: | --- |
+| Direct builds and Git verification | 640 MiB | Build slots are sized for a compiler. |
+| Direct Python unittest, pytest, Ruby, PHP, Perl, Lua and Bash checks | 320 MiB | Each uses one worker slot. |
+| A queued CI pipeline | 64 MiB | Every step must fit the current budget after reserves. Missing memory estimates cost 128 MiB each. |
+
+These jobs wait when the host has under 640 MiB available RAM, the worker has fewer than 12 spare task slots, the workspace has under 768 MiB free, the host filesystem has under 2 GiB free or pressure is high. Map and diff checks can still run. Inspect `restriction`, `script_restriction` and `ci_restriction` in `aos resources`. The CI entry in `aos capabilities` also exposes `resource_hold`. A clear general hold does not guarantee that a specific graph fits.
+
+An idle worker with a blocked queue briefly watches [memory](https://docs.kernel.org/admin-guide/cgroup-v2.html#memory-interface-files) and [task](https://docs.kernel.org/admin-guide/cgroup-v2.html#pid-interface-files) counters at constrained levels of its cgroup hierarchy. A drop can bring the next full check forward. Only a fresh admission decision can start work. The extra reads slow down over time and stop during prolonged holds. The worker opens no counter watches for an empty queue. [Queue and launch checks](ci.md#wait-for-temporary-capacity) cover different parts of startup.
 
 For foreground work, `aos plan` forecasts which steps can overlap. It accounts for CPU affinity and fractional quotas, reserves memory, and budgets shared task slots. See the [planning examples](agent-workflow.md#run-independent-commands-and-verify-the-result). The planner cannot enforce a child's memory estimate. Small service budgets on a running host do not lower the full installation requirements.
 

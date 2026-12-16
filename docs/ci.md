@@ -33,13 +33,18 @@ Use the private [SSH profile](operations.md). The following commands are indepen
 | `agent-os ci` | Check the same-named VPS checkout only if both working trees are clean and at the same commit. |
 | `agent-os ci PROJECT` | Run against the **current VPS files**, including verifiable local edits there. |
 | `agent-os ci PROJECT --commit FULL_ID` | Require that exact clean VPS revision. |
-| `agent-os ci PROJECT --detach` | Return the job ID immediately. Follow it in **Jobs**. |
+| `agent-os ci PROJECT --detach` | Return the job ID on acceptance. |
+| `agent-os ci --resume JOB_ID` | Follow a queued or running job, or read its final result from the VPS. |
 
 Clone is shallow, skips tags and submodules, and refuses an occupied name. It publishes only a successful checkout and stops if the workspace approaches its space reserve. Fetch additional history, LFS files or submodules explicitly as needed. The CI command never uploads local files, pulls a branch or resets a working tree. A mismatch stops the submission. The Mac prints each finished step with its duration, including checks that complete between live updates. Disconnecting leaves accepted jobs in the queue. A zero exit on a followed job requires a passing result and a matching verified fingerprint. With `--detach`, success only confirms acceptance.
 
+If SSH drops during submission or while you follow a job, the Mac can reconnect up to three times. It opens a fresh private connection and reads the original job ID. It checks the project and input fingerprint before reporting a result. A dropped reply might also mean the server never received the request. If the job cannot be confirmed, check **Jobs** before submitting again.
+
+Use `--resume` on its own with the printed UUID. It works outside a Git checkout. If the project has changed since the job ran, the result covers the old input fingerprint. No test runs again. A job that has expired from the server's history cannot be recovered this way.
+
 ### Check a checkout before submitting
 
-The Mac uses one private read to check capacity, the manifest and the Git fingerprint. On earlier hosts it falls back to the full plan and a separate fingerprint. It retries only the read when the host reports temporary pressure or returns HTTP 429 or 503. Five retries add at most 2.85 seconds of deliberate delay. The client never resends a queue request after an ambiguous response. Check **Jobs** before submitting again if the connection drops during submission.
+The Mac uses one private read to check capacity, the manifest and the Git fingerprint. On earlier hosts it falls back to the full plan and a separate fingerprint. It retries only the read when the host reports temporary pressure or returns HTTP 429 or 503. Five retries add at most 2.85 seconds of deliberate delay. The client sends each queue submission at most once.
 
 Agents can request the same check in a checkout.
 
@@ -76,16 +81,21 @@ For a step that spends time scanning byte buffers, [`native_bytes`](native-bytes
 
 On Linux, ordinary single-threaded CI commands with no explicit CPU claim can run while other independent commands are waiting. This works across languages. It leaves the commands, test inputs, assertion order within each process and dependency rules intact. It does change the order in which independent processes can start. Protect shared writable resources with `exclusive` or `after`.
 
-- The scheduler samples the cgroup only when an independent command could run and there is no ordinary CPU slot. It waits through launch and reads the first interval after about 32 ms. Memory, task slots, graph parallelism, deadlines, dependencies, locks and the process limit still apply. Throttling and heavy CPU, memory or storage pressure suppress new overlaps.
-- At first it allows one extra command. If the running commands all have duration estimates, one further short check can run when it is expected to take at least 64 ms and at most half the shortest active estimate. A successful extra command that ran for at least 64 ms on at most 10% of one CPU allows more overlap during the same phase. The scheduler rechecks spare capacity each time and forgets this evidence once all active commands finish.
+- When ordinary CPU slots are full, a ready command can use measured idle time. The scheduler samples CPU after about 32 ms, or about 16 ms when a running command waited in a previous successful run. A quota change invalidates the sample. Memory, task limits, graph parallelism, deadlines, dependencies and locks still apply. Throttling and heavy CPU, memory or storage pressure suppress new overlaps.
+- Without history, one extra command can start. A further short check can run when it is expected to take at least 64 ms and at most half the shortest active estimate. A successful extra command that ran for at least 64 ms on at most 10% of one CPU allows more overlap in this phase. This evidence expires when the phase drains.
+- With matching history, a full idle core can start up to two predicted waits. A shared fractional slot can start only one command. Until a current run confirms waiting, the scheduler caps the number of predicted waits in flight at twice the CPU width, rounded up to whole lanes. It still measures available CPU before dispatch.
 - Use `threads: 1` to keep a command on ordinary CPU admission. For strict serialization use `parallelism: 1`. Builds with automatic thread counts, fixture preparation, suites and commands with explicit CPU claims do not participate. Adaptive suites have their [own scheduling rules](#independent-test-groups).
 - The live console and the Mac show the sampled CPU percentage when this happens. In JSON, `overlap_cpu_percent` records the sample, including zero, and `start_offset_us` records when the step began relative to the run. The sample describes the whole cgroup before dispatch. It does not measure the cost of the new command.
+
+In a completed step, `observed_wait` marks a low-CPU command that voluntarily yielded and remained idle after accounting for CPU stalls. `previous_wait` reports a prediction from earlier verified timing data. Both fields are optional. A matching manifest and checkout path can contain changed code. Use `aos ci run --fresh` to ignore timing history while retaining live scheduling.
 
 Jobs with long waits can finish sooner. Many processes waking at once can increase CPU time and individual test latency. See the [paired jobs and synchronized wake-ups](benchmarks/0.9.12.md) before tuning a workload with coordinated bursts.
 
 ### Wait for temporary capacity
 
-If an unrelated job briefly occupies most of a small worker, set `"capacity_wait_ms": 3000` at the top level. This allows up to three seconds for memory or process slots **before any step starts**. It applies to terminal, queued and preparation runs. The default is zero for an immediate decision. The maximum is 30,000 ms and the graph deadline still applies. Plan previews always check current capacity immediately.
+A **queued** pipeline can wait for its own reservations even on a worker too small for a general build. Each command reserves its declared `memory_mib` or 128 MiB if omitted. A temporary shortage can defer the pipeline for up to 30 seconds from submission. After that the execution scheduler checks live capacity again. General worker holds such as low disk space, host pressure or too few process slots still apply. See [worker limits](operations.md).
+
+If resources can change between admission and the first launch, set `"capacity_wait_ms": 3000` at the top level. This allows up to three seconds for memory or process slots **before any step starts**. It applies to terminal, queued and preparation runs. The default is zero for an immediate decision at launch. The maximum is 30,000 ms and the graph deadline still applies. Plan previews always check current capacity immediately.
 
 On a shortfall the scheduler first checks whether the graph could fit under the known host and service limits. It rejects impossible reservations immediately. While waiting it checks the host role and maintenance state. Once there is room it rechecks the manifest, prepared inputs and any required Git fingerprint, then samples capacity again. Cancellation works during the wait. A timeout ends the run without executing any step. It never replays a partially executed graph. After launch the ordinary limits and per-step checks still apply.
 
@@ -123,7 +133,7 @@ See [integer calculations inside tests and private storage costs](benchmarks/0.9
 
 ### How timing estimates help
 
-Long downstream chains go first. `estimate_ms` takes precedence over observed times. Without either, the scheduler starts with 100 ms. After a successful full run, it can reuse smoothed timings on the same checkout and manifest. Up to 256 small records contain a key, costs in declaration order and the indices of groups that spent most of their time waiting. A collision, invalid record or full cache only loses a hint. Timings never skip a test or certify a result.
+Long downstream chains go first. `estimate_ms` takes precedence over observed times. Without either, the scheduler starts with 100 ms. After a successful full run, it can reuse smoothed timings on the same checkout and manifest. Up to 256 small records contain a key, costs in declaration order and the indices of commands or groups that spent most of their time waiting. Among eligible commands with equal downstream cost, a predicted wait can start first. A collision, invalid record or full cache only loses a hint. Timings never skip a test or certify a result.
 
 An automatic compiler cannot usually add threads after startup. For a short group of independent checks at the end of the priority order, the scheduler compares their total known cost to the potential gain from one extra compiler thread. At `n` threads and estimated cost `T`, the ideal gain is `T / (n × (n + 1))`. It must exceed twice the cost of the group. Each additional thread also reserves 384 MiB and a task slot. Missing estimates, explicit CPU claims, dependency edges and locks keep a check out of that group. Tools and workloads vary, so measure before setting estimates.
 
