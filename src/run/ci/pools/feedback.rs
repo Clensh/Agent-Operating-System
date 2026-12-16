@@ -34,13 +34,16 @@ impl Reading {
             && u128::from(self.cpu_us) * 4 <= u128::from(before.cpu_us) * 5
     }
 
-    fn slot_us(self) -> u128 {
-        u128::from(self.ms) * u128::from(self.workers) * 1000
+    fn elapsed_us(self) -> u128 {
+        u128::from(self.ms) * 1000
     }
 
     fn could_be_spare(self) -> bool {
         self.pair_millicores.is_none()
-            && super::sample::spare_for_quarter(self.cpu_us, self.slot_us())
+            && super::sample::spare_for_quarter(
+                self.cpu_us,
+                self.elapsed_us() * u128::from(self.workers),
+            )
     }
 
     fn valid(self) -> bool {
@@ -50,7 +53,12 @@ impl Reading {
             && self
                 .pair_millicores
                 .is_none_or(|s| (250..500).contains(&s) && self.workers <= 2)
-            && super::sample::could_double(self.cpu_us, self.slot_us(), self.pair_millicores)
+            && super::sample::within_budget(
+                self.cpu_us,
+                self.elapsed_us(),
+                usize::from(self.workers),
+                self.pair_millicores,
+            )
     }
 }
 

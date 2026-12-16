@@ -8,11 +8,17 @@ pub(in crate::run::ci) struct Wait {
     pub retain_only: bool,
 }
 
-// A worker using at most 30% of one available CPU projects to
-// at most 60% after doubling. The second increase stays stricter.
-pub(super) fn could_double(cpu_us: u64, available_us: u128, pair: Option<u16>) -> bool {
-    let full = pair.map_or(1000, |s| 2 * u128::from(s));
-    u128::from(cpu_us) * 10_000 <= available_us * 3 * full
+// Require at most 30% per worker before doubling, projecting to 60%.
+// A pair on a small quota can never expand again. Its only decision is
+// retention, with up to 25% extra CPU cost (60% × 1.25 = 75% total).
+// The elapsed-time and CPU comparisons must also pass independently.
+pub(super) fn within_budget(cpu_us: u64, us: u128, workers: usize, pair: Option<u16>) -> bool {
+    let cost = u128::from(cpu_us);
+    match pair {
+        Some(share) if workers == 2 => cost * 4000 <= us * 3 * 2 * u128::from(share),
+        Some(share) => workers == 1 && cost * 10_000 <= us * 3 * 2 * u128::from(share),
+        None => cost * 10 <= us * 3 * workers as u128,
+    }
 }
 
 pub(super) fn spare_for_quarter(cpu_us: u64, available_us: u128) -> bool {
@@ -45,10 +51,8 @@ pub(in crate::run::ci) fn pool_wait(
     if pair.is_some() {
         // Below one core, charge the full lost interval before testing
         // against the smaller quota. Limit this stricter path to two slots.
-        let available = (elapsed - lost) * workers as u128;
-        return (workers <= 2
-            && stalled * 10 <= elapsed
-            && could_double(charged_us, available, pair))
+        return (stalled * 10 <= elapsed
+            && within_budget(charged_us, elapsed - lost, workers, pair))
         .then_some(Wait {
             charged_us,
             retain_only: false,
@@ -60,17 +64,41 @@ pub(in crate::run::ci) fn pool_wait(
     // stall interval before charging the command and its siblings.
     let retain_only = lost * 10 > elapsed;
     let delay = stalled.max(lost.min(elapsed / 10));
-    let available = (elapsed - delay) * workers as u128;
-    could_double(charged_us, available, None).then_some(Wait {
+    let available = elapsed - delay;
+    within_budget(charged_us, available, workers, None).then_some(Wait {
         charged_us,
         retain_only,
-        spare: spare_for_quarter(charged_us, available),
+        spare: spare_for_quarter(charged_us, available * workers as u128),
     })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn retaining_a_measured_pair_is_not_a_request_to_double_it_again() {
+        let signal = Cost {
+            cpu_us: Some(2_620_000),
+            blocked: true,
+            ..Cost::default()
+        };
+        let measure = |workers, used| {
+            pool_wait(14_300, workers, signal, Some(250), || {
+                Some(CommandCpu {
+                    used,
+                    lost: 5_860_000,
+                    stalled: 1_040_000,
+                })
+            })
+        };
+        // 4.22 CPU seconds remain after charging the full throttle time.
+        // Never start from this usage with one worker. Two are at their cap.
+        assert!(measure(1, 2_620_000).is_none());
+        assert!(measure(2, 2_620_000).is_some());
+        assert!(measure(2, 3_165_000).is_some());
+        assert!(measure(2, 3_165_001).is_none());
+    }
 
     #[test]
     fn a_small_pool_pays_for_all_lost_quota_before_it_can_split() {
@@ -94,7 +122,7 @@ mod tests {
         assert!(!first.retain_only && !first.spare);
         assert!(measure(1, 150_001, 1_000_000, 200_000).is_none());
         assert!(measure(2, 300_000, 1_000_000, 200_000).is_some());
-        assert!(measure(2, 300_001, 1_000_000, 200_000).is_none());
+        assert!(measure(2, 375_001, 1_000_000, 200_000).is_none());
         assert!(measure(1, 150_000, 1_000_001, 20_000).is_none());
         assert!(measure(1, 150_000, 780_000, 200_001).is_none());
         assert!(measure(3, 125_000, 0, 0).is_none());

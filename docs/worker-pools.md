@@ -62,7 +62,7 @@ The scheduler takes the largest of the observed quota delays and runnable stalls
 
 Between 500 and 999 millicores, a single worker can earn a two-worker trial. Each worker reserves half of the quota rounded down, never less than 250 millicores. The quota period must be known and the longest estimated pause must be at most 100 ms. Check `worker_pool.pair_millicores` for an eligible observation.
 
-Here the scheduler subtracts the **entire** delay before comparing usage with the smaller CPU quota. Delay must stay within 50% of wall time, runnable stalls within 10% and CPU use within 30% of the remaining quota per worker. A pair must save at least 25% of elapsed time at no more than 25% extra CPU to keep its advantage. It cannot earn a third slot. A different half-quota invalidates the pair. Below 500 millicores the worker floor permits just one.
+Here the scheduler subtracts the **entire** delay before comparing usage with the smaller CPU quota. Delay must stay within 50% of wall time and runnable stalls within 10%. One worker must use at most 30% of the remaining quota. Doubling that load projects to 60%. A measured pair can keep its width at up to 75% of the remaining quota, allowing for the same 25% CPU cost margin. The pair must also save at least 25% of elapsed time and spend no more than 25% extra CPU compared with the single worker. It cannot earn a third slot. A different half-quota invalidates the pair. Below 500 millicores the worker floor permits just one.
 
 ### History and fallback
 

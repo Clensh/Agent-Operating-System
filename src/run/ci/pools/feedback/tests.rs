@@ -262,5 +262,11 @@ fn small_quota_evidence_requires_a_real_budget_and_enough_idle_time() {
     ] {
         assert!(Advice::observe(None, &bad, 8).is_none());
     }
-    assert!(Advice::observe(None, &subcore(1, 250, 5000, 750_000), 8).is_some());
+    let first = Advice::observe(None, &subcore(1, 250, 5000, 750_000), 8).unwrap();
+    // A genuinely faster pair may keep its two slots. It cannot turn
+    // this reading into a new anchor or exceed the separate CPU ceiling.
+    let pair = subcore(2, 250, 2200, 810_000);
+    assert_eq!(Advice::observe(Some(first), &pair, 8), Some(first));
+    assert!(Advice::observe(None, &pair, 8).is_none());
+    assert!(Advice::observe(Some(first), &subcore(2, 250, 2200, 825_001), 8).is_none());
 }
