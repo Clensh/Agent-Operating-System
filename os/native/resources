@@ -2,8 +2,16 @@
 # Keep room for the host, filesystem cache, networking and interactive clients.
 set -euo pipefail
 umask 022
-cores=$(nproc)
-mib=$(awk '/^MemTotal:/ {print int($2/1024)}' /proc/meminfo)
+if (( $# == 0 )); then
+    cores=$(nproc)
+    mib=$(awk '/^MemTotal:/ {print int($2/1024)}' /proc/meminfo)
+elif [[ $# == 3 && $1 == --plan && $2 =~ ^[1-9][0-9]{0,8}$ && $3 =~ ^[1-9][0-9]{0,8}$ ]]; then
+    cores=$2
+    mib=$3
+else
+    echo 'Expected resources [--plan CPUS RAM_MIB]' >&2
+    exit 2
+fi
 if ((mib<3000)); then echo 'At least 3 GiB of RAM is required.' >&2; exit 1;fi
 reserve=$((mib * 20 / 100))
 ((reserve>=1450)) || reserve=1450
@@ -13,12 +21,27 @@ jobs=$(( (high-384) / 640 ))
 ((jobs <= cores)) || jobs=$cores
 ((jobs >= 1)) || jobs=1
 ((jobs <= 64)) || jobs=64
-worker=$((max * 80 / 100))
+worker=$high
 workerSoft=$((worker * 7 / 8))
 desktop=$((max * 60 / 100))
+# Browser and compiler processes can each create many threads. Allow
+# 64 tasks per started 256 MiB of worker memory, independent of CPU slots.
+workerTasks=$(( (worker + 255) / 256 * 64 ))
+((workerTasks >= 384)) || workerTasks=384
+((workerTasks <= 2048)) || workerTasks=2048
+# Preserve the original slice headroom when the worker fills its allowance.
+workspaceTasks=$((workerTasks + 1152))
+if (( $# )); then
+    printf '{"worker_tasks":%d,"workspace_tasks":%d,"build_jobs":%d,"worker_high_mib":%d,"worker_max_mib":%d}\n' \
+        "$workerTasks" "$workspaceTasks" "$jobs" "$workerSoft" "$worker"
+    exit 0
+fi
+
 units=/etc/systemd/system
-for item in "agentos.slice:$high:$max" "agent-worker.service:${workerSoft}:$worker" "agent-desktop.service:$((desktop*3/4)):$desktop"; do
-    IFS=: read -r unit soft hard <<<"$item"
+for item in "agentos.slice:$high:$max:$workspaceTasks" \
+            "agent-worker.service:$workerSoft:$worker:$workerTasks" \
+            "agent-desktop.service:$((desktop*3/4)):$desktop"; do
+    IFS=: read -r unit soft hard tasks <<<"$item"
     section=Service
     if [[ $unit == *.slice ]];then section=Slice;fi
     install -d -m 0755 "$units/$unit.d"
@@ -28,10 +51,13 @@ MemoryHigh=${soft}M
 MemoryMax=${hard}M
 MemorySwapMax=$((max / 3))M
 LIMITS
+    if [[ -n $tasks ]]; then
+        printf 'TasksMax=%s\n' "$tasks" >> "$units/$unit.d/40-capacity.conf"
+    fi
 done
 cat >/etc/agent-os/resources <<LIMITS
 CARGO_BUILD_JOBS=$jobs
 npm_package_config_node_gyp_jobs=$jobs
 CARGO_INCREMENTAL=0
 LIMITS
-echo "Agent budget ${max} MiB, $jobs build slots"
+echo "Agent budget ${max} MiB, $jobs build slots, $workerTasks worker tasks"

@@ -16,6 +16,10 @@ The initial installation needs at least 3 GiB RAM and 16 GiB free **after** base
 
 Run `aos resources` from the process that will launch the work. The `local` section describes foreground commands. The `build_*` fields describe the separate verification worker. They can differ on the same host. Agent OS reads the applicable [cgroup v2 limits](https://docs.kernel.org/admin-guide/cgroup-v2.html) through the parent hierarchy. Memory estimates use the tighter of `memory.high` and `memory.max`, subtract current usage and allow for clean cache. They reserve shared, dirty, mapped and writeback pages. CPU quota, available tasks and 10-second memory and I/O pressure can also reduce concurrency.
 
+A Linux task can be a thread or a process. For example, several browsers inside one test can exhaust the task limit while using less than half the worker's memory. Native installs allow 64 tasks for each started 256 MiB of the worker's memory limit, with a minimum of 384 and a maximum of 2,048. The parent slice allows 1,152 additional tasks so a full worker leaves the same headroom for interactive services. CPU quotas, build slots, memory and swap limits are separate. A tighter limit on an ancestor can still apply.
+
+Preview a two-CPU host with 3,819 MiB of usable RAM by running `os/native/resources --plan 2 3819` from a checkout. It prints the proposed settings without writing to the system. On an installed machine check `systemctl show agent-worker.service -p TasksCurrent -p TasksMax`. If a browser or compiler cannot start a thread, compare `pids.events` in the worker's cgroup before and after the job. A rising `max` counter indicates failed task creation at the limit. Use `worker_tasks` for the peak number of tasks per worker and `coordinator_tasks` for any shared parent. A high task ceiling alone cannot ensure that more workers will fit.
+
 The minimum service headroom depends on the kind of job.
 
 | Job | Minimum free in the service | Additional check |
