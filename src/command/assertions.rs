@@ -2,7 +2,9 @@
 //! use the same parsers, byte offsets and per-comparison time limit.
 #[cfg(any(test, feature = "json-sdk"))]
 mod abi;
+mod reductions;
 mod session;
+mod stream;
 use super::{
     document::Plan,
     records::{Index, Separator},
@@ -10,6 +12,7 @@ use super::{
 use anyhow::{Result, bail, ensure};
 pub(crate) use session::session;
 use std::time::{Duration, Instant};
+pub(crate) use stream::{ByteRules, Stream};
 
 pub(crate) const MAX_MIB: u64 = 16;
 pub(super) const MIB: usize = 1 << 20;

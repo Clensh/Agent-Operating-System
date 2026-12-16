@@ -251,6 +251,17 @@ fn one_frame_answers_multiple_checks_in_order_and_resets_the_results() {
 #[test]
 fn batch_must_be_valid_before_it_produces_any_results() {
     let data = frame(&[255]);
+    let legacy = invoke(
+        &data,
+        &[
+            "reduce",
+            "count=+255,first-out=+1..+4,last-in=+255",
+            "1",
+            "1",
+        ],
+    );
+    assert!(legacy.status.success());
+    assert_eq!(legacy.stdout, b"1 1 1 1\n");
     let limit = ["sum"; 32].join(",");
     let got = invoke(&data, &["reduce", &limit, "1", "1"]);
     assert!(got.status.success());
@@ -266,5 +277,41 @@ fn batch_must_be_valid_before_it_produces_any_results() {
     ] {
         let got = invoke(&data, &["reduce", name, "1", "1"]);
         assert!(got.stdout.is_empty() && !got.status.success(), "{name}");
+    }
+}
+
+#[test]
+fn byte_sets_share_the_frame_without_merging_results_or_counting_overlap_twice() {
+    let mut large = vec![b'x'; 131075];
+    large[65535] = b'\t';
+    large[65536] = b' ';
+    large[131073] = 255;
+    let data = [frame(&[9, 10, 255, 0, 4]), frame(b""), frame(&large)].concat();
+    let ops = "count-in=9..13+10+32,sum,first-in=9+255,count-out=0..254,last-in=32+255,first-out=4+9..13+255,last-out=0..254,count=9";
+    let got = invoke(&data, &["reduce", ops, "3", "1"]);
+    assert!(
+        got.status.success(),
+        "{}",
+        String::from_utf8_lossy(&got.stderr)
+    );
+    let total = 120_u64 * 131072 + 9 + 32 + 255;
+    let expected =
+        format!("1 2 278 1 1 3 4 3 1\n2 0 0 0 0 0 0 0 0\n3 2 {total} 65536 1 131074 1 131074 1\n");
+    assert_eq!(got.stdout, expected.as_bytes());
+    for name in [
+        "count-in=",
+        "first-in=1++2",
+        "count-out=255+256",
+        "first-in=2+7..3",
+        "last-out=...+1",
+        "count-in=1+2+",
+        "count-in=1+-2",
+        "count-out=1+ 2",
+        "count-in=00001+0",
+        "count-in=+8",
+        "first-in=4+3..+9",
+    ] {
+        let got = invoke(&frame(&[]), &["reduce", name, "1", "1"]);
+        assert!(!got.status.success() && got.stdout.is_empty(), "{name}");
     }
 }

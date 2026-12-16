@@ -246,6 +246,7 @@ where
             expected_bytes: self.index.len(),
             actual_bytes: actual,
             first_difference: (!complete).then_some(self.bytes + 1),
+            byte_checks: None,
             records: Some(Summary {
                 separator: self.index.separator,
                 expected: self.index.total,

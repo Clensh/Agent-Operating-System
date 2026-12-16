@@ -49,6 +49,7 @@ impl Plan {
             actual_bytes: actual,
             first_difference: mismatch.map(|at| at as u64 + 1),
             records: None,
+            byte_checks: None,
         }
     }
 

@@ -3,11 +3,11 @@
 mod fixture;
 mod memory;
 use super::super::{MAX_TEST_MS, manifest::MAX_LANES};
-use crate::jobs::Task;
 use crate::run::{
     admission::{Target, label},
     valid_argv,
 };
+use crate::{command::assertions::ByteRules, jobs::Task};
 use anyhow::{Result, ensure};
 pub(super) use fixture::{Access, Fixture, IndexKind};
 pub(super) use memory::Reservation;
@@ -50,6 +50,12 @@ pub(super) struct Case {
         skip_serializing_if = "Option::is_none"
     )]
     pub fixture_access: Option<Access>,
+    #[serde(
+        default,
+        deserialize_with = "provided",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub expect_bytes: Option<ByteRules>,
     #[serde(
         default,
         deserialize_with = "provided",
@@ -102,9 +108,19 @@ impl Suite {
         if self.spread_cpus {
             plan["spread_cpus"] = json!(true);
         }
+        let (streams, operations) = self
+            .cases
+            .iter()
+            .flatten()
+            .filter_map(|c| c.expect_bytes.as_ref())
+            .fold((0, 0), |(streams, ops), r| (streams + 1, ops + r.count()));
+        if streams > 0 {
+            plan["stdout_checks"] = json!(streams);
+            plan["byte_operations"] = json!(operations);
+        }
         if let (Some(fixture), Some(cases)) = (&self.fixture, &self.cases) {
             let (readers, writers, checks) = fixture.counts(cases);
-            plan["stdout_checks"] = json!(checks);
+            plan["stdout_checks"] = json!(checks + streams);
             plan["readers"] = json!(readers);
             plan["writers"] = json!(writers);
             if let Ok(Some(kind)) = fixture.index(cases) {
@@ -196,6 +212,16 @@ impl Suite {
                 "expected one native runner or command for {}",
                 c.id
             );
+            if let Some(checks) = &c.expect_bytes {
+                ensure!(
+                    c.argv.is_some()
+                        && c.report.is_none()
+                        && !c.fixture_access.is_some_and(|a| a.compares()),
+                    "expect_bytes requires one argv without another stdout comparison or reporter for {}",
+                    c.id
+                );
+                checks.validate()?;
+            }
             if let Some(access) = c.fixture_access {
                 let Some(fixture) = &self.fixture else {
                     anyhow::bail!("fixture_access requires a suite fixture for {}", c.id);

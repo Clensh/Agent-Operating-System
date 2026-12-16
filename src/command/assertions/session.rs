@@ -1,11 +1,8 @@
 //! A test harness owns this child and both of its pipes. Assertions take
 //! one reference before the length-prefixed outputs. Reductions take just
 //! the outputs. A later success cannot erase an earlier failure.
+use super::reductions::Checks;
 use super::{MAX_MIB, MIB, Reference, Separator};
-use crate::command::bytes::{
-    batch::{self, Check, MAX_CHECKS},
-    reduce::Op,
-};
 use anyhow::{Context, Result, bail, ensure};
 use std::io::{self, Read, Write};
 
@@ -49,11 +46,9 @@ fn bounds(count: &str, max_mib: &str) -> Result<(u32, u64)> {
 
 // A terminal result can stop one search. Every other operation and
 // the framing checks still need the complete input.
-fn read_values(reader: &mut impl io::BufRead, size: usize, checks: &mut [Check]) -> Result<()> {
+fn read_values(reader: &mut impl io::BufRead, size: usize, checks: &mut Checks) -> Result<()> {
     let mut consumed = 0;
-    for check in checks.iter_mut() {
-        check.reset();
-    }
+    checks.reset();
     while consumed < size {
         let chunk = match reader.fill_buf() {
             Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
@@ -61,39 +56,11 @@ fn read_values(reader: &mut impl io::BufRead, size: usize, checks: &mut [Check])
         };
         ensure!(!chunk.is_empty(), "incomplete frame");
         let n = (size - consumed).min(chunk.len());
-        batch::extend(checks, &chunk[..n], consumed);
+        checks.extend(&chunk[..n], consumed);
         reader.consume(n);
         consumed += n;
     }
     Ok(())
-}
-
-fn operation(s: &str) -> Result<Op> {
-    let byte = |s: &str| s.parse::<u8>().context("expected a byte from 0 to 255");
-    Ok(match s {
-        "sum" => Op::Sum,
-        "xor" => Op::Xor,
-        "or" => Op::Or,
-        "and" => Op::And,
-        "min" => Op::Min,
-        "max" => Op::Max,
-        _ => {
-            let (code, range) = match s.split_once('=') {
-                Some(("count", n)) => return Ok(Op::Count(byte(n)?)),
-                Some(("first-in", range)) => (16, range),
-                Some(("first-out", range)) => (17, range),
-                Some(("last-in", range)) => (18, range),
-                Some(("last-out", range)) => (19, range),
-                _ => bail!(
-                    "expected sum, xor, or, and, min, max, count=BYTE, or first-in, first-out, last-in or last-out with =LO..HI"
-                ),
-            };
-            let (lo, hi) = range.split_once("..").unwrap_or((range, range));
-            let arg = u16::from_be_bytes([byte(lo)?, byte(hi)?]);
-            Op::try_from((code, u32::from(arg)))
-                .map_err(|_| anyhow::anyhow!("expected LO <= HI"))?
-        }
-    })
 }
 
 // Send one reply per frame with decimal values in request order. Flush
@@ -102,14 +69,7 @@ fn reduce(args: &[String]) -> Result<()> {
     let [name, count, limit] = args else {
         bail!("expected aos ci reduce OP[,OP...] COUNT MAX_MIB")
     };
-    let mut checks = Vec::new();
-    for op in name.split(',') {
-        ensure!(
-            checks.len() < MAX_CHECKS,
-            "at most {MAX_CHECKS} operations per buffer"
-        );
-        checks.push(Check::new(operation(op)?));
-    }
+    let mut checks = Checks::parse(name)?;
     let (count, limit) = bounds(count, limit)?;
     let mut input = io::BufReader::with_capacity(64 << 10, io::stdin().lock());
     let mut output = io::stdout().lock();
@@ -128,15 +88,7 @@ fn reduce(args: &[String]) -> Result<()> {
             }
         }
         read_values(&mut input, size, &mut checks).with_context(context)?;
-        if let [one] = checks.as_slice() {
-            writeln!(output, "{id} {}", one.value)?;
-        } else {
-            write!(output, "{id}")?;
-            for check in &checks {
-                write!(output, " {}", check.value)?;
-            }
-            writeln!(output)?;
-        }
+        checks.reply(&mut output, id)?;
         output.flush()?;
     }
     ensure!(
@@ -213,25 +165,31 @@ fn short_reads_and_adjacent_frames_keep_each_reduction_independent() {
         frames.extend((data.len() as u32).to_be_bytes());
         frames.extend(data);
     }
-    for op in [
-        Op::Sum,
-        Op::Count(7),
-        Op::Xor,
-        Op::Or,
-        Op::And,
-        Op::Min,
-        Op::Max,
-    ] {
-        for size in [1, 3, 64, 256, 4096] {
-            let mut reader = io::BufReader::with_capacity(size, frames.as_slice());
-            for data in [&first[..], &[], last] {
-                let mut checks = [Check::new(op)];
-                let n = frame_size(&mut reader, 512).unwrap();
-                assert_eq!(n, data.len());
-                read_values(&mut reader, n, &mut checks).unwrap();
-                assert_eq!(checks[0].value, op.run(data));
+    use crate::command::bytes::reduce::Op;
+    let mut checks = Checks::parse("sum,count=7,xor,or,and,min,max,count-in=3+5+7").unwrap();
+    for size in [1, 3, 64, 256, 4096] {
+        let mut reader = io::BufReader::with_capacity(size, frames.as_slice());
+        for data in [&first[..], &[], last] {
+            let n = frame_size(&mut reader, 512).unwrap();
+            assert_eq!(n, data.len());
+            read_values(&mut reader, n, &mut checks).unwrap();
+            let mut reply = Vec::new();
+            checks.reply(&mut reply, 1).unwrap();
+            let mut expected = String::from("1");
+            for op in [
+                Op::Sum,
+                Op::Count(7),
+                Op::Xor,
+                Op::Or,
+                Op::And,
+                Op::Min,
+                Op::Max,
+            ] {
+                expected.push_str(&format!(" {}", op.run(data)));
             }
-            assert!(frame_size(&mut reader, 512).is_err());
+            let matches = data.iter().filter(|&&b| matches!(b, 3 | 5 | 7)).count();
+            assert_eq!(reply, format!("{expected} {matches}\n").as_bytes());
         }
+        assert!(frame_size(&mut reader, 512).is_err());
     }
 }

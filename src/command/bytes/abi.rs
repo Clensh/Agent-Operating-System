@@ -61,6 +61,106 @@ pub unsafe extern "C" fn aos_reduce_bytes_v1(
     op.run(bytes)
 }
 
+/// Count members or find a one-based position in a set of bytes.
+/// Zero means no match for a search. Bad arguments return u64::MAX.
+///
+/// # Safety
+/// The data requirements of aos_reduce_bytes_v1 apply. A non-null mask
+/// points to 32 initialized bytes in one allocation. It can overlap the
+/// input and must remain unchanged for the duration of this call.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn aos_classify_bytes_v1(
+    data: *const u8,
+    len: usize,
+    code: u32,
+    members: *const u8,
+) -> u64 {
+    let Ok(query) = bytes::class::Query::try_from(code) else {
+        return u64::MAX;
+    };
+    // SAFETY: The mask is byte-aligned. The caller provides all 32 bytes.
+    let Some(set) = (unsafe { members.cast::<bytes::class::Mask>().as_ref() }) else {
+        return u64::MAX;
+    };
+    // SAFETY: The caller guarantees a stable input for the call.
+    let Some(input) = (unsafe { input_slice(data, len) }) else {
+        return u64::MAX;
+    };
+    query.run(set, input)
+}
+
+fn valid_batch<T>(operations: *const T, count: usize, results: *mut u64) -> bool {
+    (1..=bytes::batch::MAX_CHECKS).contains(&count)
+        && !operations.is_null()
+        && operations.is_aligned()
+        && !results.is_null()
+        && results.is_aligned()
+}
+
+/// Apply set queries in order. Never write partial results for a bad request.
+///
+/// # Safety
+/// Pass a stable input as for aos_classify_bytes_v1, contiguous initialized
+/// records of 33 bytes each (opcode, then mask), and a separate writable
+/// array of count aligned u64s. Output must not overlap either input.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn aos_classify_many_v1(
+    data: *const u8,
+    len: usize,
+    operations: *const u8,
+    count: usize,
+    results: *mut u64,
+) -> u32 {
+    use bytes::class::{
+        Query,
+        group::{self, Check},
+    };
+    if !valid_batch(operations, count, results) {
+        return 0;
+    }
+    // SAFETY: The caller guarantees that each input stays readable.
+    let Some(input) = (unsafe { input_slice(data, len) }) else {
+        return 0;
+    };
+    // SAFETY: A record has alignment 1. The validated count bounds the read.
+    let codes = unsafe { core::slice::from_raw_parts(operations.cast::<[u8; 33]>(), count) };
+    // On short inputs, consulting a shared alphabet costs more than
+    // reading the bytes. Do not copy every mask into a larger plan.
+    if len < 768 || count == 1 {
+        if codes
+            .iter()
+            .any(|op| Query::try_from(u32::from(op[0])).is_err())
+        {
+            return 0;
+        }
+        for (i, [code, mask @ ..]) in codes.iter().enumerate() {
+            let Ok(query) = Query::try_from(u32::from(*code)) else {
+                return 0;
+            };
+            let value = query.run(mask, input);
+            // SAFETY: All codes are valid. The caller provides count slots.
+            unsafe { results.add(i).write(value) };
+        }
+        return count as u32;
+    }
+    let mut buffer = [Check::new(Query::Count, [0; 32]); bytes::batch::MAX_CHECKS];
+    let Some(checks) = buffer.get_mut(..count) else {
+        return 0;
+    };
+    for (check, &[code, mask @ ..]) in checks.iter_mut().zip(codes) {
+        let Ok(query) = Query::try_from(u32::from(code)) else {
+            return 0;
+        };
+        *check = Check::new(query, mask);
+    }
+    group::extend(checks, input, 0);
+    for (i, c) in checks.iter().enumerate() {
+        // SAFETY: The disjoint output array has exactly count usable slots.
+        unsafe { results.add(i).write(c.value) };
+    }
+    count as u32
+}
+
 /// Check a batch before touching output. Zero indicates an invalid request.
 ///
 /// # Safety
@@ -79,12 +179,7 @@ pub unsafe extern "C" fn aos_reduce_many_v1(
         batch::{self, Check, MAX_CHECKS},
         reduce::Op,
     };
-    if !(1..=MAX_CHECKS).contains(&count)
-        || operations.is_null()
-        || !operations.is_aligned()
-        || results.is_null()
-        || !results.is_aligned()
-    {
+    if !valid_batch(operations, count, results) {
         return 0;
     }
     // SAFETY: Bounded length, valid allocation and immutability per caller.

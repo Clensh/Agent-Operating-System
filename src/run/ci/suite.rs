@@ -110,6 +110,15 @@ impl Execution<'_, '_> {
         } else {
             (None, execute::Check::Runner(case.runner))
         };
+        let check = if let Some(rules) = &case.expect_bytes {
+            ensure!(
+                matches!(check, execute::Check::Runner(None)),
+                "conflicting stdout checks"
+            );
+            execute::Check::Stdout(rules.compile()?)
+        } else {
+            check
+        };
         let step = &self.runner.pipeline.plan.steps[self.index].id;
         let label = format!("{step}/{}", case.id);
         execute::run_commands(

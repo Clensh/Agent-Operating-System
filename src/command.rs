@@ -196,9 +196,9 @@ async fn execute(
     };
     if comparing && ok {
         if let Some(check) = &stdout_check {
-            if let Some(byte) = check.first_difference {
+            if let Some(message) = check.failure() {
                 ok = false;
-                reason = format!("stdout differs from fixture at byte {byte}");
+                reason = message;
             }
         } else {
             ok = false;

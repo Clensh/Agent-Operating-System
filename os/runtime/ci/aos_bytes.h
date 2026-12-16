@@ -33,6 +33,15 @@ enum aos_reduction {
 };
 uint64_t aos_reduce_bytes_v1(const void *data, size_t len, uint32_t op, uint32_t arg);
 
+/* An arbitrary byte set. Start with 32 zero bytes and include each byte b
+ * with members[b >> 3] |= 1u << (b & 7). Pass AOS_COUNT, AOS_FIRST_IN,
+ * AOS_FIRST_OUT, AOS_LAST_IN or AOS_LAST_OUT. Search positions are one-based
+ * or zero when absent. A null mask or invalid request returns UINT64_MAX.
+ * All 32 mask bytes follow the same input rules and may overlap data. */
+#define AOS_BYTE_MASK_SIZE 32
+uint64_t aos_classify_bytes_v1(const void *data, size_t len, uint32_t op,
+                              const uint8_t members[AOS_BYTE_MASK_SIZE]);
+
 /* For 1 to 32 ordered operations, pass 2 * count consecutive uint32_t
  * values (operation, argument) and a separate writable buffer for count
  * uint64_t results. Inputs remain stable and cannot overlap the output.
@@ -41,6 +50,13 @@ uint64_t aos_reduce_bytes_v1(const void *data, size_t len, uint32_t op, uint32_t
 #define AOS_MAX_BYTE_CHECKS 32
 uint32_t aos_reduce_many_v1(const void *data, size_t len, const uint32_t *operations,
                             size_t count, uint64_t *results);
+
+/* Same limits, non-overlap rules and return convention as aos_reduce_many_v1.
+ * Each record contains a one-byte classify opcode and 32 membership bytes.
+ * Pack records consecutively with no padding. */
+#define AOS_BYTE_SET_RECORD_SIZE (1 + AOS_BYTE_MASK_SIZE)
+uint32_t aos_classify_many_v1(const void *data, size_t len, const uint8_t *operations,
+                              size_t count, uint64_t *results);
 
 #ifdef __cplusplus
 }

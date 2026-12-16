@@ -28,13 +28,11 @@ impl Search {
 
     // The byte interval [min, max] maps to consecutive wrapping distances.
     // Once the first is outside, the only way back in is through zero.
-    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn excludes(self, min: u8, max: u8) -> bool {
         let start = u16::from(min.wrapping_sub(self.lo));
         self.len == 0 || (start >= self.len && start + u16::from(max - min) < 256)
     }
 
-    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn predicate(self) -> (u8, u16) {
         (self.lo, self.len)
     }

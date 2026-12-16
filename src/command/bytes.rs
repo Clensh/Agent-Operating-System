@@ -3,6 +3,8 @@
 
 #[path = "bytes/batch.rs"]
 pub(crate) mod batch;
+#[path = "bytes/class.rs"]
+pub(crate) mod class;
 #[path = "bytes/reduce.rs"]
 pub(crate) mod reduce;
 

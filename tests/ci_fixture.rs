@@ -1,5 +1,7 @@
 #[path = "support/assertions.rs"]
 mod assertions;
+#[path = "support/byte_output.rs"]
+mod byte_output;
 #[path = "support/ci.rs"]
 mod ci;
 #[path = "support/document.rs"]

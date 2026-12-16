@@ -1,6 +1,6 @@
 //! Compare binary stdout to the pinned reference, independently of the log
 //! limit. Stderr still goes to the ordinary live log. Never publish payloads.
-use super::{bytes, document, records};
+use super::{assertions::Stream, bytes, document, records};
 use serde::Serialize;
 use std::{fs::File, io, os::unix::fs::FileExt, sync::Arc, time::Instant};
 use tokio::io::{AsyncRead, AsyncReadExt};
@@ -45,6 +45,7 @@ pub(crate) enum Expected {
     Bytes { file: Arc<File>, bytes: u64 },
     Records(Arc<records::Index>),
     Document(Arc<document::Plan>),
+    Checks(Box<Stream>),
 }
 
 #[derive(Serialize)]
@@ -54,6 +55,29 @@ pub(crate) struct Comparison {
     pub first_difference: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) records: Option<records::Summary>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) byte_checks: Option<ByteChecks>,
+}
+
+#[derive(Serialize)]
+pub(super) struct ByteChecks {
+    pub count: usize,
+    pub first_failure: Option<usize>,
+}
+
+impl Comparison {
+    pub(super) fn failure(&self) -> Option<String> {
+        if let Some(checks) = &self.byte_checks {
+            if let Some(byte) = self.first_difference {
+                return Some(format!("stdout length differs at byte {byte}"));
+            }
+            return checks
+                .first_failure
+                .map(|i| format!("stdout byte check {i} failed"));
+        }
+        self.first_difference
+            .map(|n| format!("stdout differs from fixture at byte {n}"))
+    }
 }
 
 impl Expected {
@@ -80,6 +104,7 @@ impl Expected {
                 index.check(pipe).await.map(Receipt::Ready)
             }
             Self::Document(plan) => plan.collect(pipe).await,
+            Self::Checks(stream) => stream.check(pipe).await.map(Receipt::Ready),
         }
     }
 }
@@ -120,7 +145,10 @@ pub(super) async fn drain(
     }
 }
 
-async fn take(pipe: &mut (impl AsyncRead + Unpin), block: &mut [u8]) -> io::Result<usize> {
+pub(super) async fn take(
+    pipe: &mut (impl AsyncRead + Unpin),
+    block: &mut [u8],
+) -> io::Result<usize> {
     let mut used = 0;
     while used < block.len() {
         let n = pipe.read(&mut block[used..]).await?;
@@ -187,6 +215,7 @@ async fn exact(
         actual_bytes: received.saturating_add(extra),
         first_difference: first,
         records: None,
+        byte_checks: None,
     })
 }
 
