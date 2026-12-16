@@ -103,6 +103,17 @@ if sdk.is_dir():
             "abi":1,"symbol":"aos_reduce_many_v1","max_operations":32,"node":str(sdk / "aos_bytes.cjs")
         }:
             sys.exit("Incomplete byte batch support")
+        if "aos_classify_bytes_v1" in header:
+            expected_sets = {
+                "abi":1,"symbol":"aos_classify_bytes_v1","mask_bytes":32,"count":4,
+                "first_in":16,"first_out":17,"last_in":18,"last_out":19,"index_base":1,"absent":0
+            }
+            if "aos_classify_many_v1" in header:
+                if info.get("byte_typescript") != str(sdk / "aos_bytes.d.cts"):
+                    sys.exit("Missing byte API TypeScript declarations")
+                expected_sets.update(batch_symbol="aos_classify_many_v1",record_bytes=33,max_operations=32)
+            if info.get("byte_set") != expected_sets:
+                sys.exit("Incomplete byte set support")
         if "AOS_FIRST_IN" in header and info.get("byte_search") != {
             "first_in":16,"first_out":17,"last_in":18,"last_out":19,
             "argument":"lo << 8 | hi","index_base":1,"absent":0

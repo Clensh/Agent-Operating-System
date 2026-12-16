@@ -9,6 +9,15 @@ const source = unbind(Function.prototype.toString)
 const get = unbind(WeakMap.prototype.get)
 const set = unbind(WeakMap.prototype.set)
 const cache = new WeakMap()
+const maxSource = 384
+const slice = unbind(String.prototype.slice)
+const startsWith = unbind(String.prototype.startsWith)
+const endsWith = unbind(String.prototype.endsWith)
+const binary = unbind(BigInt.prototype.toString)
+const integer = BigInt
+const number = Number
+const {fromCharCode} = String
+const all = (1n << 256n) - 1n
 
 function letter(c) {
     return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c === '_' || c === '$'
@@ -19,7 +28,7 @@ function wordChar(c) {
 }
 
 function identify(s) {
-    if (!s.length || s.length > 192) return null
+    if (!s.length) return null
     const list = s[0] === '('
     let i = list ? 1 : 0
     function space() {
@@ -60,7 +69,7 @@ function identify(s) {
         if (i > start && body.length && wordChar(body[body.length - 1]) && wordChar(s[i])) return null
         body += s[i++]
     }
-    if (!b) return predicate(a, body)
+    if (!b) return predicate(a, body, false)
     // Code, identity and optional COUNT argument mirror aos_bytes.h.
     switch (body) {
         case a + '+' + b: return {code: 0, initial: 0, arg: 0}
@@ -70,65 +79,105 @@ function identify(s) {
         case a + '<' + b + '?' + a + ':' + b: return {code: 5, initial: 255, arg: 0}
         case a + '>' + b + '?' + a + ':' + b: return {code: 6, initial: 0, arg: 0}
     }
-    const prefix = a + '+(' + b + '==='
-    if (body.length <= prefix.length) return null
-    for (let j = 0; j < prefix.length; j++) if (prefix[j] !== body[j]) return null
-    let n = 0
-    i = prefix.length
-    while (i < body.length && body[i] >= '0' && body[i] <= '9') {
-        n = n * 10 + (body[i++] - '0')
-        if (n > 255) return null
-    }
-    // Exact decimal spelling excludes octal literals and extra expressions.
-    if (body === prefix + n + '?1:0)' || body === prefix + n + ')') {
-        return {code: 4, initial: 0, arg: n}
-    }
-    return null
+    const prefix = a + '+('
+    if (!startsWith(body, prefix) || !endsWith(body, ')')) return null
+    const end = endsWith(body, '?1:0)') ? -5 : -1
+    return predicate(b, slice(body, prefix.length, end), true)
 }
 
-// Require the entire spelling, including both parameter references and
-// decimal literals. The parser never resolves a closure or invokes the arrow.
-function predicate(key, body) {
-    let i = key.length
-    function number() {
-        while (i < body.length && (body[i] === '<' || body[i] === '>' || body[i] === '=' || body[i] === '!')) i++
+// A comparison of a byte and a literal has exactly 256 possible inputs.
+// Combine their truth tables with normal JS precedence. Reject the entire
+// plan on anything outside this grammar, including a partial match.
+function predicate(key, body, count) {
+    let i = 0
+    function take(text) {
+        if (!startsWith(body, text, i)) return false
+        i += text.length
+        return true
+    }
+    function atom() {
+        if (take('(')) {
+            const value = union()
+            return take(')') ? value : null
+        }
+        if (!take(key)) return null
         const start = i
+        if (!take('===') && !take('!==') && !take('<=') && !take('>=') && !take('<') && !take('>')) return null
+        const op = slice(body, start, i)
+        const digits = i
         let n = 0
         while (i < body.length && body[i] >= '0' && body[i] <= '9') {
             n = n * 10 + (body[i++] - '0')
-            if (n > 255) return -1
+            if (n > 255) return null
         }
-        return i > start ? n : -1
+        if (i === digits || (i - digits > 1 && body[digits] === '0')) return null
+        const bit = 1n << integer(n)
+        switch (op) {
+            case '===': return bit
+            case '!==': return all ^ bit
+            case '<': return bit - 1n
+            case '>=': return all ^ (bit - 1n)
+            case '<=': return 2n * bit - 1n
+            case '>': return all ^ (2n * bit - 1n)
+        }
     }
-    const a = number()
-    if (a < 0) return null
-    switch (body) {
-        case key + '===' + a: return range(a, a, false)
-        case key + '!==' + a: return range(a, a, true)
-        case key + '<' + a: return range(a, 255, true)
-        case key + '>=' + a: return range(a, 255, false)
-        case key + '>' + a: return range(0, a, true)
-        case key + '<=' + a: return range(0, a, false)
+    function intersection() {
+        let left = atom()
+        while (left !== null && take('&&')) {
+            const right = atom()
+            if (right === null) return null
+            left &= right
+        }
+        return left
     }
-    i += 2 + key.length
-    const b = number()
-    if (b < a) return null
-    if (body === key + '>=' + a + '&&' + key + '<=' + b) return range(a, b, false)
-    if (body === key + '<' + a + '||' + key + '>' + b) return range(a, b, true)
-    if (a + 1 < b) {
-        if (body === key + '>' + a + '&&' + key + '<' + b) return range(a + 1, b - 1, false)
-        if (body === key + '<=' + a + '||' + key + '>=' + b) return range(a + 1, b - 1, true)
+    function union() {
+        let left = intersection()
+        while (left !== null && take('||')) {
+            const right = intersection()
+            if (right === null) return null
+            left |= right
+        }
+        return left
     }
-    return null
+    const mask = union()
+    if (mask === null || i !== body.length) return null
+    if (count) {
+        if (mask && (mask & (mask - 1n)) === 0n) return {code: 4, initial: 0, arg: index(mask)}
+    } else {
+        const contiguous = interval(mask, 16) || interval(all ^ mask, 17)
+        if (contiguous) return contiguous
+    }
+    // A cached operation is public and frozen. Keep the 32 bytes immutable
+    // even if a test imports this module and retains a reference to its plan.
+    let arg = ''
+    for (let b = 0n; b < 256n; b += 8n) arg += fromCharCode(number((mask >> b) & 255n))
+    return {code: count ? 4 : 16, initial: 0, arg}
 }
 
-function range(lo, hi, outside) {
-    return {code: outside ? 17 : 16, arg: (lo << 8) | hi, initial: 0}
+function index(bit) {
+    return binary(bit, 2).length - 1
+}
+
+function interval(bits, code) {
+    // Adding the lowest set bit to a single run leaves a power of two.
+    if (!bits) return null
+    const first = bits & -bits
+    const end = bits + first
+    if (end & (end - 1n)) return null
+    return {code, initial: 0, arg: (index(first) << 8) | (index(end) - 1)}
 }
 
 // A loop can create the same inline arrow on every invocation. Reuse its
-// last plan without filling the WeakMap with short-lived closures.
+// last plan without filling the WeakMap with short-lived closures. Keep
+// a small ring of successful spellings for loops running several checks.
+// Neither a function nor its input or result goes into the ring.
 const {freeze} = Object
+const lookup = unbind(Map.prototype.get)
+const save = unbind(Map.prototype.set)
+const forget = unbind(Map.prototype.delete)
+const recent = new Map()
+const keys = new Array(16).fill(undefined)
+let next = 0
 let previous, plan, declined
 module.exports = function operation(fn) {
     if (typeof fn !== 'function') return null
@@ -138,11 +187,21 @@ module.exports = function operation(fn) {
     const s = source(fn)
     if (s === previous) return plan
     if (s === declined) return null
+    if (s.length > maxSource) {
+        set(cache, fn, null)
+        return null
+    }
+    const prepared = lookup(recent, s)
+    if (prepared) return prepared
     const op = identify(s)
     if (op) {
+        if (keys[next] !== undefined) forget(recent, keys[next])
+        keys[next] = s
+        next = (next + 1) % keys.length
+        save(recent, s, op)
         previous = s
         plan = freeze(op)
-    } else if (s.length <= 192) {
+    } else {
         // Repeated closures can capture different values. Only remember
         // to delegate. Never cache a user callback or reuse its result.
         declined = s

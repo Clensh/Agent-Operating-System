@@ -10,6 +10,8 @@ def check(directory):
     library = c.CDLL(str(directory.resolve() / "libaos_bytes.so.1"))
     reductions(library)
     combined(library)
+    classify(library)
+    classify_batch(library)
     python_adapter(directory)
     call = library.aos_compare_bytes_v1
     call.argtypes = [c.c_void_p, c.c_size_t] * 2
@@ -116,6 +118,61 @@ def combined(library):
         assert values[:len(ops) + 2] == [123456789, *expected, 77]
 
 
+def classify_batch(library):
+    scan = library.aos_classify_many_v1
+    scan.argtypes = [c.c_char_p, c.c_size_t, c.c_char_p, c.c_size_t, c.c_void_p]
+    scan.restype = c.c_uint32
+    one = library.aos_classify_bytes_v1
+    values = (c.c_uint64 * 34)(*[73] * 34)
+    out = c.byref(values, 8)
+    mask = sum(1 << x for x in (0, 9, 127, 128, 233, 255)).to_bytes(32, "little")
+    other = bytes(x ^ 255 for x in mask)
+    checks = [(code, table) for code in (4, 16, 17, 18, 19) for table in (mask, other, bytes(32))]
+    checks = checks * 2 + [(4, mask), (4, mask)]
+    raw = b"".join(bytes([code]) + bits for code, bits in checks)
+    for count in (0, 33):
+        assert scan(None, 0, raw, count, out) == 0
+    assert scan(None, 1, raw, 1, out) == 0
+    assert scan(None, 0, None, 1, out) == 0
+    assert scan(None, 0, raw, 1, None) == 0
+    assert scan(None, 0, raw, 1, c.byref(values, 1)) == 0
+    for data in (b"A", b"A" * 32769):
+        assert scan(data, len(data), raw[:-33] + bytes(33), 32, out) == 0
+        assert values[:] == [73] * 34
+    for data in (b"", b"\xff", b"ZZ" * 32769, bytes(range(256)) * 521):
+        answers = [one(data, len(data), code, bits) for code, bits in checks]
+        for n in (1, 2, 8, 9, 32):
+            values[1 + n] = 77
+            assert scan(data or None, len(data), raw, n, out) == n
+            assert values[:n+2] == [73, *answers[:n], 77]
+
+    # Large lists of unrelated masks can share one frequency table.
+    sets = [bytes((b * (17 + 2 * i) ^ i) & 255 for b in range(32)) for i in range(32)]
+    raw = b"".join(b"\x04" + bits for bits in sets)
+    for data in (b"\x9b" * 262147, bytes(range(256)) * 65 + b"\0\xff"):
+        assert scan(data, len(data), raw, 32, out) == 32
+        counts = [data.count(b) for b in range(256)]
+        answers = [sum(n for b,n in enumerate(counts) if bits[b >> 3] & (1 << (b & 7))) for bits in sets]
+        assert values[:] == [73, *answers, 77]
+
+
+def classify(library):
+    scan = library.aos_classify_bytes_v1
+    scan.argtypes = [c.c_char_p, c.c_size_t, c.c_uint32, c.c_char_p]
+    scan.restype = c.c_uint64
+    bad = c.c_uint64(-1).value
+    mask = sum(1 << x for x in (0, 9, 127, 128, 233, 255)).to_bytes(32, "little")
+    assert scan(None, 0, 4, mask) == 0
+    assert scan(None, 1, 4, mask) == bad
+    assert scan(b"a", 1, 4, None) == bad
+    assert scan(b"a", 1, 5, mask) == bad
+    assert scan(b"a", 1 << 32, 4, mask) == bad
+    data = bytes(range(256)) * 257
+    assert [scan(data, len(data), code, mask) for code in (4, 16, 17, 18, 19)] == [
+        6 * 257, 1, 2, len(data), len(data) - 1
+    ]
+
+
 def python_adapter(directory):
     import builtins
     import functools
@@ -151,7 +208,37 @@ def python_adapter(directory):
     assert batch(data) == (sum(data), 29, 11, 28 * 255 + 11, 0, 0, 254, 0, 255, 255, sum(data))
     assert batch(b"") == (0, 0, 0, 0, 0, 255, 0, 255, 0, 0, 0)
     assert api.batch(",".join(["sum"] * 32))(b"abc") == (294,) * 32
+    # Compare identical mixed expressions with and without the native library.
+    original = api._load
+    for loader in (original, lambda: None):
+        api._load = loader
+        query = api.batch("first-in=0+9..12,count-out=0+9..12,sum,count-in=9..13+11+0,last-out=128..255+1")
+        assert query(bytes([9, 11, 0, 3, 255])) == (1, 2, 278, 3, 4)
+        assert query(b"") == (0, 0, 0, 0, 0)
+        assert query(data) == (1, len(data) - 5 * 29, sum(data), 6 * 29, len(data) - 127)
+        single = [api.batch(op) for op in (
+            "first-in=0+255", "last-in=0+255", "count-out=1..127+128..254",
+            "first-out=65+66", "last-out=65+66",
+        )]
+        # Include misses and hits on both sides of the short edge and block cuts.
+        for n in (0, 1, 63, 64, 65, 383, 384, 385, 32769):
+            gap = b"A" * n
+            for pad in (0, 62, 63, 64):
+                data_in = b"B" * pad + b"\xff" + gap + b"\x00" + b"A" * pad
+                for run, answer in zip(single, (pad + 1, len(data_in) - pad, 2,
+                                                pad + 1, len(data_in) - pad)):
+                    assert run(data_in) == (answer,)
+                    assert run(gap) == (0,)
+        # Multiple blocks with the only matches at unaligned boundaries.
+        at_edge = api.batch("first-in=0+255,last-in=0+255,count-out=1..127+128..254")
+        for size in (63, 64, 65, 32767, 32768, 32769, 65535, 65536, 65537):
+            gap = b"A" * size
+            assert at_edge(gap + b"\0\xff" + gap) == (size + 1, size + 2, 2)
+            assert at_edge(gap) == (0, 0, 0)
+    api._load = original
     for func, arg in [
+        (api.batch, "count-in=1++2"), (api.batch, "count-out=3..2"),
+        (api.batch, "last-out=0+"), (api.batch, "first-in=2+256"), (api.batch, "count=1+3"),
         (batch, bytearray(data)), (batch, None), (api.batch, "min,"),
         (api.batch, ",".join(["sum"] * 33)), (api.batch, "sum,unknown"),
         (api.batch, "count=1..3"), (api.batch, "last-out=2..0"), (api.batch, "count=256")
@@ -217,7 +304,10 @@ def node_adapter(binary, sdk, home):
             'assert.deepEqual([...answer], [327685, 1, data.length])\n'
             'assert.equal(data.every((b: number): boolean => b >= 5 && b <= 9), true)\n'
             'assert.equal(data.findLastIndex((b: number) => b === 4), -1)\n'
-            'assert.equal(stats().calls - before, 3)\n'
+            'assert.equal(data.some((x: number) => x === 9 || x === 32 || x >= 128), false)\n'
+            'assert.equal(data.reduce((n: number, x: number) => n + (x === 3 || x === 5 ? 1 : 0), 0), data.length)\n'
+            'assert.deepEqual([...batch("count-in=3+5,last-out=9..10+15")(data)], [data.length, data.length])\n'
+            'assert.equal(stats().calls - before, 5)\n'
         )
         manifest.write_text(json.dumps({"version": 1, "steps": [
             {"id": "builtin", "runner": "node", "native_bytes": True},

@@ -119,6 +119,18 @@ fn locate_the_exact_installed_test_sdk_from_any_workspace() {
     assert_eq!(Path::new(&run(&["--node-preload"], true)), pre);
     let loaded = serde_json::from_str::<Value>(&run(&[], true)).unwrap();
     assert_eq!(loaded["node_preload"], pre.to_str().unwrap());
+    // Node resolves a linked package directory before checking __filename.
+    // The automatic preload and explicit SDK must select the same package.
+    let shared = prefix.join("shared sdk");
+    fs::rename(&sdk, &shared).unwrap();
+    symlink(&shared, &sdk).unwrap();
+    assert_eq!(
+        Path::new(&run(&["--node-preload"], true)),
+        shared.join("preload.cjs")
+    );
+    assert_eq!(Path::new(&run(&["--include"], true)), shared);
+    fs::remove_file(&sdk).unwrap();
+    fs::rename(&shared, &sdk).unwrap();
     assert_eq!(
         loaded["byte_search"],
         json!({"first_in":16,"first_out":17,"last_in":18,"last_out":19,
@@ -135,6 +147,27 @@ fn locate_the_exact_installed_test_sdk_from_any_workspace() {
     assert_eq!(
         batch["byte_batch"],
         json!({"abi":1,"symbol":"aos_reduce_many_v1","max_operations":32,"node":node_batch})
+    );
+    assert!(batch.get("byte_set").is_none());
+    fs::write(&header, "uint64_t aos_classify_bytes_v1(void);").unwrap();
+    let single = serde_json::from_str::<Value>(&run(&[], true)).unwrap();
+    assert_eq!(single["byte_set"]["symbol"], "aos_classify_bytes_v1");
+    assert!(single["byte_set"].get("batch_symbol").is_none());
+    let ts_batch = sdk.join("aos_bytes.d.cts");
+    assert!(batch.get("byte_typescript").is_none());
+    fs::write(&ts_batch, "example").unwrap();
+    fs::write(&header, include_bytes!("../../os/runtime/ci/aos_bytes.h")).unwrap();
+    let sets = serde_json::from_str::<Value>(&run(&[], true)).unwrap();
+    assert_eq!(sets["byte_typescript"], json!(ts_batch));
+    fs::remove_file(&ts_batch).unwrap();
+    symlink(&object, &ts_batch).unwrap();
+    let alias = serde_json::from_str::<Value>(&run(&[], true)).unwrap();
+    assert!(alias.get("byte_typescript").is_none());
+    assert_eq!(
+        sets["byte_set"],
+        json!({"abi":1,"symbol":"aos_classify_bytes_v1","mask_bytes":32,"count":4,
+            "batch_symbol":"aos_classify_many_v1","record_bytes":33,"max_operations":32,
+            "first_in":16,"first_out":17,"last_in":18,"last_out":19,"index_base":1,"absent":0})
     );
     fs::remove_file(&kernel).unwrap();
     symlink(&object, &kernel).unwrap();

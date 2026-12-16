@@ -37,6 +37,7 @@ let backend = 'none'
 
 function enable() {
     if (!eligible()) return 'options'
+    const octet = Function.prototype.call.bind(String.prototype.charCodeAt)
     const View = Uint8Array
     const proto = Object.getPrototypeOf(View.prototype)
     // The intrinsic reads the internal typed-array name. It never consults
@@ -78,14 +79,17 @@ function enable() {
             if (search) {
                 // A proven, side-effect-free comparison can often decide
                 // immediately. Inspect only the requested end of this view.
-                const low = op.arg >> 8
-                const high = op.arg & 255
+                const masked = typeof op.arg === 'string'
+                const low = masked ? 0 : op.arg >> 8
+                const high = masked ? 0 : op.arg & 255
                 const inside = (code & 1) === 0
                 // The search cutoff above ensures at least 1,024 bytes.
                 for (let i = 0; i < 24; i++) {
                     const at = code < 18 ? i : n - 1 - i
                     const byte = self[at]
-                    if ((byte >= low && byte <= high) === inside) {
+                    const member = masked ? (octet(op.arg, byte >> 3) & (1 << (byte & 7))) !== 0 :
+                        byte >= low && byte <= high
+                    if (member === inside) {
                         value = at + 1
                         edges++
                         break

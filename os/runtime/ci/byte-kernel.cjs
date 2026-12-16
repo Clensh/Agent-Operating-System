@@ -16,7 +16,24 @@ function storage(view) {
     if (isArrayBuffer(buffer) && !(resizable && apply(resizable, buffer, []))) return buffer
 }
 
-let many
+const get = Function.prototype.call.bind(WeakMap.prototype.get)
+const put = Function.prototype.call.bind(WeakMap.prototype.set)
+const octet = Function.prototype.call.bind(String.prototype.charCodeAt)
+const masks = new WeakMap()
+const Bytes = Uint8Array
+
+function argument(op) {
+    if (typeof op.arg !== 'string') return op.arg
+    let mask = get(masks, op)
+    if (!mask) {
+        mask = new Bytes(32)
+        for (let b = 0; b < 32; b++) mask[b] = octet(op.arg, b)
+        put(masks, op, mask)
+    }
+    return mask
+}
+
+let many, sets, together
 let backend = 'none'
 function kernel(View, proto) {
     if (process.platform === 'linux' && process.arch === 'x64' && !process.execArgv.includes('--no-addons')) {
@@ -25,19 +42,73 @@ function kernel(View, proto) {
             if (typeof native === 'function') {
                 backend = 'node-api'
                 many = native.many
-                return (self, _n, op, _buffer, code) => native(self, code, op.arg)
+                sets = native.sets
+                return (self, _n, op, _buffer, code) => native(self, code, argument(op))
             }
         } catch { /* Optional on runtimes without Node-API support. */ }
     }
     const offsetOf = descriptor(proto, 'byteOffset').get
     const set = proto.set
     const module = new WebAssembly.Module(readFileSync(join(__dirname, 'bytes.wasm')))
-    const {memory, start, reduce} = new WebAssembly.Instance(module, {}).exports
+    const {memory, start, reduce, mask_start, classify, request_start, output_start, extend} =
+        new WebAssembly.Instance(module).exports
     const chunk = 65536
     const scratch = new View(memory.buffer, start(), chunk)
     if (typeof reduce !== 'function') return
+    const members = typeof mask_start === 'function' && new View(memory.buffer, mask_start(), 32)
+    if (typeof extend === 'function') {
+        const Results = Float64Array
+        const write = Results.prototype.set
+        const program = new View(memory.buffer, request_start(), 33 * 32)
+        const result = output_start()
+        together = function prepare(ops) {
+            const count = ops.length
+            const packed = new View(count * 33)
+            for (let i = 0; i < count; i++) {
+                const {code, arg} = ops[i]
+                if (typeof arg === 'number') {
+                    packed[33 * i] = code
+                    for (let j = 0; j < 4; j++) packed[33 * i + 1 + j] = arg >>> (8 * j)
+                } else {
+                    packed[33 * i] = code | 128
+                    apply(set, packed, [arg, 33 * i + 1])
+                }
+            }
+            const values = new Results(memory.buffer, result, count)
+            return function check(self, n, buffer) {
+                const out = new Results(count)
+                if (n <= 4096) {
+                    apply(set, scratch, [self])
+                    for (let i = 0; i < count; i++) {
+                        const {code, arg} = ops[i]
+                        if (typeof arg === 'number') out[i] = reduce(code, arg, n)
+                        else {
+                            apply(set, members, [arg])
+                            out[i] = classify(code, n)
+                        }
+                    }
+                    return out
+                }
+                const base = apply(offsetOf, self, [])
+                apply(set, program, [packed])
+                for (let i = 0; i < n; i += chunk) {
+                    const len = n - i < chunk ? n - i : chunk
+                    apply(set, scratch, [len === n ? self : new View(buffer, base + i, len)])
+                    if (!extend(count, len, i)) throw new Error('Invalid byte query result')
+                }
+                apply(write, out, [values])
+                return out
+            }
+        }
+    }
     backend = 'wasm'
     return function compute(self, n, op, buffer, code) {
+        const arg = argument(op)
+        const masked = typeof arg !== 'number'
+        if (masked) {
+            if (!members || typeof classify !== 'function') return
+            apply(set, members, [arg])
+        }
         const base = apply(offsetOf, self, [])
         let value = op.initial
         for (let i = 0; i < n;) {
@@ -48,7 +119,8 @@ function kernel(View, proto) {
             // Use only typed-array intrinsics. No .subarray(), species calls,
             // user-defined properties, raw host pointers or borrowed memory.
             apply(set, scratch, [len === n ? self : new View(buffer, base + offset, len)])
-            const part = reduce(code, op.arg, len)
+            const part = masked ? classify(code, len) : reduce(code, arg, len)
+            if (masked && part > len) return undefined
             i += len
             if (code >= 16) {
                 if (part > len) return undefined
@@ -71,4 +143,4 @@ function kernel(View, proto) {
 }
 
 const compute = kernel(Uint8Array, proto)
-module.exports = Object.freeze({backend, compute, many, storage, lengthOf})
+module.exports = Object.freeze({backend, compute, many, sets, together, storage, lengthOf})

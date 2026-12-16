@@ -16,11 +16,14 @@ fn regular(file: &Path) -> bool {
 
 fn directory() -> Result<PathBuf> {
     let exe = env::current_exe()?.canonicalize()?;
-    Ok(exe
-        .parent()
+    // Node compares the preload with its resolved filename. Pin the
+    // entire directory once while retaining the individual file checks.
+    exe.parent()
         .and_then(|bin| bin.parent())
         .context("unable to locate release")?
-        .join("os/runtime/ci"))
+        .join("os/runtime/ci")
+        .canonicalize()
+        .context("unable to locate release SDK")
 }
 
 fn preload(dir: &Path) -> Option<PathBuf> {
@@ -169,10 +172,28 @@ pub(super) fn show(options: &[String]) -> Result<()> {
                 info["byte_search"] = json!({"first_in":16,"first_out":17,"last_in":18,"last_out":19,
                 "argument":"lo << 8 | hi","index_base":1,"absent":0});
             }
+            if let Ok(api) = std::fs::read_to_string(&header)
+                && api.contains("aos_classify_bytes_v1(")
+            {
+                info["byte_set"] = json!({"abi":1,"symbol":"aos_classify_bytes_v1",
+                    "mask_bytes":32,"count":4,"first_in":16,"first_out":17,
+                    "last_in":18,"last_out":19,"index_base":1,"absent":0});
+                if api.contains("aos_classify_many_v1(") {
+                    let sets = &mut info["byte_set"];
+                    sets["batch_symbol"] = json!("aos_classify_many_v1");
+                    sets["record_bytes"] = json!(33);
+                    sets["max_operations"] = json!(crate::command::MAX_BYTE_CHECKS);
+                }
+            }
             let batch = sdk.join("aos_bytes.cjs");
             if regular(&batch) && regular(&sdk.join("byte-kernel.cjs")) {
                 info["byte_batch"] = json!({"abi":1,"symbol":"aos_reduce_many_v1",
                     "max_operations":crate::command::MAX_BYTE_CHECKS, "node":batch});
+                // Keep the existing batch descriptor intact for older clients.
+                let types = sdk.join("aos_bytes.d.cts");
+                if regular(&types) {
+                    info["byte_typescript"] = json!(types);
+                }
             }
             if let Some(file) = node {
                 info["node_preload"] = json!(file);

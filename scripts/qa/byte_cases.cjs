@@ -19,6 +19,8 @@ test('each reduction sees just the requested slice, including partial blocks', (
         [(a, b) => a | b, 0],
         [(a, b) => a & b, 255],
         [(sum, x) => sum + (x === 10 ? 1 : 0), 0],
+        [(n, v) => n + (v === 9 || v === 10 || v === 13 || v === 32 ? 1 : 0), 0],
+        [(n, v) => n + ((v < 64 || v === 255) && v !== 13), 0],
         [(min, x) => min < x ? min : x, 255],
         [(max, x) => max > x ? max : x, 0],
     ]
@@ -50,6 +52,10 @@ test('byte predicates preserve results, direction, view offsets and signed bound
         x => x <= 128, x => x > 200, b => b === 255, b => b >= 0 && b <= 255,
         value => value >= 32 && value <= 126, x => x < 32 || x > 126,
         b => b >= 65 && b <= 65, x => x < 0 || x > 255,
+        b => b === 9 || b === 13 || b === 255, b => b !== 127 && b !== 230,
+        x => x >= 65 && x <= 90 || x >= 97 && x <= 122 || x === 95,
+        x => (x === 65 || x === 127) && (x !== 127 || x > 255),
+        x => x > 128 && x < 129, x => x < 65 || x > 5,
         n => n > 64 && n < 128, n => n <= 0 || n >= 250,
     ]
     const before = stats()
@@ -99,20 +105,24 @@ test('fallback keeps arbitrary predicates, short circuits and exceptional calls 
     const cutoff = 2
     assert.equal(data.every(b => b >= cutoff), false)
     assert.equal(data.some(x => x === 256), false)
-    assert.equal(data.some(b => b > 128 && b < 129), false)
     assert.equal(data.some(match, 1, 2), true)
     assert.equal(data.some(x => x === 0xff), false)
-    assert.equal(data.some(x => x === 0 || x === 255), true)
+    assert.equal(data.some(x => x === 250 || x === limitFromCaller()), true)
+    function limitFromCaller() { return 65 }
+    assert.equal(data.some(x => x === 204 || x == 65), true)
+    assert.equal(data.some(x => x < 0 || x > 255 || 1), true)
     assert.equal(data.some(x => x /* space */ === 0), true)
-    assert.equal(data.some(x => x < 65 || x > 5), true)
     // Whitespace between identifiers must not change token boundaries.
-    const extra = 1
-    assert.equal(data.some(typeofextra => typeof extra === 65), false)
-    assert.equal(data.reduce((n, typeofextra) => n + (typeof extra === 65), 0), 0)
     let observed = 0
     function Read() { observed++ }
     assert.equal(data.some(newRead => new Read === 65), false)
     assert.equal(observed, data.length)
+    const extra = 1
+    assert.equal(data.some(typeofextra => typeof extra === 65), false)
+    assert.equal(data.some(voidextra => void extra === 65 || voidextra === 220), false)
+    assert.equal(data.reduce((n, typeofextra) => n + (typeof extra === 65), 0), 0)
+    assert.equal(data.reduce((n, b) => n + (b === 0 || b === 65 ? 2 : 1), 0), 2 * data.length)
+    assert.equal(data.reduce((n, b) => n + (b === 0 || b === 65), 1), data.length + 1)
     assert.equal(data.some(async x => x === 22), true)
     assert.equal(new Int8Array(4096).fill(-1).every(b => b < 0), true)
     assert.equal(data.subarray(0, 1).some(match), true)
@@ -210,6 +220,10 @@ test('immediate decisions do not cross the adapter boundary or inspect the wrong
 test('compiled checks stay ordered across calls and reject unstable or malformed inputs', () => {
     const {batch, backend} = require(join(process.env.AOS_BYTES_SDK, 'aos_bytes.cjs'))
     assert.equal(backend, stats().backend)
+    const set = batch('first-in=0+9..12,count-out=0+9..12,sum,count-in=9..13+11+0,last-out=128..255+1')
+    assert.deepEqual([...set(bytes)], [2, bytes.length - 1, total, 1, 2])
+    assert.deepEqual([...set(Uint8Array.of(9, 11, 0, 3, 255))], [1, 2, 278, 3, 4])
+    assert.deepEqual([...set(new Uint8Array())], [0, 0, 0, 0, 0])
     const run = batch('sum,count=255,min,max,xor,and,or,first-in=0,last-in=0,first-out=255..255,sum')
     const result = run(bytes)
     assert.ok(result instanceof Float64Array)
@@ -219,6 +233,7 @@ test('compiled checks stay ordered across calls and reject unstable or malformed
     assert.equal(run(bytes)[0], total)
     assert.deepEqual([...batch(Array(32).fill('count=0').join(','))(bytes)], Array(32).fill(1))
     for (const spec of [null, [], '', ',sum', 'sum,', 'sum,constructor', 'or=1', 'count',
+        'count-in=1++2', 'count-out=3..2', 'first-in=2+256', 'last-out=0+', 'count=1+3',
         'count=-1', 'count=256', 'count=1e1', 'first-in=..5', 'last-out=3..2',
         'last-in=1..2..3', 'count=1..2', Array(33).fill('max').join(',')]) {
         assert.throws(() => batch(spec), TypeError)
@@ -229,7 +244,19 @@ test('compiled checks stay ordered across calls and reject unstable or malformed
         new Uint8Array(new ArrayBuffer(16, {maxByteLength: 32})), new Uint32Array(2),
         new Proxy(bytes, {}), null, []]) assert.throws(() => run(invalid), TypeError)
     if (backend !== 'node-api') return
-    const {many} = require(join(process.env.AOS_BYTES_SDK, 'bytes.node'))
+    const {many, sets} = require(join(process.env.AOS_BYTES_SDK, 'bytes.node'))
+    const selector = new Uint8Array(33 * 2)
+    selector[0] = 4
+    selector[1] = 1
+    selector[33] = 18
+    selector[34] = 1
+    assert.deepEqual([...sets(bytes, selector)], [1, bytes.lastIndexOf(0) + 1])
+    selector[33] = 0
+    for (const bad of [null, selector, detached, new Uint8Array(), new Uint8Array(32),
+        new Uint8Array(33 * 33), new Uint8Array(new SharedArrayBuffer(33)),
+        new Uint32Array(33), new Proxy(selector, {})]) {
+        assert.equal(sets(bytes, bad), undefined)
+    }
     const codes = new Uint32Array([0, 0, 4, 0])
     assert.deepEqual([...many(bytes, codes)], [total, 1])
     for (const invalid of [null, [0, 0], new Uint32Array(), new Uint32Array(3),
@@ -240,6 +267,73 @@ test('compiled checks stay ordered across calls and reject unstable or malformed
     assert.equal(many(detached, codes), undefined)
     assert.equal(many(new Uint8Array(new SharedArrayBuffer(8)), codes), undefined)
     assert.equal(many(bytes, codes, 1), undefined)
+})
+
+test('mixed batches preserve every block boundary and see subsequent writes', () => {
+    const {batch} = require(join(process.env.AOS_BYTES_SDK, 'aos_bytes.cjs'))
+    const check = batch('last-in=0+17,sum,count-out=2+255,xor,min,max,' +
+        'first-out=2+255,last-in=17,count-in=17+255,first-in=0,count=17')
+    const data = Buffer.alloc(131180, 255).subarray(37, 131110)
+    const saved = check(data)
+    for (const n of [4095, 4096, 4097, 65535, 65536, 65537, 131073]) {
+        const part = data.subarray(0, n)
+        part.fill(255)
+        part[1] = 0
+        part[n - 1] = 17
+        if (n > 65536) part[65535] = 2
+        const extra = Number(n > 65536)
+        const sum = (n - 2 - extra) * 255 + 17 + 2 * extra
+        const xor = ((n - 2 - extra) % 2 * 255) ^ 17 ^ (2 * extra)
+        assert.deepEqual([...check(part)], [n, sum, 2, xor, 0, 255, 2, n, n - 1 - extra, 2, 1])
+        part[1] = 255
+        assert.equal(check(part)[6], n)
+    }
+    assert.deepEqual([...saved], [0, data.length * 255, 0, 255, 255, 255, 0, 0, data.length, 0, 0])
+})
+
+test('WebAssembly refuses malformed blocks without changing any result', () => {
+    const path = join(process.env.AOS_BYTES_SDK, 'bytes.wasm')
+    const module = new WebAssembly.Module(require('node:fs').readFileSync(path))
+    assert.deepEqual(WebAssembly.Module.imports(module), [])
+    const {memory, extend, start, request_start, output_start} =
+        new WebAssembly.Instance(module).exports
+    assert.equal(memory.buffer.byteLength, 131072)
+    assert.throws(() => memory.grow(1), RangeError)
+    assert.equal(typeof extend, 'function')
+    const program = new Uint8Array(memory.buffer, request_start(), 33 * 32)
+    const out = new Float64Array(memory.buffer, output_start(), 32)
+    program.fill(0) // Sum, with one final set count.
+    program[31 * 33] = 128 | 4
+    program[31 * 33 + 1] = 1 << 3
+    new Uint8Array(memory.buffer, start(), 65536).fill(3)
+    assert.equal(extend(32, 65536, 0), 1)
+    assert.deepEqual([...out], [...Array(31).fill(3 * 65536), 65536])
+    const reject = (...args) => {
+        const before = [...out]
+        assert.equal(extend(...args), 0)
+        assert.deepEqual([...out], before)
+    }
+    reject(0, 4, 0)
+    reject(33, 4, 0)
+    reject(1, 65537, 0)
+    reject(32, 4, 0xfffffffc)
+    for (const bad of [255, 7, 128]) {
+        program[31 * 33] = bad
+        reject(32, 4, 0)
+    }
+    program[31 * 33] = 128 | 4
+    for (const bad of [1e20, 65537, 1.5, -1, NaN, Infinity]) {
+        out[31] = bad
+        reject(32, 4, 65536)
+    }
+    out[31] = 65536
+    for (const [op, impossible] of [[1, 256], [4, 65537], [16, 65537], [0, 65536 * 255 + 1]]) {
+        program[0] = op
+        out[0] = impossible
+        reject(32, 4, 65536)
+    }
+    assert.equal(extend(32, 4, 0), 1)
+    assert.deepEqual([...out], [...Array(31).fill(12), 4])
 })
 
 test('the installed backend validates input types even when called directly', () => {
@@ -266,6 +360,14 @@ test('the installed backend validates input types even when called directly', ()
     assert.equal(reduce(bytes, 19, 0xffff), 2)
     for (const arg of [0x0100, -1, 0.1, 65536, 2 ** 32, '0', NaN]) {
         assert.equal(reduce(bytes, 16, arg), undefined)
+    }
+    const bitmap = new Uint8Array(32)
+    bitmap[0] = 1
+    assert.equal(reduce(bytes, 4, bitmap), 1)
+    assert.equal(reduce(bytes, 18, bitmap), 2)
+    assert.equal(reduce(bytes, 1, bitmap), undefined)
+    for (const mask of [bitmap.slice(1), new Uint8Array(33), new Uint8Array(new SharedArrayBuffer(32)), old]) {
+        assert.equal(reduce(bytes, 4, mask), undefined)
     }
     assert.equal(reduce(bytes), undefined)
 })

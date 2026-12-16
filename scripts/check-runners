@@ -15,7 +15,7 @@ from qa.worker import isolated_worker
 
 
 def check(home, binary, names):
-    sdk = binary.parent.parent / "os/runtime/ci"
+    sdk = (binary.parent.parent / "os/runtime/ci").resolve()
     if sdk.is_dir():
         info = json.loads(subprocess.check_output([binary, "ci", "sdk"], timeout=5))
         assert info["symbol"] == "aos_compare_bytes_v1" and info["abi"] == 1
@@ -26,6 +26,13 @@ def check(home, binary, names):
         assert info["byte_batch"] == {
             "abi": 1, "symbol": "aos_reduce_many_v1", "max_operations": 32, "node": str(sdk / "aos_bytes.cjs")
         }
+        assert info["byte_set"] == {
+            "abi": 1, "symbol": "aos_classify_bytes_v1", "mask_bytes": 32, "count": 4,
+            "batch_symbol": "aos_classify_many_v1", "record_bytes": 33, "max_operations": 32,
+            "first_in": 16, "first_out": 17, "last_in": 18, "last_out": 19, "index_base": 1, "absent": 0
+        }
+        assert info["byte_typescript"] == str(sdk / "aos_bytes.d.cts")
+        assert (sdk / "aos_bytes.d.cts").is_file()
         check_bytes(sdk)
         assert info["node_preload"] == str(sdk / "preload.cjs")
         if "node" in names:

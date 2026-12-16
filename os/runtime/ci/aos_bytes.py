@@ -20,6 +20,14 @@ def _load():
         return None
     function.argtypes = [c.c_char_p, c.c_size_t, c.c_uint32, c.c_uint32]
     function.restype = c.c_uint64
+    if hasattr(lib, "aos_classify_bytes_v1"):
+        classify = lib.aos_classify_bytes_v1
+        classify.argtypes = [c.c_char_p, c.c_size_t, c.c_uint32, c.c_char_p]
+        classify.restype = c.c_uint64
+    if hasattr(lib, "aos_classify_many_v1"):
+        sets = lib.aos_classify_many_v1
+        sets.argtypes = [c.c_char_p, c.c_size_t, c.c_char_p, c.c_size_t, c.POINTER(c.c_uint64)]
+        sets.restype = c.c_uint32
     if hasattr(lib, "aos_reduce_many_v1"):
         many = lib.aos_reduce_many_v1
         many.argtypes = [c.c_char_p, c.c_size_t, c.POINTER(c.c_uint32), c.c_size_t, c.POINTER(c.c_uint64)]
@@ -120,19 +128,56 @@ def _byte(text):
     return int(text)
 
 
+def _interval(term):
+    a, sep, b = term.partition("..")
+    lo, hi = _byte(a), _byte(b if sep else a)
+    if lo > hi:
+        raise ValueError("byte range is reversed")
+    return lo, hi
+
+
 def _decode(name):
     if name in _SIMPLE:
         return _SIMPLE[name], 0
     kind, _, value = name.partition("=")
     if kind == "count":
         return 4, _byte(value)
-    if kind not in _RANGE:
+    if kind in _RANGE and "+" not in value:
+        lo, hi = _interval(value)
+        return _RANGE[kind], (lo << 8) | hi
+    if kind not in _RANGE and kind not in ("count-in", "count-out"):
         raise ValueError("unknown byte operation")
-    a, sep, b = value.partition("..")
-    lo, hi = _byte(a), _byte(b if sep else a)
-    if lo > hi:
-        raise ValueError("byte range is reversed")
-    return _RANGE[kind], (lo << 8) | hi
+    bits = 0
+    for term in value.split("+"):
+        lo, hi = _interval(term)
+        bits |= (1 << (hi + 1)) - (1 << lo)
+    if kind == "count-out":
+        bits ^= (1 << 256) - 1
+    return _RANGE.get(kind, 4), bits.to_bytes(32, "little")
+
+
+def _members(data, code, mask, native):
+    if native is not None:
+        result = native(data, len(data), code, mask)
+        if result == 0xFFFFFFFFFFFFFFFF:
+            raise RuntimeError("native byte set rejected")
+        return result
+
+    # Without the optional library, translate one bounded block at a time
+    # to membership flags in C. Searches check a short edge first.
+    if code == 4:
+        return builtins.sum(data[i:i + 32768].translate(mask).count(1)
+                            for i in range(0, len(data), 32768))
+    find = bytes.rfind if code & 2 else bytes.find
+    offset = 0
+    while offset < len(data):
+        width = builtins.min(64 if offset == 0 else 32768, len(data) - offset)
+        start = len(data) - offset - width if code & 2 else offset
+        at = find(data[start:start + width].translate(mask), 1 - (code & 1))
+        if at >= 0:
+            return start + at + 1
+        offset += width
+    return 0
 
 
 def _ordinary(data, op, arg):
@@ -150,6 +195,38 @@ def _ordinary(data, op, arg):
     return functools.reduce(_OPERATORS[op], data, 255 if op == 3 else 0)
 
 
+def _batch_call(lib, ops, *, sets=False):
+    method = "aos_classify_many_v1" if sets else "aos_reduce_many_v1"
+    call = getattr(lib, method, None)
+    if not ops or call is None:
+        return None
+    import ctypes as c
+
+    n = len(ops)
+    if sets:
+        codes = b"".join(bytes([code]) + mask for code, mask in ops)
+    else:
+        codes = (c.c_uint32 * (2 * n))(*(x for pair in ops for x in pair))
+    output = c.c_uint64 * n
+
+    def execute(data):
+        result = output()
+        if call(data, len(data), codes, n, result) != n:
+            raise RuntimeError("native batch rejected")
+        return result
+
+    return execute
+
+
+_BOOL = bytes.maketrans(b"01", b"\x00\x01")
+
+
+def _table(bits):
+    # A bitmap is little-endian. Reverse the printed bits to put byte 0 first.
+    binary = format(int.from_bytes(bits, "little"), "0256b")
+    return binary[::-1].encode("ascii").translate(_BOOL)
+
+
 def batch(spec):
     """Compile 1–32 comma-separated checks for reuse on immutable bytes.
 
@@ -161,24 +238,49 @@ def batch(spec):
     if len(spec) > 1024 or spec.count(",") >= 32:
         raise ValueError("at most 32 operations per buffer")
     ops = tuple(_decode(name) for name in spec.split(","))
-    n = len(ops)
-    call = getattr(_load(), "aos_reduce_many_v1", None)
-    if call is not None:
-        import ctypes as c
+    lib = _load()
+    classify = getattr(lib, "aos_classify_bytes_v1", None)
+    simple = tuple(type(arg) is int for _, arg in ops)
+    plain = tuple(op for op, flag in zip(ops, simple) if flag)
+    masks = tuple(op for op, flag in zip(ops, simple) if not flag)
+    ordinary = _batch_call(lib, plain)
+    grouped = _batch_call(lib, masks, sets=True) if len(masks) > 1 else None
+    if classify is None and grouped is None:
+        masks = tuple((code, _table(mask)) for code, mask in masks)
 
-        codes = (c.c_uint32 * (2 * n))(*(x for pair in ops for x in pair))
-        output = c.c_uint64 * n
+    single = len(masks) == 1 and not plain
+    if single:
+        code, mask = masks[0]
+        table = _table(mask) if classify is not None else mask
+        find = bytes.rfind if code & 2 else bytes.find
+        wanted = 1 - (code & 1)
 
     def check(data):
         if type(data) is not bytes:
             raise TypeError("expected immutable bytes")
         if len(data) > 0xFFFFFFFF:
             raise ValueError("too many input bytes")
-        if call is None:
-            return tuple(_ordinary(data, *op) for op in ops)
-        values = output()
-        if call(data, len(data), codes, n, values) != n:
-            raise RuntimeError("native batch rejected")
-        return tuple(values)
+        if single:
+            # Avoid the FFI call on a small input or an immediate search hit.
+            if len(data) <= 384:
+                flags = data.translate(table)
+                return (flags.count(1) if code == 4 else find(flags, wanted) + 1,)
+            if code >= 16 and classify is not None:
+                start = len(data) - 64 if code & 2 else 0
+                hit = find(data[start:start + 64].translate(table), wanted)
+                if hit >= 0:
+                    return (start + hit + 1,)
+            return (_members(data, code, mask, classify),)
+        if not plain and grouped:
+            return tuple(grouped(data))
+        values = ordinary(data) if ordinary else (_ordinary(data, *op) for op in plain)
+        if not masks:
+            return tuple(values)
+        selected = grouped(data) if grouped else (
+            _members(data, code, arg, classify) for code, arg in masks)
+        if not plain:
+            return tuple(selected)
+        a, b = iter(values), iter(selected)
+        return tuple(next(a) if flag else next(b) for flag in simple)
 
     return check
