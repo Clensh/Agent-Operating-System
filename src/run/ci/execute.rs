@@ -90,6 +90,8 @@ impl Runner<'_> {
         }
         let scratch = self.scratch.open(pipeline.recipes[i].scratch_mib, None)?;
         let pool = pipeline.recipes[i].worker_pool.as_ref();
+        let reporter = pipeline.recipes[i].report;
+        let capture = super::report::Capture::open(reporter)?;
         let commands = if let Some(task) = runner {
             commands::plan(task, &dir, threads, |exe| bytes.program(exe, &[]))?
         } else {
@@ -97,6 +99,7 @@ impl Runner<'_> {
             // since planning. Only replacements need new strings.
             let mut args = spec.argv.iter().enumerate().map(|(index, arg)| {
                 pool.and_then(|w| w.argument(index, arg, threads))
+                    .or_else(|| capture.as_ref().and_then(|f| f.argument(arg)))
                     .or_else(|| builds.and_then(|b| b.argument(pipeline, arg)))
                     .map_or_else(|| Cow::Borrowed(OsStr::new(arg)), Cow::Owned)
             });
@@ -113,8 +116,7 @@ impl Runner<'_> {
             .node_compile_cache
             .then(|| super::node_cache::create(scratch.as_ref()))
             .transpose()?;
-        let partial = pipeline.recipes[i]
-            .report
+        let partial = reporter
             .is_some_and(super::report::Reporter::is_vitest)
             .then(std::cell::RefCell::<super::report::Observed>::default);
         let mut output = run_commands(
@@ -150,9 +152,11 @@ impl Runner<'_> {
             },
         )
         .await?;
-        let checked = pipeline.recipes[i]
-            .report
-            .map(|r| r.check(&mut output, true));
+        let checked = if let Some(r) = reporter {
+            Some(r.check(&mut output, true, capture, &dir).await)
+        } else {
+            None
+        };
         let mut page = json!(output);
         if let Some(result) = checked {
             result.record(&mut page);
@@ -185,6 +189,7 @@ impl Runner<'_> {
                     threads,
                     output.cost,
                     allocation.pair_millicores,
+                    &page,
                     || sample.command_cpu(),
                 ) && (!wait.retain_only || spec.worker_share.is_some())
                 {
@@ -193,6 +198,9 @@ impl Runner<'_> {
                     page["worker_pool"]["spare_cpu"] = json!(wait.spare);
                     if let Some(pair) = allocation.pair_millicores {
                         page["worker_pool"]["pair_millicores"] = json!(pair);
+                    }
+                    if wait.timed_pair {
+                        page["worker_pool"]["timed_pair"] = json!(true);
                     }
                     if wait.retain_only {
                         page["worker_pool"]["retain_only"] = json!(true);

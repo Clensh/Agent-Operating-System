@@ -197,6 +197,9 @@ impl Pipeline {
                     decl.scratch_mib.unwrap_or(0),
                 )?;
             }
+            if let Some(report) = decl.report {
+                report.validate_argv(&step.argv)?;
+            }
             if decl.node_compile_cache {
                 super::node_cache::check(&step.argv, decl.scratch_mib)?;
             }

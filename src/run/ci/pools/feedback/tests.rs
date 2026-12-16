@@ -2,6 +2,8 @@ use super::*;
 
 fn reading(n: u8, elapsed: u32, cpu: u64) -> Reading {
     Reading {
+        inventory: None,
+        times: None,
         workers: n,
         ms: elapsed,
         cpu_us: cpu * 1000,
@@ -269,4 +271,34 @@ fn small_quota_evidence_requires_a_real_budget_and_enough_idle_time() {
     assert_eq!(Advice::observe(Some(first), &pair, 8), Some(first));
     assert!(Advice::observe(None, &pair, 8).is_none());
     assert!(Advice::observe(Some(first), &subcore(2, 250, 2200, 825_001), 8).is_none());
+}
+
+#[test]
+fn equal_counts_with_different_junit_inventories_do_not_preserve_a_wider_pool() {
+    let single = serde_json::json!({"ok":true,"reported_tests":159,"elapsed_ms":24_132,
+        "junit":{"inventory_sha256":"a".repeat(64)},"observed_wait":true,
+        "worker_pool":{"workers":1,"measured_cpu_us":1_940_000,"spare_cpu":true}});
+    let trial = Advice::observe(None, &single, 4).unwrap();
+    let pair = serde_json::json!({"ok":true,"reported_tests":159,"elapsed_ms":12_219,
+        "junit":{"inventory_sha256":"a".repeat(64)},"observed_wait":true,
+        "worker_pool":{"workers":2,"measured_cpu_us":1_920_000,"spare_cpu":true,
+            "learned_worker_millicores":500}});
+    let wide = Advice::observe(Some(trial), &pair, 4).unwrap();
+    assert_eq!(wide.share(), Some(250));
+    let mut observation = serde_json::json!({"ok":true,"reported_tests":159,"elapsed_ms":8353,
+        "junit":{"inventory_sha256":"a".repeat(64)},"observed_wait":true,
+        "worker_pool":{"workers":4,"measured_cpu_us":1_974_000,"spare_cpu":true,
+            "learned_worker_millicores":250,"retain_only":true}});
+    let held = Advice::observe(Some(wide), &observation, 4).unwrap();
+    assert_eq!(held.ceiling(), Some(4));
+    let stored = serde_json::to_string(&(127, &held)).unwrap();
+    assert!(stored.len() <= 256);
+    let restored: (usize, Advice) = serde_json::from_str(&stored).unwrap();
+    assert_eq!(restored.1, held);
+    for other in ["b".repeat(64), "invalid".to_owned()] {
+        observation["junit"]["inventory_sha256"] = other.into();
+        assert!(Advice::observe(Some(wide), &observation, 4).is_none());
+    }
+    observation.as_object_mut().unwrap().remove("junit");
+    assert!(Advice::observe(Some(held), &observation, 4).is_none());
 }

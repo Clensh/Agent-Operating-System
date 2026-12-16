@@ -114,16 +114,23 @@ def run(exe, where, argv, workers, env, mode, seq, expected):
             policy=pool.get("learned_worker_millicores"),
             spare=pool.get("spare_cpu"),
             pair=pool.get("pair_millicores"),
+            timed_pair=bool(pool.get("timed_pair")),
             retained=pool.get("retained_max"),
             limited_by=pool.get("limited_by"),
             measured=pool.get("measured_cpu_us"),
             reservation=step["reserved_mib"],
             step_ms=step["elapsed_ms"],
         )
+        if "junit" in step:
+            data["junit"] = step["junit"]
+            data["reported"] = step["reported_tests"]
+        data["hold"] = pool.get("retain_only", False)
         assert mode == "learned" or not data["prior"]
         quota, period = map(int, a["caps"][0].split())
         cpu = 1000 * quota // period
         assert data["policy"] in ((250, 500, cpu // 2) if data["prior"] else (None,))
+        if data["timed_pair"]:
+            assert data["pair"] is not None and data["junit"]["timed"] == data["reported"] > 0
         if data["pair"] is not None:
             assert 500 <= cpu < 1000 and data["pair"] == cpu // 2 and data["observed"]
         if data["retained"] is not None:
@@ -144,6 +151,13 @@ def run(exe, where, argv, workers, env, mode, seq, expected):
     assert sorted(seen) == sorted(argv[-8:]), (seen, argv[-8:])
     rows = scores(report)
     report.unlink()
+    if "junit" in data:
+        summary = data["junit"]
+        calls = [t for k, s, t in rows if not s]
+        assert summary["listed"] == len(rows) and summary["disabled"] == 0
+        assert data["reported"] == summary["passed"] == summary["timed"] == len(calls)
+        assert summary["case_us"] == sum(calls) and summary["slowest_us"] == max(calls)
+        assert re.fullmatch("[0-9a-f]{64}", summary["inventory_sha256"])
     ids = digest([r[:2] for r in rows])
     assert expected in (None, ids), "test names or outcomes changed"
     cpu = b["cpu"] - a["cpu"]
@@ -222,13 +236,26 @@ def main(args):
                 "adaptive": True,
             }
             step = {"id": "standard", "argv": argv, "worker_pool": pool, "memory_mib": 190}
+            if args.junit:
+                # The OS gets a new destination. Keep the runner's original
+                # output so the independent verifier can read it after exit.
+                step["report"] = "junit"
+                step["argv"] = [
+                    "sh", "-ec", 'dest="$1"; shift; "$@" && cp result.xml "$dest"',
+                    "forward", "@junit", *argv,
+                ]
             (folder / ".aos/ci.json").write_text(
                 json.dumps({"version": 1, "timeout_ms": 150000, "steps": [step]})
             )
             reference = None
+            inventory = None
 
             for seq, mode in order(args.rounds, args.direct):
                 result, rows = run(exe, folder, argv, workers, env, mode, seq, reference)
+                if args.junit and mode != "direct":
+                    actual = result["junit"]["inventory_sha256"]
+                    assert inventory in (None, actual)
+                    inventory = actual
                 if reference is None:
                     result["identities"] = [r[:2] for r in rows]
                     reference = result["ids"]
@@ -251,4 +278,5 @@ if __name__ == "__main__":
     p.add_argument("--kind", action="append", choices=tuple(SAMPLES))
     p.add_argument("--rounds", type=int, default=4, choices=range(1, 13))
     p.add_argument("--direct", action="store_true", help="include ordinary CPython in every round")
+    p.add_argument("--junit", action="store_true", help="verify the CI runner’s private XML report too")
     main(p.parse_args())

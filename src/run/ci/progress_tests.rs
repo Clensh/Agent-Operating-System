@@ -82,6 +82,24 @@ fn the_live_reader_accepts_a_full_graph_with_group_failures() {
 }
 
 #[test]
+fn the_queue_shows_junit_outcomes_and_the_slowest_pass_without_exposing_results() {
+    let report = serde_json::json!({"steps":[{
+        "id":"parser","ok":true,"reported_tests":3,
+        "junit":{"passed":3,"skipped":2,"disabled":1,"listed":6,"timed":3,
+            "case_us":170059,"slowest_us":99000, "inventory_sha256":"private"},
+        "stdout":"private"
+    }]});
+    let view = Progress::finished(&report).unwrap();
+    let text = view[0]["test_detail"].as_str().unwrap();
+    assert_eq!(
+        text,
+        "3 passed · 2 skipped · 1 disabled · 99 ms slowest pass"
+    );
+    assert!(!view.to_string().contains("private"));
+    assert!(crate::run::ci::summary(&report).contains(text));
+}
+
+#[test]
 fn the_queue_distinguishes_failed_files_from_failed_cases_without_repeating_the_log() {
     let report = serde_json::json!({"steps":[{
         "id":"site","ok":false,"threads":2,

@@ -9,6 +9,10 @@ use std::{
 
 pub(super) fn read<T: DeserializeOwned>(dir: &Path, name: &str, limit: u64) -> Result<T> {
     let file = files::open_relative(&files::directory(dir)?, name, false)?;
+    Ok(serde_json::from_slice(&read_bytes(&file, limit)?)?)
+}
+
+pub(super) fn read_bytes(file: &std::fs::File, limit: u64) -> Result<Vec<u8>> {
     let meta = file.metadata()?;
     let size = meta.len();
     ensure!(meta.is_file() && size <= limit, "invalid CI record");
@@ -20,7 +24,7 @@ pub(super) fn read<T: DeserializeOwned>(dir: &Path, name: &str, limit: u64) -> R
         bytes.len() as u64 == size,
         "CI record changed while reading"
     );
-    Ok(serde_json::from_slice(&bytes)?)
+    Ok(bytes)
 }
 
 pub(super) fn save(dir: &Path, name: &str, value: &impl Serialize) -> Result<()> {

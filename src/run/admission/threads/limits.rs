@@ -1,17 +1,45 @@
-//! Explain one additional worker at the point where its width freezes.
+//! Limit the workers at launch and explain a constrained width.
 //! A cap may have several causes. Report one constraint we can prove.
 use super::{Cost, Pool, Reservation, Room, Target};
 
+impl Target {
+    fn worker_mib(&self) -> Option<u64> {
+        match self.groups.as_ref()?.cost {
+            Cost::Worker(mib) => Some(mib),
+            _ => None,
+        }
+    }
+}
+
 impl Pool<'_> {
+    // A quiet interval can raise one pool's width for this launch only.
+    // Sibling admissions still use the rolling average.
+    pub(in crate::run) fn distribute_live(
+        &mut self,
+        pending: &[usize],
+        targets: &[Target],
+        quiet: bool,
+    ) -> Option<usize> {
+        if quiet
+            && let [i] = pending
+            && self.active == pending
+            && targets.get(*i).and_then(Target::worker_mib).is_some()
+            && let Some(width) = self.current.quiet_worker_limit()
+        {
+            self.expand(pending, targets, true, width);
+            return (self.threads(*i) > 1).then_some(*i);
+        }
+        self.distribute(pending, targets);
+        None
+    }
+
     pub(in crate::run) fn worker_limit(
         &self,
         i: usize,
         targets: &[Target],
     ) -> Option<&'static str> {
         let target = targets.get(i)?;
-        let Cost::Worker(mib) = target.groups.as_ref()?.cost else {
-            return None;
-        };
+        let mib = target.worker_mib()?;
         let count = self.threads(i);
         if count >= target.max {
             return None;

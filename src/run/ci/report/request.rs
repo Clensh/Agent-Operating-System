@@ -1,6 +1,6 @@
 //! Protect runs split into batches against a runner silently selecting a
 //! different number of tests. Compare before crediting a successful result.
-use super::{Breakdown, Format};
+use super::{Checked, Format, Inventory};
 use crate::run::ci::manifest::provided;
 use serde::{Deserialize, Serialize, de::Error};
 use std::num::NonZeroU32;
@@ -25,6 +25,12 @@ enum Request {
             skip_serializing_if = "Option::is_none"
         )]
         listed: Option<NonZeroU32>,
+        #[serde(
+            default,
+            deserialize_with = "provided",
+            skip_serializing_if = "Option::is_none"
+        )]
+        inventory_sha256: Option<Inventory>,
     },
 }
 
@@ -46,10 +52,17 @@ impl<'de> Deserialize<'de> for Reporter {
             expected,
             files,
             listed,
+            inventory_sha256,
         } = request
         {
-            if (files.is_some() || listed.is_some()) && !matches!(format, Format::Vitest) {
-                return Err(D::Error::custom("files and listed require a Vitest report"));
+            if files.is_some() && format != Format::Vitest {
+                return Err(D::Error::custom("files requires a Vitest report"));
+            }
+            if listed.is_some() && !matches!(format, Format::Vitest | Format::Junit) {
+                return Err(D::Error::custom("listed requires a Vitest or JUnit report"));
+            }
+            if inventory_sha256.is_some() && format != Format::Junit {
+                return Err(D::Error::custom("inventory_sha256 requires a JUnit report"));
             }
             if listed.is_some_and(|n| n < expected) {
                 return Err(D::Error::custom("listed cannot be smaller than expected"));
@@ -70,11 +83,12 @@ impl Reporter {
         matches!(self.format(), Format::Vitest)
     }
 
-    pub(super) fn discrepancy(self, count: u64, stats: Option<&Breakdown>) -> Option<String> {
+    pub(super) fn discrepancy(self, count: u64, checked: &Checked) -> Option<String> {
         let Request::Pinned {
             expected,
             files,
             listed,
+            inventory_sha256,
             ..
         } = self.0
         else {
@@ -85,7 +99,20 @@ impl Reporter {
                 "Test count mismatch. Reported {count}, expected {expected}"
             ));
         }
-        if let Some(stats) = stats {
+        if let Some(stats) = &checked.junit {
+            if let Some(want) = listed
+                && stats.listed() != want.get()
+            {
+                return Some(format!(
+                    "JUnit tests listed mismatch. Reported {}, expected {want}",
+                    stats.listed()
+                ));
+            }
+            if inventory_sha256.is_some_and(|id| id != stats.inventory_sha256) {
+                return Some("JUnit inventory mismatch".into());
+            }
+        }
+        if let Some(stats) = &checked.vitest {
             for (field, got, want) in [
                 ("files", stats.files.total, files),
                 ("tests listed", stats.tests.total, listed),
@@ -110,7 +137,7 @@ mod tests {
 
     #[test]
     fn old_and_pinned_reports_round_trip_unchanged() {
-        for name in ["libtest", "pytest", "tap", "unittest", "vitest"] {
+        for name in ["libtest", "pytest", "tap", "unittest", "vitest", "junit"] {
             for value in [json!(name), json!({"format":name,"expected":2})] {
                 let report: Reporter = serde_json::from_value(value.clone()).unwrap();
                 assert_eq!(report.is_vitest(), name == "vitest");

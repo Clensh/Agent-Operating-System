@@ -64,9 +64,99 @@ impl IoWindow {
     }
 }
 
+// A worker pool fixes its width until the command exits. Require a longer
+// sample than a live suite, no new full IO stalls anywhere and no increase
+// in the rolling average. Never sample by delaying a launch.
+#[derive(Default)]
+pub(crate) struct QuietIo(Option<(Instant, Counters, f64)>);
+
+impl QuietIo {
+    pub(in crate::system) fn observe(&mut self, limits: &super::Limits, now: Instant) -> bool {
+        let c = limits.io_stalls;
+        let io = limits.io_pressure;
+        // Require the host, the process cgroup and no holes between scopes.
+        let complete = !c.unknown && c.scopes >= 3 && c.scopes & c.scopes.wrapping_add(1) == 0;
+        if !complete || !(io > 5. && io <= 10. && limits.memory_pressure <= 2.) {
+            self.0 = None;
+            return false;
+        }
+        self.0
+            .replace((now, c, io))
+            .is_some_and(|(then, prev, avg)| {
+                now.saturating_duration_since(then) >= Duration::from_millis(100)
+                    && io <= avg
+                    && c.scopes == prev.scopes
+                    && c.micros == prev.micros
+            })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn only_a_complete_flat_counter_window_can_fix_the_launch_width() {
+        use super::super::Limits;
+        let mut sample = Limits {
+            io_pressure: 8.,
+            ..Limits::default()
+        };
+        sample.io_stalls.add(0, Some(12345));
+        sample.io_stalls.add(1, Some(99));
+        let now = Instant::now();
+        let allows = |other: Limits, ms| {
+            let mut probe = QuietIo::default();
+            assert!(!probe.observe(&sample, now));
+            probe.observe(&other, now + Duration::from_millis(ms))
+        };
+        assert!(!allows(sample, 99));
+        assert!(allows(sample, 100));
+        assert!(allows(
+            Limits {
+                io_pressure: 5.01,
+                ..sample
+            },
+            500
+        ));
+        assert!(!allows(
+            Limits {
+                io_pressure: 8.01,
+                ..sample
+            },
+            200
+        ));
+        assert!(!allows(
+            Limits {
+                memory_pressure: 2.01,
+                ..sample
+            },
+            200
+        ));
+        for (level, value) in [
+            (0, Some(12346)),
+            (0, Some(12344)),
+            (1, Some(100)),
+            (2, Some(0)),
+            (2, None),
+            (3, Some(10)),
+        ] {
+            let mut changed = sample;
+            changed.io_stalls.add(level, value);
+            assert!(!allows(changed, 500));
+        }
+        for level in [0, 2, 16] {
+            let mut incomplete = Limits {
+                io_pressure: 9.,
+                ..Limits::default()
+            };
+            incomplete.io_stalls.add(0, Some(11));
+            incomplete.io_stalls.add(level, Some(22));
+            let mut probe = QuietIo::default();
+            assert!(!probe.observe(&incomplete, now));
+            assert!(!probe.observe(&incomplete, now + Duration::from_secs(2)));
+        }
+    }
+
     #[test]
     fn only_a_consistent_recent_sample_can_relax_the_disk_cap() {
         let mut start = Counters::default();

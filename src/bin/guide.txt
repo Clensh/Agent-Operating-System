@@ -78,19 +78,30 @@ Compare worker_limits in the plan with worker_pool.workers, limited_by
 and learned_worker_millicores in the result. Small savings or high CPU
 cost can cause a return to fewer workers.
 Use --fresh to compare ordinary sizing without changing history.
-Use a list of env names only for phases that never run at the same time.
+Only sequential phases can share a pool. An env list of names shares one
+count. Use a list of {"name":"BUILD_WORKERS","max":2} objects for separate
+limits. Budget for the most expensive phase, leave adaptive off and check
+worker_pool.phase_workers.
 For pytest use report pytest, a plain terminal summary and --color=no.
 For Vitest use report vitest with one default terminal summary.
-Both count passes only. Omit report for custom terminal output.
+Both count passes only. For JUnit XML use report junit with exactly one
+@junit or --output=@junit argument. Use the runner's output flag.
+Read junit for passed, skipped and disabled counts. Compare timed with passed
+before using p50_us, p95_us and slowest_us. A pinned report can require
+inventory_sha256, including skip status and duplicates.
+Omit report for custom output with no compatible summary.
 For a fixed inventory use report {"format":"vitest","expected":42,"files":7,
-"listed":45}. All reporters support expected. Only Vitest takes files and listed.
+"listed":45}. All reporters support expected. Vitest and JUnit accept listed.
+Only Vitest takes files.
 For a single Vitest argv step, live file counts are provisional. An interrupted
 run can return vitest_partial with file and test counts from the output so far.
 For many Node children in one trusted argv command, node_compile_cache
 with scratch_mib can share compiled code inside this step. Leave it off
 for coverage, profiling or tests of the module loader.
 Each group has one thread, including numerical pool hints. Request a separate
-step with threads for tests that require a larger library pool.
+step with threads for tests that require a larger library pool. On Linux
+x86-64 and ARM64, up to four slots get OPENBLAS_THREAD_TIMEOUT=20 unless
+already set. Check the actual library settings and compare CPU and wall time.
 Each case takes an id and one runner or argv. Compare elapsed_us and optional
 cpu_us in suite.results. Set suite.fixture.max_mib and either argv to generate
 an input or path for an existing file relative to the step. Writable copies

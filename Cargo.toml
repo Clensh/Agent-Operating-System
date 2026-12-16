@@ -19,6 +19,7 @@ futures-util = "0.3"
 hmac = "0.12"
 listenfd = "1"
 memchr = "2.8.4"
+roxmltree = { version = "0.21.3", default-features = false, features = ["std"] }
 rusqlite = { version = "0.44", default-features = false, features = ["bundled"] }
 rustix = { version = "1.1.6", features = ["event","fs","param","pipe","process","thread"] }
 serde = { version = "1", features = ["derive"] }
@@ -32,15 +33,15 @@ uuid = { version = "1", features = ["v4"] }
 
 # sha2 0.10 gates its ARM instruction detection on this feature. Keep
 # the default x86-64 backend and its runtime CPU detection on the VPS.
-[target.'cfg(all(target_os = "macos", target_arch = "aarch64"))'.dependencies]
+[target.'cfg(all(any(target_os = "macos", target_os = "linux"), target_arch = "aarch64"))'.dependencies]
 sha2 = { version = "0.10", features = ["asm"] }
 
 # Use the same CPU detection as sha2 in the freestanding test helper.
 [target.'cfg(target_arch = "x86_64")'.dependencies]
 cpufeatures = "0.2.17"
 
-# Only this Linux ABI uses the raw, non-reaping waitid CPU measurement.
-[target.'cfg(all(target_os = "linux", target_arch = "x86_64", target_pointer_width = "64"))'.dependencies]
+# Raw, non-reaping waitid CPU measurement on these Linux LP64 ABIs.
+[target.'cfg(all(target_os = "linux", any(target_arch = "x86_64", target_arch = "aarch64"), target_pointer_width = "64"))'.dependencies]
 libc = "0.2.191"
 
 [dev-dependencies]

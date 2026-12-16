@@ -1,5 +1,7 @@
 #[path = "support/ci.rs"]
 mod ci;
+#[path = "support/ci_phases.rs"]
+mod phases;
 use ci::{invoke, write};
 use serde_json::json;
 use std::{fs, path::Path, process::Command};
@@ -36,51 +38,6 @@ fn managed_pool_accounts_for_every_process_and_limits_inner_threads() {
     assert_eq!(row["threads"], workers);
     assert_eq!(row["reported_tests"], 14);
     assert_eq!(row["worker_pool"]["workers"], workers);
-}
-
-#[test]
-fn sequential_projects_share_one_reservation_and_use_the_smallest_limit() {
-    let dir = tempfile::tempdir().unwrap();
-    let root = dir.path();
-    let names = ["UNIT_TEST_WORKERS", "BROWSER_TEST_WORKERS"];
-    let mut recipe = json!({"version":1,"steps":[{
-        "id":"site","memory_mib":90,
-        "worker_pool":{"env":names,"max":4,"worker_mib":48},
-        "argv":["sh","-ec",r#"test "$UNIT_TEST_WORKERS:$BROWSER_TEST_WORKERS:$AOS_THREADS" = 1:1:1"#]
-    }]});
-    write(root, recipe.clone());
-    let run = runner(root)
-        .env(names[0], "3")
-        .env(names[1], "1")
-        .args(["run", "--fresh"])
-        .output()
-        .unwrap();
-    assert!(run.status.success(), "{run:?}");
-    let result: serde_json::Value = serde_json::from_slice(&run.stdout).unwrap();
-    let step = &result["steps"][0];
-    assert_eq!(step["worker_pool"]["workers"], 1);
-    assert_eq!(step["worker_pool"]["env"], json!(names));
-    assert_eq!(step["reserved_mib"], 90);
-    for bad in [
-        json!([]),
-        json!([names[0], names[0]]),
-        json!([names[0], "PATH"]),
-        json!([
-            "A_WORKERS",
-            "B_WORKERS",
-            "C_WORKERS",
-            "D_WORKERS",
-            "E_WORKERS",
-            "F_WORKERS",
-            "G_WORKERS",
-            "H_WORKERS",
-            "I_WORKERS"
-        ]),
-    ] {
-        recipe["steps"][0]["worker_pool"]["env"] = bad;
-        write(root, recipe.clone());
-        invoke(root, &["plan"], false);
-    }
 }
 
 #[test]

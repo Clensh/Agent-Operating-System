@@ -1,4 +1,8 @@
-//! Parse an explicitly requested terminal summary. Only successful exits count.
+//! Verify an explicitly requested test report. Only successful exits count.
+mod capture;
+mod junit;
+pub(super) use capture::Capture;
+pub(super) use junit::{Inventory, MAX_CASE_SECONDS, MAX_CASES};
 mod observed;
 mod request;
 pub(super) use request::Reporter;
@@ -7,9 +11,10 @@ pub(super) use observed::{Counts as Partial, Observed};
 use serde::{Deserialize, Serialize};
 use vitest::Breakdown;
 
-#[derive(Clone, Copy, Deserialize, Serialize)]
+#[derive(Clone, Copy, Eq, PartialEq, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
 enum Format {
+    Junit,
     Libtest,
     Pytest,
     Vitest,
@@ -22,6 +27,9 @@ const MISSING: &str = "Test process exited successfully without the requested te
 /// Keep terminal, console and SSH presentation consistent. A teardown
 /// failure can leave every individual assertion green.
 pub(super) fn detail(step: &serde_json::Value) -> Option<String> {
+    if let Some(record) = step.get("junit") {
+        return junit::detail(record);
+    }
     let Some(record) = step.get("vitest") else {
         return Partial::deserialize(step.get("vitest_partial")?)
             .ok()
@@ -73,10 +81,14 @@ pub(super) fn detail(step: &serde_json::Value) -> Option<String> {
 pub(super) struct Checked {
     count: Option<u64>,
     vitest: Option<Breakdown>,
+    junit: Option<junit::Summary>,
 }
 
 impl Checked {
     pub(super) fn record(self, page: &mut serde_json::Value) -> Option<u64> {
+        if let Some(stats) = self.junit {
+            page["junit"] = serde_json::json!(stats);
+        }
         if let Some(stats) = self.vitest {
             page["vitest"] = serde_json::json!(stats);
         }
@@ -90,8 +102,31 @@ impl Checked {
 impl Reporter {
     // A failed process can supply useful diagnostics but never a pass count.
     // Suites require a positive aggregate. Single commands stand on their own.
-    pub(super) fn check(self, output: &mut crate::command::Output, single: bool) -> Checked {
-        let mut checked = self.format().read(&output.stdout, &output.stderr);
+    pub(super) async fn check(
+        self,
+        output: &mut crate::command::Output,
+        single: bool,
+        file: Option<Capture>,
+        dir: &std::path::Path,
+    ) -> Checked {
+        let mut checked = if output.ok
+            && let Some(file) = file
+        {
+            match file.collect(dir).await {
+                Ok(summary) => Checked {
+                    count: Some(summary.passed()),
+                    junit: Some(summary),
+                    ..Default::default()
+                },
+                Err(e) => {
+                    output.ok = false;
+                    output.reason = format!("JUnit report rejected. {e}");
+                    return Checked::default();
+                }
+            }
+        } else {
+            self.format().read(&output.stdout, &output.stderr)
+        };
         let count = checked.count.take();
         if !output.ok {
             return checked;
@@ -99,7 +134,7 @@ impl Reporter {
         if let Some(n) = count
             && (n != 0 || !single)
         {
-            if let Some(reason) = self.discrepancy(n, checked.vitest.as_ref()) {
+            if let Some(reason) = self.discrepancy(n, &checked) {
                 output.ok = false;
                 output.reason = reason;
             } else {
@@ -126,6 +161,7 @@ impl Format {
 
     fn read(self, stdout: &str, stderr: &str) -> Checked {
         let value = match self {
+            Self::Junit => return Checked::default(),
             Self::Pytest => {
                 return Checked {
                     count: pytest(stdout),
@@ -137,6 +173,7 @@ impl Format {
                 return Checked {
                     count: vitest.as_ref().and_then(Breakdown::passes),
                     vitest,
+                    ..Default::default()
                 };
             }
             Self::Libtest => stdout.lines().rev().find_map(|s| {
@@ -155,7 +192,7 @@ impl Format {
         // Never allow an untrusted count to overflow the aggregate.
         Checked {
             count: value.and_then(decimal).map(u64::from),
-            vitest: None,
+            ..Default::default()
         }
     }
 }

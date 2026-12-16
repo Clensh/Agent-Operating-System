@@ -5,7 +5,7 @@ mod counters;
 mod file_lock;
 pub(crate) use budget::Budget;
 pub use capabilities::capabilities;
-pub(crate) use capacity::stalls::IoWindow;
+pub(crate) use capacity::stalls::{IoWindow, QuietIo};
 pub(crate) use file_lock::FileLock;
 pub mod github;
 mod metrics;

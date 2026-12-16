@@ -2,7 +2,10 @@
 //! additional worker before launch, then freeze the count for the command.
 mod feedback;
 mod sample;
+mod timing;
+mod variables;
 pub(super) use feedback::Advice;
+use variables::Variables;
 
 use super::manifest::{MAX_LANES, provided};
 use crate::run::{Step, admission::Target};
@@ -48,79 +51,7 @@ pub(super) struct Workers {
     coordinator_tasks: Option<std::num::NonZeroU32>,
 }
 
-#[derive(Deserialize, Serialize)]
-#[serde(untagged)]
-enum Variables {
-    One(String),
-    Sequential(Vec<String>),
-}
-
-impl Variables {
-    fn names(&self) -> &[String] {
-        match self {
-            Self::One(name) => std::slice::from_ref(name),
-            Self::Sequential(names) => names,
-        }
-    }
-
-    fn limit(&self, mut max: usize, read: impl Fn(&str) -> Option<String>) -> Result<usize> {
-        let names = self.names();
-        ensure!(
-            (1..=8).contains(&names.len()),
-            "worker_pool needs 1 to 8 variables"
-        );
-        for (i, name) in names.iter().enumerate() {
-            ensure!(
-                name.len() <= 64
-                    && name.starts_with(|c: char| c.is_ascii_uppercase())
-                    && name.ends_with("_WORKERS")
-                    && name
-                        .bytes()
-                        .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == b'_')
-                    && !names[..i].contains(name),
-                "worker_pool needs distinct uppercase variables ending in _WORKERS"
-            );
-            if let Some(value) = read(name) {
-                let n = value
-                    .parse::<usize>()
-                    .ok()
-                    .filter(|&v| v > 0)
-                    .with_context(|| {
-                        format!("worker_pool inherited an invalid limit for {name}")
-                    })?;
-                max = max.min(n);
-            }
-        }
-        Ok(max)
-    }
-}
-
 const COUNT: &str = "@workers";
-
-// Without an env binding, accept exactly one count position. Keep the
-// executable, paths, shell fragments and all other arguments literal.
-fn count_position(argv: &[String]) -> Result<usize> {
-    let mut found = None;
-    for (index, value) in argv.iter().enumerate().filter(|(_, s)| s.contains(COUNT)) {
-        let valid = value == COUNT
-            || value
-                .strip_suffix(COUNT)
-                .and_then(|v| v.strip_suffix('='))
-                .and_then(|v| v.strip_prefix("--").or_else(|| v.strip_prefix('-')))
-                .is_some_and(|flag| {
-                    flag.starts_with(|c: char| c.is_ascii_alphabetic())
-                        && flag
-                            .bytes()
-                            .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'-' | b'.'))
-                });
-        ensure!(
-            index > 0 && valid && found.is_none(),
-            "expected one @workers argument or -flag=@workers after the program"
-        );
-        found = Some(index);
-    }
-    found.context("worker_pool requires env or an @workers argument")
-}
 
 impl Workers {
     pub fn target(&mut self, step: &mut Step, scratch: u64) -> Result<Target> {
@@ -136,12 +67,16 @@ impl Workers {
                 && (1..=memory.saturating_sub(scratch)).contains(&self.worker_mib),
             "worker_pool requires max from 1 to 64 and worker_mib within the step's usable memory"
         );
-        if let Some(env) = &self.env {
+        if let Some(env) = &mut self.env {
+            ensure!(
+                !self.adaptive || !env.separate(),
+                "adaptive needs one worker count across all phases"
+            );
             self.max = env.limit(self.max, |name| {
                 std::env::var_os(name).map(|v| v.into_string().unwrap_or_default())
             })?;
         } else {
-            self.argument_index = Some(count_position(&step.argv)?);
+            self.argument_index = Some(super::argument::position(&step.argv, COUNT)?);
         }
         if self.adaptive {
             ensure!(
@@ -188,6 +123,13 @@ impl Workers {
         let mut status = serde_json::json!({"workers":workers});
         if let Some(env) = &self.env {
             status["env"] = serde_json::json!(env);
+            if env.separate() {
+                let mut phases = serde_json::Map::new();
+                env.each(workers, |name, n| {
+                    phases.insert(name.into(), n.into());
+                });
+                status["phase_workers"] = phases.into();
+            }
         } else {
             status["argument_index"] = self.argument_index.into();
         }
@@ -211,9 +153,13 @@ impl Workers {
         debug_assert!((1..=self.max).contains(&workers));
         let slots = workers.to_string();
         if let Some(env) = &self.env {
-            for name in env.names() {
-                command.env(name, &slots);
-            }
+            env.each(workers, |name, n| {
+                if n == workers {
+                    command.env(name, &slots);
+                } else {
+                    command.env(name, n.to_string());
+                }
+            });
         }
         command.env("AOS_THREADS", slots);
     }
@@ -221,18 +167,3 @@ impl Workers {
 
 #[cfg(test)]
 mod tests;
-
-#[cfg(test)]
-mod variable_tests {
-    use super::*;
-    #[test]
-    fn inherited_limit_can_only_narrow_the_pool() {
-        let env = Variables::One("APP_WORKERS".into());
-        let limit = |max, value: &str| env.limit(max, |_| Some(value.into()));
-        assert_eq!(limit(8, "3").unwrap(), 3);
-        assert_eq!(limit(3, "12").unwrap(), 3);
-        for value in ["", "0", "auto", "-1"] {
-            assert!(limit(8, value).is_err());
-        }
-    }
-}

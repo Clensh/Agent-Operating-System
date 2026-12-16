@@ -3,7 +3,10 @@
 use tokio::process::Command;
 
 pub(super) fn configure(cmd: &mut Command, slots: usize) {
-    apply(cmd, slots, |name| std::env::var(name).ok())
+    // Even an empty or non-UTF-8 inherited value is an explicit setting.
+    apply(cmd, slots, |name| {
+        std::env::var_os(name).map(|value| value.into_string().unwrap_or_default())
+    })
 }
 
 fn apply(cmd: &mut Command, slots: usize, read: impl Fn(&str) -> Option<String>) {
@@ -58,6 +61,23 @@ fn apply(cmd: &mut Command, slots: usize, read: impl Fn(&str) -> Option<String>)
         }
     }
 
+    // A compute library can resize its pool after startup. On small
+    // allocations, long active waits consume the same quota as test code.
+    // In pthread OpenBLAS this value is a shift count, not milliseconds.
+    #[cfg(all(
+        target_os = "linux",
+        any(target_arch = "aarch64", target_arch = "x86_64")
+    ))]
+    {
+        const WAIT: &str = "OPENBLAS_THREAD_TIMEOUT";
+        if (1..=4).contains(&slots)
+            && read(WAIT).is_none()
+            && !cmd.as_std().get_envs().any(|(key, _)| key == WAIT)
+        {
+            cmd.env(WAIT, "20");
+        }
+    }
+
     // Set the active size only. Leave the library's user-configurable
     // ceiling alone so a program can still manage its own pool.
     let limit = count("NUMEXPR_MAX_THREADS").unwrap_or(64);
@@ -71,6 +91,40 @@ fn apply(cmd: &mut Command, slots: usize, read: impl Fn(&str) -> Option<String>)
 mod tests {
     use super::*;
     use std::collections::BTreeMap;
+
+    #[test]
+    #[cfg(all(
+        target_os = "linux",
+        any(target_arch = "aarch64", target_arch = "x86_64")
+    ))]
+    fn bounded_numeric_waits_respect_parent_and_child_settings() {
+        const KEY: &str = "OPENBLAS_THREAD_TIMEOUT";
+        for (threads, inherited, local, expected) in [
+            (1, None, None, Some(Some("20"))),
+            (4, None, None, Some(Some("20"))),
+            (5, None, None, None),
+            (2, Some(""), None, None),
+            (2, Some("28"), None, None),
+            (2, None, Some(Some("23")), Some(Some("23"))),
+            (2, None, Some(None), Some(None)),
+        ] {
+            let mut cmd = Command::new("program");
+            match local {
+                Some(Some(v)) => cmd.env(KEY, v),
+                Some(None) => cmd.env_remove(KEY),
+                None => &mut cmd,
+            };
+            apply(&mut cmd, threads, |name| {
+                inherited.filter(|_| name == KEY).map(str::to_owned)
+            });
+            let actual = cmd
+                .as_std()
+                .get_envs()
+                .find(|&(key, _)| key == KEY)
+                .map(|(_, value)| value.map(|s| s.to_str().unwrap()));
+            assert_eq!(actual, expected, "allocation of {threads} threads");
+        }
+    }
 
     #[test]
     fn native_node_builds_use_the_package_setting_and_honor_smaller_limits() {

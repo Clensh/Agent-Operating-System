@@ -6,6 +6,7 @@ pub(in crate::run::ci) struct Wait {
     pub charged_us: u64,
     pub spare: bool,
     pub retain_only: bool,
+    pub timed_pair: bool,
 }
 
 // Require at most 30% per worker before doubling, projecting to 60%.
@@ -30,6 +31,7 @@ pub(in crate::run::ci) fn pool_wait(
     workers: usize,
     cost: Cost,
     pair: Option<u16>,
+    result: &serde_json::Value,
     sample: impl FnOnce() -> Option<CommandCpu>,
 ) -> Option<Wait> {
     let command = cost.cpu_us?;
@@ -44,20 +46,40 @@ pub(in crate::run::ci) fn pool_wait(
     let elapsed = ms * 1000;
     let lost = u128::from(lost);
     let stalled = u128::from(stalled);
-    if group == 0 || lost * 2 > elapsed || stalled * 5 > elapsed {
+    if group == 0 || lost * 2 > elapsed || stalled > lost {
         return None;
     }
     let charged_us = group.max(command);
-    if pair.is_some() {
-        // Below one core, charge the full lost interval before testing
-        // against the smaller quota. Limit this stricter path to two slots.
-        return (stalled * 10 <= elapsed
-            && within_budget(charged_us, elapsed - lost, workers, pair))
-        .then_some(Wait {
+    if let Some(half) = pair {
+        // With no timing evidence, charge the full lost interval before
+        // evaluating the smaller quota, as for earlier records.
+        let ordinary =
+            stalled * 10 <= elapsed && within_budget(charged_us, elapsed - lost, workers, pair);
+        if !ordinary {
+            // Complete case clocks can confirm real work to overlap. A
+            // wider pair has to prove itself against the single worker in
+            // feedback. Stalls remain bounded independently of CPU usage.
+            let acceptable = match workers {
+                1 => lost * 4 <= elapsed && stalled * 5 <= elapsed,
+                2 => stalled * 10 <= elapsed * 3,
+                _ => false,
+            };
+            if !acceptable
+                || !super::timing::Times::from_report(result)?
+                    .supports_pair(elapsed, workers, charged_us, half)
+            {
+                return None;
+            }
+        }
+        return Some(Wait {
             charged_us,
             retain_only: false,
             spare: false,
+            timed_pair: !ordinary,
         });
+    }
+    if stalled * 5 > elapsed {
+        return None;
     }
     // A synchronized burst can charge several CFS run queues at once.
     // Above 10%, permit only a proven width. Deduct at least the full
@@ -68,163 +90,10 @@ pub(in crate::run::ci) fn pool_wait(
     within_budget(charged_us, available, workers, None).then_some(Wait {
         charged_us,
         retain_only,
+        timed_pair: false,
         spare: spare_for_quarter(charged_us, available * workers as u128),
     })
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn retaining_a_measured_pair_is_not_a_request_to_double_it_again() {
-        let signal = Cost {
-            cpu_us: Some(2_620_000),
-            blocked: true,
-            ..Cost::default()
-        };
-        let measure = |workers, used| {
-            pool_wait(14_300, workers, signal, Some(250), || {
-                Some(CommandCpu {
-                    used,
-                    lost: 5_860_000,
-                    stalled: 1_040_000,
-                })
-            })
-        };
-        // 4.22 CPU seconds remain after charging the full throttle time.
-        // Never start from this usage with one worker. Two are at their cap.
-        assert!(measure(1, 2_620_000).is_none());
-        assert!(measure(2, 2_620_000).is_some());
-        assert!(measure(2, 3_165_000).is_some());
-        assert!(measure(2, 3_165_001).is_none());
-    }
-
-    #[test]
-    fn a_small_pool_pays_for_all_lost_quota_before_it_can_split() {
-        let signal = Cost {
-            cpu_us: Some(50_000),
-            blocked: true,
-            ..Cost::default()
-        };
-        let measure = |workers, used, lost, stalled| {
-            pool_wait(2000, workers, signal, Some(250), || {
-                Some(CommandCpu {
-                    used,
-                    lost,
-                    stalled,
-                })
-            })
-        };
-        // One second remains after the quota stall. Under half a CPU
-        // a single worker can spend at most 150 ms in that remaining time.
-        let first = measure(1, 150_000, 1_000_000, 200_000).unwrap();
-        assert!(!first.retain_only && !first.spare);
-        assert!(measure(1, 150_001, 1_000_000, 200_000).is_none());
-        assert!(measure(2, 300_000, 1_000_000, 200_000).is_some());
-        assert!(measure(2, 375_001, 1_000_000, 200_000).is_none());
-        assert!(measure(1, 150_000, 1_000_001, 20_000).is_none());
-        assert!(measure(1, 150_000, 780_000, 200_001).is_none());
-        assert!(measure(3, 125_000, 0, 0).is_none());
-    }
-
-    #[test]
-    fn modest_quota_bursts_can_only_request_retention_and_still_charge_stalls() {
-        let signal = Cost {
-            cpu_us: Some(296_000),
-            blocked: true,
-            ..Cost::default()
-        };
-        let sample = |used, lost, stalled| {
-            pool_wait(2000, 2, signal, None, || {
-                Some(CommandCpu {
-                    used,
-                    lost,
-                    stalled,
-                })
-            })
-        };
-        assert!(!sample(675_000, 200_000, 190_000).unwrap().retain_only);
-        assert!(sample(675_000, 200_001, 190_000).unwrap().retain_only);
-        assert!(sample(960_000, 1_000_000, 400_000).unwrap().retain_only);
-        assert!(sample(960_001, 1_000_000, 400_000).is_none());
-        assert!(sample(675_000, 1_000_001, 100_000).is_none());
-        assert!(sample(675_000, 650_000, 400_001).is_none());
-    }
-
-    #[test]
-    fn use_every_descendant_and_exclude_stalls_before_a_second_increase() {
-        let signal = Cost {
-            cpu_us: Some(352_000),
-            blocked: true,
-            ..Cost::default()
-        };
-        let measure = |used| {
-            pool_wait(2000, 2, signal, None, || {
-                Some(CommandCpu {
-                    used,
-                    lost: 100_000,
-                    stalled: 100_000,
-                })
-            })
-            .unwrap()
-        };
-        assert_eq!(measure(1).charged_us, 352_000);
-        assert!(measure(380_000).spare);
-        assert!(!measure(380_001).spare);
-    }
-
-    #[test]
-    fn only_long_voluntary_waits_with_low_whole_group_usage_can_widen_a_pool() {
-        let signal = Cost {
-            cpu_us: Some(360_000),
-            blocked: true,
-            ..Cost::default()
-        };
-        let wait = |workers, ms, cost, sample: Option<(u64, u64)>| {
-            pool_wait(ms, workers, cost, None, || {
-                sample.map(|(used, lost)| CommandCpu {
-                    used,
-                    lost,
-                    stalled: lost,
-                })
-            })
-            .is_some_and(|s| !s.retain_only)
-        };
-        assert!(wait(2, 1000, signal, Some((360_000, 100_000))));
-        assert!(!wait(1, 1000, signal, Some((360_000, 100_000))));
-        assert!(wait(2, 1000, signal, Some((540_000, 100_000))));
-        assert!(!wait(2, 1000, signal, Some((540_001, 100_000))));
-        assert!(!wait(2, 1000, signal, Some((360_000, 100_001))));
-        assert!(!wait(2, 1000, signal, Some((600_001, 0))));
-        assert!(!wait(2, 1000, signal, None));
-        for other in [
-            Cost {
-                blocked: false,
-                ..signal
-            },
-            Cost {
-                cpu_us: None,
-                ..signal
-            },
-            Cost {
-                cpu_us: Some(0),
-                ..signal
-            },
-            Cost {
-                cpu_us: Some(600_001),
-                ..signal
-            },
-        ] {
-            assert!(!wait(2, 1000, other, Some((360_000, 0))));
-        }
-        let tiny = Cost {
-            cpu_us: Some(12_000),
-            ..signal
-        };
-        assert!(!wait(4, 999, tiny, Some((12_001, 0))));
-        assert!(!wait(4, 2000, tiny, Some((12_001, 200_001))));
-        assert!(!wait(4, 2000, tiny, Some((0, 0))));
-        assert!(wait(4, 2000, tiny, Some((12_001, 0))));
-    }
-}
+mod tests;

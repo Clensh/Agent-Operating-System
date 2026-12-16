@@ -18,10 +18,24 @@ mod idle;
 #[cfg(test)]
 mod tests;
 
+pub(super) enum Samples {
+    Read(fn() -> Budget),
+    Pools(crate::system::QuietIo),
+}
+
+impl Samples {
+    fn read(&mut self) -> (Budget, bool) {
+        match self {
+            Self::Read(read) => (read(), false),
+            Self::Pools(io) => Budget::pools(io),
+        }
+    }
+}
+
 pub(super) struct Scheduler<'a> {
     plan: &'a Plan,
     pool: Pool<'a>,
-    sample: fn() -> Budget,
+    sample: Samples,
     deps: Vec<Vec<usize>>,
     pub order: Vec<usize>,
     pub threads: ThreadPlan,
@@ -29,9 +43,17 @@ pub(super) struct Scheduler<'a> {
 
 impl<'a> Scheduler<'a> {
     pub fn new(plan: &'a Plan, deps: Vec<Vec<usize>>, sample: fn() -> Budget) -> Result<Self> {
+        Self::with_samples(plan, deps, Samples::Read(sample))
+    }
+
+    pub fn with_samples(
+        plan: &'a Plan,
+        deps: Vec<Vec<usize>>,
+        mut sample: Samples,
+    ) -> Result<Self> {
         Ok(Self {
             plan,
-            pool: Pool::new(plan, sample())?,
+            pool: Pool::new(plan, sample.read().0)?,
             sample,
             deps,
             order: (0..plan.steps.len()).collect(),
@@ -61,7 +83,7 @@ impl<'a> Scheduler<'a> {
         let Self {
             plan,
             mut pool,
-            sample,
+            mut sample,
             deps,
             order,
             threads,
@@ -77,10 +99,13 @@ impl<'a> Scheduler<'a> {
         let mut evidence = idle::Evidence::default();
         let mut pending = Vec::with_capacity(pool.limit);
         loop {
+            let mut quiet = false;
             if grant.is_some()
                 || (last_sample.elapsed() >= Duration::from_millis(100) && started.contains(&false))
             {
-                pool.refresh(sample());
+                let (now, cleared) = sample.read();
+                pool.refresh(now);
+                quiet = cleared;
                 last_sample = Instant::now();
             }
             let mut remaining = order.as_slice();
@@ -115,7 +140,7 @@ impl<'a> Scheduler<'a> {
                 }
                 started[i] = true;
             }
-            pool.distribute(&pending, &threads.targets);
+            let recovered = pool.distribute_live(&pending, &threads.targets, quiet);
             let waiting = idle::Waiting {
                 evidence,
                 targets: &threads.targets,
@@ -144,6 +169,9 @@ impl<'a> Scheduler<'a> {
                     page["threads"] = json!(allocation.threads);
                     if let Some(percent) = allocation.overlap_cpu_percent {
                         page["overlap_cpu_percent"] = json!(percent);
+                    }
+                    if recovered == Some(i) && page["worker_pool"].is_object() {
+                        page["worker_pool"]["io_recovered"] = json!(true);
                     }
                     if let Some(reason) = limited_by
                         && page["worker_pool"].is_object()

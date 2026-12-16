@@ -54,23 +54,20 @@ impl Outcomes {
         idx: usize,
         case: &Case,
         elapsed: Duration,
-        mut result: Result<Output>,
+        result: Result<(Output, super::Checked)>,
         delay: impl FnOnce() -> Option<u64>,
     ) -> bool {
         let (cost, command_ms, comparing) = result
             .as_ref()
-            .map(|out| (out.cost, out.elapsed_ms, out.stdout_check.is_some()))
+            .map(|(out, _)| (out.cost, out.elapsed_ms, out.stdout_check.is_some()))
             .unwrap_or_default();
         let mut row = json!({"id":case.id,"elapsed_us":elapsed.as_micros()});
-        if let Some(reporter) = case.report
-            && let Ok(out) = result.as_mut()
-            && let Some(n) = reporter.check(out, false).record(&mut row)
-        {
-            *self.reported.get_or_insert(0) += n;
-        }
         let mut difference = None;
         let (ok, reason, stdout, stderr) = match result {
-            Ok(out) => {
+            Ok((out, checked)) => {
+                if let Some(n) = checked.record(&mut row) {
+                    *self.reported.get_or_insert(0) += n;
+                }
                 if let Some(check) = out.stdout_check {
                     self.stdout_checks += 1;
                     // Preserve the command failure when it also returned

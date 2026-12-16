@@ -1,0 +1,68 @@
+#!/usr/bin/env python3
+"""Check the reports emitted by the installed test runners in isolated projects."""
+import json
+import os
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+from qa.programs import FIXTURES
+
+COMMANDS = {
+    "node": ["node", "--test", "--test-reporter=junit", "--test-reporter-destination=@junit",
+             "probe.test.js"],
+    "python": ["python3", "-m", "pytest", "-q", "--junitxml=@junit", "tests"],
+    "php": ["phpunit", "--do-not-cache-result", "--log-junit", "@junit"],
+    "cmake": ["ctest", "--test-dir", "build", "--no-tests=error", "--output-junit", "@junit"],
+    # This SwiftPM XCTest runner writes xUnit output in parallel mode.
+    "swift": ["swift", "test", "--jobs", "1", "--disable-swift-testing",
+              "--parallel", "--num-workers", "1", "--xunit-output", "@junit"],
+    "maven": ["sh", "-ec", 'mvn -o -B test && cp target/surefire-reports/TEST-ProbeTest.xml "$1"',
+              "reports", "@junit"],
+}
+
+
+def check(binary, name, root):
+    project = root / name
+    project.mkdir()
+    for path, body in FIXTURES[name].items():
+        file = project / path
+        file.parent.mkdir(parents=True, exist_ok=True)
+        file.write_text(body, encoding="utf-8")
+    (project / ".aos").mkdir()
+    directory = root / "home"
+    directory.mkdir(exist_ok=True)
+    env = dict(PATH=os.environ["PATH"], HOME=str(directory), CI="true", LANG="C.UTF-8",
+               AOS_CONFIG=str(directory / "aos"), XDG_CACHE_HOME=str(directory / "cache"),
+               PYTHONDONTWRITEBYTECODE="1", PYTEST_DISABLE_PLUGIN_AUTOLOAD="1")
+    if name == "cmake":
+        for args in (["-S", ".", "-B", "build"], ["--build", "build", "--parallel", "1"]):
+            subprocess.run(["cmake", *args], cwd=project, env=env, check=True,
+                           timeout=40, stdout=subprocess.DEVNULL)
+    report = dict(format="junit", expected=1, listed=1)
+    job = dict(id=name, argv=COMMANDS[name], report=report, memory_mib=1024, threads=1)
+    file = project / ".aos/ci.json"
+    file.write_text(json.dumps(dict(version=1, steps=[job], timeout_ms=100000)))
+    run = subprocess.run([binary, "ci", "run", "--fresh"], cwd=project, env=env,
+                         capture_output=True, timeout=117)
+    if run.returncode:
+        page = json.loads(run.stdout)["steps"][0] if run.stdout else {}
+        print(name, page.get("reason"), file=sys.stderr)
+        msg = page.get("stderr") or page.get("stdout") or run.stderr.decode(errors="replace")
+        print(msg[-900:], file=sys.stderr)
+        raise SystemExit(1)
+    step, = json.loads(run.stdout)["steps"]
+    stats = step["junit"]
+    assert step["ok"] and step["reported_tests"] == stats["listed"] == stats["passed"] == 1
+    assert stats["skipped"] == stats["disabled"] == 0
+    assert len(stats["inventory_sha256"]) == 64
+    print(name, "verified JUnit output", stats["timed"], "timed", flush=True)
+
+
+if __name__ == "__main__":
+    if not os.geteuid() or not __debug__:
+        sys.exit("Run as a non-root user with assertions enabled.")
+    with tempfile.TemporaryDirectory(prefix="aos-runners-") as work:
+        for runner in sys.argv[2:] or COMMANDS:
+            check(Path(sys.argv[1]).resolve(strict=True), runner, Path(work))

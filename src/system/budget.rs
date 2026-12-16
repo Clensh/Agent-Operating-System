@@ -1,6 +1,6 @@
 //! Foreground commands live in the caller's cgroup. The durable worker may
 //! have entirely different limits. Never size a local build from host RAM alone.
-use super::capacity::stalls::IoWindow;
+use super::capacity::stalls::{IoWindow, QuietIo};
 use super::capacity::{Limits, MIB};
 use super::counters;
 use serde::Serialize;
@@ -110,6 +110,17 @@ impl Budget {
 
     pub fn ci() -> Self {
         Self::sample(64, Limits::current(), true)
+    }
+
+    pub(crate) fn pools(window: &mut QuietIo) -> (Self, bool) {
+        let limits = Limits::current();
+        let quiet = window.observe(&limits, std::time::Instant::now());
+        (Self::sample(64, limits, true), quiet)
+    }
+
+    pub(crate) fn quiet_worker_limit(&self) -> Option<usize> {
+        (self.pressure_limit() == Some("io_pressure") && self.io_pressure_10s <= 10.)
+            .then(|| hint_limit(process_limit(self.task_slots), self.command_memory_mib).min(4))
     }
 
     pub fn tests(window: &mut IoWindow) -> (Self, bool) {

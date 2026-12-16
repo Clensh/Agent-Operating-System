@@ -5,7 +5,7 @@ use tokio::process::Child;
 
 #[cfg(all(
     target_os = "linux",
-    target_arch = "x86_64",
+    any(target_arch = "x86_64", target_arch = "aarch64"),
     target_pointer_width = "64"
 ))]
 mod linux;
@@ -54,7 +54,10 @@ pub(super) async fn wait(
 ) -> io::Result<(ExitStatus, Option<Cost>)> {
     #[cfg(target_os = "linux")]
     let cpu = if measure {
-        #[cfg(all(target_arch = "x86_64", target_pointer_width = "64"))]
+        #[cfg(all(
+            any(target_arch = "x86_64", target_arch = "aarch64"),
+            target_pointer_width = "64"
+        ))]
         if let Some(result) = linux::measured_wait(child).await {
             return result;
         }

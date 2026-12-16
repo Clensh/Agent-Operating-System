@@ -38,7 +38,7 @@ impl Request {
         expected: Option<&str>,
     ) -> Result<(Scheduler<'_>, Option<Instant>)> {
         let wait = self.pipeline.capacity_wait_ms;
-        let mut failure = match self.scheduler(Budget::ci) {
+        let mut failure = match self.execution() {
             Ok(ready) => return Ok((ready, None)),
             Err(e) if wait == 0 => return Err(e),
             Err(e) => e,
@@ -72,7 +72,7 @@ impl Request {
                     );
                     // Reading Git and compiler state can itself take time.
                     // Make the launch decision on a fresh sample.
-                    match self.scheduler(Budget::ci) {
+                    match self.execution() {
                         Ok(ready) if Instant::now() < end => return Ok((ready, Some(started))),
                         Ok(_) => anyhow::bail!("CI capacity wait expired after {ms} ms"),
                         Err(e) => failure = e,

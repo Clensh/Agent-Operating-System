@@ -168,12 +168,12 @@ impl Pool<'_> {
         if let Some((at, targets)) = &policy.early
             && *at == step
         {
-            self.expand(pending, targets, false);
+            self.expand(pending, targets, false, self.current.hinted_parallelism);
         }
     }
 
     pub fn distribute(&mut self, pending: &[usize], targets: &[Target]) {
-        self.expand(pending, targets, true);
+        self.expand(pending, targets, true, self.current.hinted_parallelism);
     }
 
     fn room(&self) -> Room {
@@ -198,16 +198,26 @@ impl Pool<'_> {
         room
     }
 
-    fn expand(&mut self, pending: &[usize], targets: &[Target], final_pass: bool) {
+    fn expand(
+        &mut self,
+        pending: &[usize],
+        targets: &[Target],
+        final_pass: bool,
+        hinted_parallelism: usize,
+    ) {
         if targets.is_empty() || !pending.iter().any(|&i| targets[i].max > 1) {
             return;
         }
         let mut room = self.room();
         let commands = self.current.command_parallelism;
-        let groups = self.current.group_parallelism();
+        let limits = crate::system::Budget {
+            hinted_parallelism,
+            ..self.current
+        };
+        let groups = limits.group_parallelism();
         // A pool with an explicit CPU share can place more waiting workers
         // than whole CPUs. Keep the pressure, task and memory ceiling.
-        let hinted = self.current.hints_after(self.initial);
+        let hinted = limits.hints_after(self.initial);
         for _ in 1..commands.max(groups).max(hinted) {
             let mut placed = false;
             for &i in pending {

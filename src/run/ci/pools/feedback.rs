@@ -1,14 +1,7 @@
 //! Carry at most one comparison point per opted-in pool. The runner must
 //! have passed and shown a whole-group wait before any new advice is stored.
-#[derive(Clone, Copy, PartialEq, Eq, Debug, serde::Deserialize, serde::Serialize)]
-struct Reading {
-    workers: u8,
-    ms: u32,
-    cpu_us: u64,
-    reported: Option<u64>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pair_millicores: Option<u16>,
-}
+mod reading;
+use reading::Reading;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, serde::Deserialize, serde::Serialize)]
 enum Rate {
@@ -27,40 +20,6 @@ pub(in crate::run::ci) struct Advice {
 }
 
 const HOLD: u8 = 3;
-
-impl Reading {
-    fn strong_gain(self, before: Self) -> bool {
-        u64::from(self.ms) * 4 <= u64::from(before.ms) * 3
-            && u128::from(self.cpu_us) * 4 <= u128::from(before.cpu_us) * 5
-    }
-
-    fn elapsed_us(self) -> u128 {
-        u128::from(self.ms) * 1000
-    }
-
-    fn could_be_spare(self) -> bool {
-        self.pair_millicores.is_none()
-            && super::sample::spare_for_quarter(
-                self.cpu_us,
-                self.elapsed_us() * u128::from(self.workers),
-            )
-    }
-
-    fn valid(self) -> bool {
-        (1..=64).contains(&self.workers)
-            && (1000..=super::super::MAX_TEST_MS).contains(&u64::from(self.ms))
-            && self.cpu_us > 0
-            && self
-                .pair_millicores
-                .is_none_or(|s| (250..500).contains(&s) && self.workers <= 2)
-            && super::sample::within_budget(
-                self.cpu_us,
-                self.elapsed_us(),
-                usize::from(self.workers),
-                self.pair_millicores,
-            )
-    }
-}
 
 impl Advice {
     pub(in crate::run::ci) fn share(self) -> Option<usize> {
@@ -86,6 +45,19 @@ impl Advice {
         match self.anchor.pair_millicores {
             Some(split) => current().pair_millicores() == Some(split),
             None => self.rate != Rate::Quarter || current().cpu_millicores >= 1000,
+        }
+    }
+
+    fn backoff(self) -> Self {
+        Self {
+            rate: if self.rate == Rate::Quarter {
+                Rate::Half
+            } else {
+                Rate::Ordinary
+            },
+            hold: HOLD,
+            ceiling: None,
+            ..self
         }
     }
 
@@ -138,23 +110,16 @@ impl Advice {
         result: &serde_json::Value,
         max: usize,
     ) -> Option<Self> {
-        if result["observed_wait"] != true || result["ok"] != true {
+        let reading = Reading::from_result(result, max)?;
+        // A different inventory or incomplete timing on just one side
+        // prevents comparison even when the pass counts agree.
+        if previous.is_some_and(|p| {
+            p.anchor.inventory != reading.inventory
+                || p.anchor.times.is_some() != reading.times.is_some()
+        }) {
             return None;
         }
         let pool = &result["worker_pool"];
-        let reading = Reading {
-            workers: pool["workers"].as_u64()?.try_into().ok()?,
-            ms: result["elapsed_ms"].as_u64()?.try_into().ok()?,
-            cpu_us: pool["measured_cpu_us"].as_u64()?,
-            reported: result["reported_tests"].as_u64(),
-            pair_millicores: match pool.get("pair_millicores") {
-                None => None,
-                Some(n) => Some(n.as_u64()?.try_into().ok()?),
-            },
-        };
-        if !reading.valid() || usize::from(reading.workers) > max {
-            return None;
-        }
         let previous = previous.filter(|a| a.anchor.pair_millicores == reading.pair_millicores);
         if let Some(pair) = reading.pair_millicores
             && reading.workers == 2
@@ -166,6 +131,18 @@ impl Advice {
         let spare = pool["spare_cpu"].as_bool()?;
         if spare && !reading.could_be_spare() {
             return None;
+        }
+        // Two workers can queue on the same producer. A shorter batch
+        // does not justify a large delay inside otherwise identical cases.
+        if let Some(old) = previous
+            && old.hold == 0
+            && reading.workers > old.anchor.workers
+            && reading
+                .times
+                .zip(old.anchor.times)
+                .is_some_and(|(t, base)| t.regressed(base))
+        {
+            return Some(old.backoff());
         }
         let next = if pool["retain_only"] == true {
             previous?.retain(reading, spare, pool["learned_worker_millicores"].as_u64()?)?
@@ -214,17 +191,7 @@ impl Advice {
             || (old.rate == Rate::Quarter && !spare)
             || (now.pair_millicores.is_some() && !now.strong_gain(base))
         {
-            let rate = if old.rate == Rate::Quarter {
-                Rate::Half
-            } else {
-                Rate::Ordinary
-            };
-            return Self {
-                anchor: base,
-                rate,
-                hold: HOLD,
-                ceiling: None,
-            };
+            return old.backoff();
         }
         // A second increase needs a clear benefit under the wider load.
         if old.rate == Rate::Half
@@ -248,3 +215,5 @@ impl Advice {
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod timing_tests;

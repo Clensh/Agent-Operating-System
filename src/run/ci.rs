@@ -1,6 +1,7 @@
 //! The CI executor is shared by the terminal and durable worker. Planning
 //! is a separate read-only entry point with no switch that can start a task.
 mod affinity;
+mod argument;
 mod browsers;
 mod cache;
 mod execute;
@@ -24,7 +25,10 @@ mod startup;
 mod suite;
 mod summary;
 mod toolchain;
-use super::{Budget, interruptible, schedule::Scheduler};
+use super::{
+    Budget, interruptible,
+    schedule::{Samples, Scheduler},
+};
 use crate::{
     project::{Git, Index, Overlay, files, proposed},
     system::Paths,
@@ -74,8 +78,23 @@ impl Request {
         })
     }
 
-    fn scheduler(&self, budget: fn() -> Budget) -> Result<Scheduler<'_>> {
-        let mut s = Scheduler::new(&self.pipeline.plan, self.pipeline.deps.clone(), budget)?;
+    fn execution(&self) -> Result<Scheduler<'_>> {
+        let pool = self.order.len() > 1
+            && self
+                .pipeline
+                .recipes
+                .iter()
+                .any(|r| r.worker_pool.is_some());
+        self.scheduler(if pool {
+            Samples::Pools(Default::default())
+        } else {
+            Samples::Read(Budget::ci)
+        })
+    }
+
+    fn scheduler(&self, samples: Samples) -> Result<Scheduler<'_>> {
+        let mut s =
+            Scheduler::with_samples(&self.pipeline.plan, self.pipeline.deps.clone(), samples)?;
         s.order.clone_from(&self.order);
         s.threads = priority::threads(&self.pipeline, &self.order);
         Ok(s)
@@ -100,7 +119,11 @@ impl Request {
 pub(crate) fn preview(root: &Path, base: Option<&str>, worker: bool) -> Result<Value> {
     let request = Request::load(root, base, None, Some(&Paths::from_env()), worker)?;
     let mut result = request
-        .scheduler(if worker { Budget::worker } else { Budget::ci })?
+        .scheduler(Samples::Read(if worker {
+            Budget::worker
+        } else {
+            Budget::ci
+        }))?
         .preview()?;
     result["target"] = json!(if worker { "queue" } else { "terminal" });
     result["steps"] = request

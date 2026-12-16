@@ -37,11 +37,22 @@ fn micros(time: libc::timeval) -> Option<u64> {
         .checked_add(time.tv_usec as u64)
 }
 
+// The raw Linux syscall writes the native LP64 layouts for both targets.
+const _: () = {
+    assert!(size_of::<libc::siginfo_t>() == 128);
+    // musl reserves extra space after the last kernel field.
+    assert!(size_of::<libc::rusage>() >= 144);
+    assert!(std::mem::offset_of!(libc::rusage, ru_utime) == 0);
+    assert!(std::mem::offset_of!(libc::rusage, ru_stime) == 16);
+    assert!(std::mem::offset_of!(libc::rusage, ru_maxrss) == 32);
+    assert!(std::mem::offset_of!(libc::rusage, ru_nvcsw) == 128);
+};
+
 fn peek(pid: u32) -> io::Result<Option<Cost>> {
     let mut info = MaybeUninit::<libc::siginfo_t>::zeroed();
     let mut usage = MaybeUninit::<libc::rusage>::zeroed();
     // Linux waitid has a fifth argument for rusage, unlike the libc wrapper.
-    // SAFETY: This module is compiled only for the Linux x86-64 ABI. Both
+    // SAFETY: Linux x86-64 and AArch64 LP64 use native libc layouts. Both
     // outputs are aligned, writable, disjoint, zero-initialized C structs
     // with integer fields. The kernel retains neither pointer. WNOWAIT
     // keeps the child waitable and WNOHANG never parks an executor thread.

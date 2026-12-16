@@ -10,6 +10,7 @@ mod spec;
 use super::{
     affinity,
     execute::{self, Runner},
+    report::{Capture, Checked},
     scratch::Scratch,
 };
 use crate::{
@@ -90,14 +91,25 @@ impl Execution<'_, '_> {
         scratch: Option<&Scratch<'_>>,
         seed: Option<&Seed<'_>>,
         hint: Option<&affinity::Hint<'_>>,
-    ) -> Result<command::Output> {
+    ) -> Result<(command::Output, Checked)> {
         let dir = under(self.dir, case.cwd.as_deref())?;
+        let capture = Capture::open(case.report)?;
         let commands = if let Some(task) = case.runner {
             commands::plan(task, &dir, 1, |exe| self.bytes.program(exe, &[]))?
         } else {
             let argv = case.argv.as_deref().context("missing case command")?;
             let mut cmd = self.bytes.program(&argv[0], &argv[1..]);
-            cmd.args(&argv[1..]);
+            if let Some(file) = &capture {
+                for arg in &argv[1..] {
+                    if let Some(path) = file.argument(arg) {
+                        cmd.arg(path);
+                    } else {
+                        cmd.arg(arg);
+                    }
+                }
+            } else {
+                cmd.args(&argv[1..]);
+            }
             vec![cmd]
         };
         let temp = scratch.map(Scratch::for_case).transpose()?;
@@ -122,7 +134,7 @@ impl Execution<'_, '_> {
         };
         let step = &self.runner.pipeline.plan.steps[self.index].id;
         let label = format!("{step}/{}", case.id);
-        execute::run_commands(
+        let mut out = execute::run_commands(
             commands,
             check,
             &dir,
@@ -149,7 +161,13 @@ impl Execution<'_, '_> {
                 }
             },
         )
-        .await
+        .await?;
+        let checked = if let Some(report) = case.report {
+            report.check(&mut out, false, capture, &dir).await
+        } else {
+            Checked::default()
+        };
+        Ok((out, checked))
     }
 
     pub async fn run(&self, suite: &Suite) -> Result<Value> {

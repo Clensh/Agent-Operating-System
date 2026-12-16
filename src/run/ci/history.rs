@@ -173,7 +173,7 @@ impl History {
         // A duration, an optional sorted group index and JSON separators.
         // Only the top-level graph can have a worker pool for each step.
         let pool_limit = if self.key == key { self.pool_count } else { 0 };
-        let limit = 256 + len as u64 * 16 + pool_limit as u64 * 176;
+        let limit = 256 + len as u64 * 16 + pool_limit as u64 * 384;
         let record: Record = records::read(&self.dir, &key[..2], limit)?;
         ensure!(
             record.key == key

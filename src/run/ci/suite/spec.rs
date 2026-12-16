@@ -206,6 +206,9 @@ impl Suite {
                 "expected one native runner or command for {}",
                 c.id
             );
+            if let Some(report) = c.report {
+                report.validate_argv(c.argv.as_deref().unwrap_or_default())?;
+            }
             if let Some(checks) = &c.expect_bytes {
                 ensure!(
                     c.argv.is_some()
