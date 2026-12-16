@@ -103,6 +103,8 @@ For repeated unordered collections, [reuse a record index](record-assertions.md)
 
 When an exporter returns JSON and field order can vary, [check a complete document](json-assertions.md#one-document-per-command) with `expect_json`. A running test program can [reuse one reference](json-assertions.md#one-session-for-many-assertions) with `aos ci assert-json COUNT MAX_MIB` or pass `--sequence` for separate expected values. For frequent small comparisons see the [Linux SDK](json-assertions.md#in-process-checks-on-linux). All JSON checks require unique keys and preserve number spelling and array order.
 
+JavaScript, TypeScript and Python tests can use the installed [JSON](json-assertions.md#javascript-typescript-and-python) and [record](record-assertions.md#call-from-the-test-process) modules directly. Run `aos ci sdk` on the worker to find them under `checks`. The [measurements](benchmarks/0.9.13.md) separate time inside the tests from process startup and setup.
+
 ### Disposable test data
 
 A step can request a private working area for temporary files, for example `{"id":"db","argv":["python3","-m","unittest","test_ledger"],"memory_mib":256,"scratch_mib":32}`. This works for native runners and arbitrary commands. The estimate in MiB must be smaller than the step's total memory estimate (128 MiB if omitted). Include every simultaneous test in that estimate.

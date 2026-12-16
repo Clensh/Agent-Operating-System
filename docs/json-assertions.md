@@ -110,6 +110,8 @@ aos ci sdk --json-library
 aos ci sdk --include
 ```
 
+The [measurements for 12 languages](benchmarks/0.9.13.md) include setup costs, short inputs and byte-identical exports. If the test already has two decoded objects, compare those directly.
+
 ### JavaScript, TypeScript and Python
 
 Use `aos ci sdk` once to locate the bindings in a trusted, installed release. They check serialized bytes directly. Opt in only when the comparison rules above match your test. Existing test assertions keep their own semantics.

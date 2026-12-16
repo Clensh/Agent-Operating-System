@@ -2,6 +2,10 @@
 
 Agent OS runs on Ubuntu 24.04 LTS. The useful comparison is how quickly a specific job finishes on the same machine. Agent OS can schedule independent work, shorten a dependency chain's idle time, share file reads and move a build into review time. It cannot change a provider's response time or the CPU's peak throughput.
 
+## Agent OS 0.9.13 JSON comparisons
+
+A 72-test JavaScript, TypeScript and Python job compared reordered JSON exports on the two-vCPU VPS. With eight comparisons per test, it took **613 ms** with the new checker, 921 ms with the previous library and 4,192 ms with ordinary parsing. With one comparison the same job took 351, 392 and 1,060 ms respectively. All 336 combinations of client and layout had a faster median call than before. Preparing the reference could take longer, and identical bytes showed little change. See [measurements for 12 languages](benchmarks/0.9.13.md) and [when to reuse a reference](json-assertions.md).
+
 ## Agent OS 0.9.12 checks during waits
 
 A job with 629 passes and five skips finished in **2.43 seconds on two CPUs and 4.44 seconds on one**, down from 3.87 and 7.64 seconds. The scheduler used measured waits to admit independent work. CPU-intensive controls showed no consistent improvement and simultaneous wake-ups could make tests slower. See [the timings, manual tuning and limits](benchmarks/0.9.12.md).
