@@ -147,7 +147,7 @@ impl Runner<'_> {
             page["node_compile_cache"] = json!(true);
         }
         if let Some(workers) = pool {
-            page["worker_pool"] = json!({"env":workers.env,"workers":threads});
+            page["worker_pool"] = workers.report(threads);
         }
         if pipeline.recipes[i].target.waited {
             page["previous_wait"] = json!(true);

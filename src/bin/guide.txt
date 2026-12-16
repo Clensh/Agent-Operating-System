@@ -64,7 +64,9 @@ A single argv step can also require a positive count with report.
 If it owns a pool and reads APP_WORKERS, budget memory_mib for the parent
 and first worker and use worker_pool {"env":"APP_WORKERS","max":4,"worker_mib":256}.
 Use the project's variable ending in _WORKERS. Plan first. Each extra worker
-takes one CPU and worker_mib. Nested library thread hints stay at one.
+takes one CPU and worker_mib by default. Inner thread hints stay at one.
+For measured waits set worker_millicores (250 to 1000) inside worker_pool.
+Reserve worker_tasks per worker including its threads and children.
 Use a list of env names only for phases that never run at the same time.
 For pytest use report pytest, a plain terminal summary and --color=no.
 For Vitest use report vitest with one default terminal summary.

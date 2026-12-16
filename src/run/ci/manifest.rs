@@ -196,7 +196,7 @@ impl Pipeline {
             }
             if let Some(workers) = &mut decl.worker_pool {
                 step.validate()?;
-                target = workers.target(&step, decl.scratch_mib.unwrap_or(0))?;
+                target = workers.target(&mut step, decl.scratch_mib.unwrap_or(0))?;
             }
             let elastic = auto
                 || decl.worker_pool.is_some()

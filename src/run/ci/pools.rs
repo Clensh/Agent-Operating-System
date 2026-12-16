@@ -1,6 +1,6 @@
 //! A trusted argv command can own its own process pool. Charge each
 //! additional worker before launch, then freeze the count for the command.
-use super::manifest::MAX_LANES;
+use super::manifest::{MAX_LANES, provided};
 use crate::run::{Step, admission::Target};
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
@@ -12,6 +12,18 @@ pub(super) struct Workers {
     pub env: Variables,
     max: usize,
     worker_mib: u64,
+    #[serde(
+        default,
+        deserialize_with = "provided",
+        skip_serializing_if = "Option::is_none"
+    )]
+    worker_millicores: Option<usize>,
+    #[serde(
+        default,
+        deserialize_with = "provided",
+        skip_serializing_if = "Option::is_none"
+    )]
+    worker_tasks: Option<std::num::NonZeroU32>,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -62,7 +74,7 @@ impl Variables {
 }
 
 impl Workers {
-    pub fn target(&mut self, step: &Step, scratch: u64) -> Result<Target> {
+    pub fn target(&mut self, step: &mut Step, scratch: u64) -> Result<Target> {
         ensure!(
             step.threads.is_none() && step.cpu_millicores.is_none(),
             "worker_pool requires automatic CPU allocation"
@@ -78,15 +90,34 @@ impl Workers {
         self.max = self.env.limit(self.max, |name| {
             std::env::var_os(name).map(|v| v.into_string().unwrap_or_default())
         })?;
-        // memory_mib includes the first worker, coordinator and scratch.
-        // Each added slot costs one command, CPU and worker_mib. Only a
-        // suite can adapt after launch, so never borrow slots for waits.
+        // Explicit shares for known waits disable CPU rounding and lending.
+        // Admission charges the same amount for the first and later workers.
+        if let Some(cpu) = self.worker_millicores {
+            ensure!(
+                (250..=1000).contains(&cpu),
+                "worker_millicores must be 250 to 1000 per worker"
+            );
+            step.cpu_millicores = Some(cpu);
+        }
+        step.worker_tasks = self.worker_tasks;
+        // The first worker, coordinator and scratch are already in memory_mib.
         Ok(Target::suite(
             self.max,
             self.worker_mib,
             self.worker_mib,
             false,
         ))
+    }
+
+    pub fn report(&self, workers: usize) -> serde_json::Value {
+        let mut status = serde_json::json!({"env":self.env,"workers":workers});
+        if let Some(cpu) = self.worker_millicores {
+            status["reserved_millicores"] = (cpu * workers).into();
+        }
+        if let Some(tasks) = self.worker_tasks {
+            status["reserved_tasks"] = (u64::from(tasks.get()) * workers as u64).into();
+        }
+        status
     }
 
     pub fn apply(&self, command: &mut Command, workers: usize) {
@@ -100,7 +131,10 @@ impl Workers {
 }
 
 #[cfg(test)]
-mod tests {
+mod tests;
+
+#[cfg(test)]
+mod variable_tests {
     use super::*;
     #[test]
     fn inherited_limit_can_only_narrow_the_pool() {

@@ -84,6 +84,40 @@ fn sequential_projects_share_one_reservation_and_use_the_smallest_limit() {
 }
 
 #[test]
+fn pooled_tasks_charge_descendants_and_keep_nested_threads_at_one() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    write(
+        root,
+        json!({"version":1,"parallelism":3,"steps":[{
+            "id":"waits","memory_mib":90,
+            "worker_pool":{"env":"PROBE_WORKERS","max":8,"worker_mib":40,"worker_millicores":400,"worker_tasks":6},
+            "argv":["sh","-ec",r#"test "$PROBE_WORKERS" = "$AOS_THREADS"; test "$OMP_NUM_THREADS:$RAYON_NUM_THREADS" = 1:1; echo "$PROBE_WORKERS" > result"#]
+        }]}),
+    );
+    let out = runner(root)
+        .env("PROBE_WORKERS", "2")
+        .args(["run", "--fresh"])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    let result: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    let n = fs::read_to_string(root.join("result"))
+        .unwrap()
+        .trim()
+        .parse::<u64>()
+        .unwrap();
+    assert!((1..=2).contains(&n));
+    let step = &result["steps"][0];
+    assert_eq!(step["threads"], n);
+    assert_eq!(step["reserved_mib"], 90 + 40 * (n - 1));
+    let status = &step["worker_pool"];
+    assert_eq!(status["workers"], n);
+    assert_eq!(status["reserved_tasks"], 6 * n);
+    assert_eq!(status["reserved_millicores"], 400 * n);
+}
+
+#[test]
 fn invalid_pools_fail_during_planning() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
@@ -98,6 +132,12 @@ fn invalid_pools_fail_during_planning() {
         ("worker_mib", json!(0)),
         ("worker_mib", json!(100)),
         ("mem_worker", json!(12)),
+        ("worker_millicores", json!(249)),
+        ("worker_millicores", json!(1001)),
+        ("worker_millicores", json!(null)),
+        ("worker_tasks", json!(0)),
+        ("worker_tasks", json!(1u64 << 32)),
+        ("worker_tasks", json!(null)),
     ] {
         let mut bad = pool.clone();
         bad[field] = val;

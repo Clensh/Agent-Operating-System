@@ -146,7 +146,7 @@ impl Room {
             last = Some(wanted);
             let cost = Reservation {
                 memory_mib: wanted.saturating_sub(pool.extra[i].memory_mib),
-                tasks: u64::from(loan.is_none()),
+                tasks: u64::from(loan.is_none()) * pool.plan.steps[i].tasks_per_slot(),
                 // Extra compiler threads don't take command permits.
                 commands: usize::from(loan.is_none() && target.groups.is_some()),
             };
@@ -200,9 +200,7 @@ impl Pool<'_> {
             fresh: Reservation::default(),
         };
         for &idx in &self.active {
-            room.cpu = room.cpu.saturating_sub(
-                self.plan.steps[idx].cpu(cpu) + 1000 * self.extra[idx].tasks as usize,
-            );
+            room.cpu = room.cpu.saturating_sub(self.active_cpu(idx, cpu));
             let cost = self.cost(idx);
             room.total.add(cost);
             if !self.active_at_sample.contains(&idx) {
@@ -219,20 +217,30 @@ impl Pool<'_> {
         let mut room = self.room();
         let commands = self.current.command_parallelism;
         let groups = self.current.group_parallelism();
-        for _ in 1..commands.max(groups) {
+        // A pool with an explicit CPU share can place more waiting workers
+        // than whole CPUs. Keep the pressure, task and memory ceiling.
+        let hinted = self
+            .initial
+            .hinted_parallelism
+            .min(self.current.hinted_parallelism);
+        for _ in 1..commands.max(groups).max(hinted) {
             let mut placed = false;
             for &i in pending {
                 let n = self.threads(i);
-                let max = if targets[i].groups.is_some() {
+                let share = self.plan.steps[i].cpu_millicores;
+                let unit = share.unwrap_or(1000);
+                let max = if share.is_some() {
+                    hinted
+                } else if targets[i].groups.is_some() {
                     groups
                 } else {
                     commands
                 };
-                if room.cpu < 1000 || n >= targets[i].max.min(max) {
+                if room.cpu < unit || n >= targets[i].max.min(max) {
                     continue;
                 }
                 if room.expand_slot(self, i, &targets[i], n + 1, None) {
-                    room.cpu -= 1000;
+                    room.cpu -= unit;
                     placed = true;
                 }
             }
@@ -285,7 +293,7 @@ impl Pool<'_> {
             return None;
         }
         let mut cost = self.cost(i);
-        cost.tasks += (width - 1) as u64;
+        cost.tasks += (width - 1) as u64 * self.plan.steps[i].tasks_per_slot();
         let [_, _, minimum] = target.extra_mib(width);
         cost.memory_mib += minimum;
         if !cost.fits(self.initial) {
@@ -313,8 +321,23 @@ impl Pool<'_> {
         true
     }
 
+    fn extra_slots(&self, i: usize) -> usize {
+        // Several descendant tasks can belong to one external worker.
+        // Its command permit, unlike its task charge, always counts once.
+        if self.plan.steps[i].worker_tasks.is_some() {
+            self.extra[i].commands
+        } else {
+            self.extra[i].tasks as usize
+        }
+    }
+
+    pub(super) fn active_cpu(&self, i: usize, available: usize) -> usize {
+        let step = &self.plan.steps[i];
+        step.cpu(available) + self.extra_slots(i) * step.cpu_millicores.unwrap_or(1000)
+    }
+
     pub fn threads(&self, i: usize) -> usize {
-        self.plan.steps[i].threads.unwrap_or(1) + self.extra[i].tasks as usize
+        self.plan.steps[i].threads.unwrap_or(1) + self.extra_slots(i)
     }
 
     pub fn allocation(&self, i: usize) -> Allocation {

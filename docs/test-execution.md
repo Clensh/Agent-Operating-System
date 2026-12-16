@@ -52,6 +52,32 @@ Here the first worker, coordinator and temporary data share a reservation of 896
 - Use ordinary steps for commands that need parallel library kernels in each process. Use a `suite` to launch separate commands. When the application runs several pools at once, budget for all of them or split the work into distinct steps.
 - Optional `report` on a single `argv` step accepts the same names as a suite case. The command must exit successfully and report a positive test count. The result contains `reported_tests`. Without `report` the exit status determines success. For built-in runners keep their native checks, or request a reporter on a suite case.
 
+### Overlap workers that spend most of their time waiting
+
+Start with the default of one CPU per worker. On a group of independent tests, measure peak memory, task count and CPU time including child processes. If most time goes to timers or I/O, you can reserve part of a CPU per worker and use the spare time to run more files. Keep CPU-heavy groups on whole CPUs. Use separate steps when the two kinds of tests have different needs.
+
+```json
+{
+  "id": "local-browser",
+  "argv": ["npm", "test", "--", "--project", "browser"],
+  "memory_mib": 720,
+  "worker_pool": {
+    "env": "BROWSER_TEST_WORKERS",
+    "max": 4,
+    "worker_mib": 480,
+    "worker_millicores": 500,
+    "worker_tasks": 96
+  },
+  "report": "vitest"
+}
+```
+
+This example assumes the project reads `BROWSER_TEST_WORKERS` and each worker runs one independent file at a time. Two workers need 1,200 MiB, 192 available task slots, two command permits and one CPU. Four need 2,160 MiB, 384 task slots, four permits and two CPUs. The first worker must fit on its own. Increase the estimates to cover the controller, peak browser processes, threads, short bursts and any other children. A Linux task includes a thread. Confirm the limits with `aos resources`. Leave room for other jobs.
+
+- `worker_millicores` accepts 250 through 1000 per worker. The scheduler uses the exact available CPU quota, including fractional capacity. This reservation disables rounding and borrowing. A worker can consume more CPU than estimated. Watch for slower individual tests, contention and deadline failures.
+- `worker_tasks` is a positive integer. Its default is one slot. Keep it high enough for one worker and the parent together. The same charge applies to each additional worker. In the result, check `worker_pool.reserved_tasks` and `worker_pool.reserved_millicores` when using these options. They are totals for the pool.
+- The worker count stays fixed for the command. Split only groups that can run independently. Keep the project's process isolation and test deadlines. Compare the full file inventory and all reported outcomes after splitting. The scheduler cannot validate a runner's selector syntax or detect duplicate tests that replace missing tests.
+
 ### Share Node compilation within one command
 
 A runner that launches a fresh Node process for every file may compile the same libraries hundreds of times. On supported Node versions, set `"node_compile_cache": true` and `"scratch_mib": 64` on an `argv` step to let children reuse V8 bytecode. The setting is independent of `worker_pool`. It leaves file isolation, the test list, retries and timeouts with the project. Every run starts with an empty private directory, including runs without `--fresh`. The runner removes that directory when the step ends. Include both scratch files and bytecode in the estimate. [Node’s compile cache](https://nodejs.org/api/module.html#module-compile-cache) can cost time on the first load.

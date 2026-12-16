@@ -46,6 +46,10 @@ impl Step {
         self.cpu_millicores.is_none() && self.threads.is_none()
     }
 
+    fn tasks_per_slot(&self) -> u64 {
+        self.worker_tasks.map_or(1, |n| u64::from(n.get()))
+    }
+
     fn cpu(&self, available: usize) -> usize {
         self.cpu_millicores
             .unwrap_or_else(|| match self.threads.unwrap_or(1) {
@@ -108,7 +112,7 @@ impl Reservation {
     fn for_step(step: &Step, default_mib: u64) -> Self {
         Self {
             memory_mib: step.memory_mib.unwrap_or(default_mib),
-            tasks: step.threads.unwrap_or(1) as u64,
+            tasks: step.threads.unwrap_or(1) as u64 * step.tasks_per_slot(),
             commands: 1,
         }
     }
@@ -229,7 +233,7 @@ impl<'a> Pool<'a> {
                 return false;
             }
             automatic &= step.automatic_cpu();
-            cpu += step.cpu(available) + 1000 * self.extra[idx].tasks as usize;
+            cpu += self.active_cpu(idx, available);
             let cost = self.cost(idx);
             total.add(cost);
             if !self.active_at_sample.contains(&idx) {

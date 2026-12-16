@@ -36,6 +36,9 @@ struct Step {
     after: Vec<String>,
     threads: Option<usize>,
     cpu_millicores: Option<usize>,
+    // Only the CI worker_pool declaration can reserve descendant tasks.
+    #[serde(skip)]
+    worker_tasks: Option<std::num::NonZeroU32>,
     memory_mib: Option<u64>,
     exclusive: Option<String>,
     timeout_ms: Option<u64>,
