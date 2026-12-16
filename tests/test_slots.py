@@ -14,14 +14,76 @@ import slots
 import stage
 
 
+def release_pair(root: Path):
+    candidate, active = root / "new", root / "old"
+    for slot in (candidate, active):
+        (slot / "bin").mkdir(parents=True)
+        (slot / "bin/aos-worker").write_bytes(b"worker")
+        (slot / "os/runtime/ci").mkdir(parents=True)
+        doc = slot / "os/runtime/instructions.md"
+        doc.write_text("previous")
+        doc.chmod(0o644)
+    return candidate, active
+
+
 class Slots(unittest.TestCase):
-    def test_only_the_release_local_ci_sdk_can_change_without_restarting_t3(self):
+    def test_instruction_edits_follow_current_without_restarting_t3(self):
         with tempfile.TemporaryDirectory() as tmp:
-            candidate, active = Path(tmp) / "new", Path(tmp) / "old"
+            root = Path(tmp)
+            home, link = root / "home", root / "current"
+            candidate, active = release_pair(root)
+            runtime = candidate / "os/runtime"
+            instructions = runtime / "instructions.md"
+            link.symlink_to(active)
+            # Match the stable link created by os/runtime/guidance.
+            tips = home / ".codex/AGENTS.md"
+            tips.parent.mkdir(parents=True)
+            tips.symlink_to(link / "os/runtime/instructions.md")
+            self.assertEqual(tips.read_text(), "previous")
+            before = slots.fingerprint(candidate)
+            instructions.write_text("updated")
+            self.assertNotEqual(slots.fingerprint(candidate), before)
+            self.assertEqual(stage.kind(candidate, link), "live")
+            (root / "next").symlink_to(candidate)
+            (root / "next").replace(link)
+            self.assertEqual(tips.read_text(), "updated")
+
+            (root / "next").symlink_to(active)
+            (root / "next").replace(link)
+            self.assertEqual(tips.read_text(), "previous")
+            (runtime / "ci/sdk").write_text("updated")
+            self.assertEqual(stage.kind(candidate, link), "worker")
+
+    def test_instruction_shortcut_excludes_modes_names_and_links(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            new, old = release_pair(Path(tmp))
+            doc = new / "os/runtime/instructions.md"
+            doc.write_text("updated")
+            self.assertEqual(stage.kind(new, old), "live")
+            for mode in (0o755, 0o664, 0o600):
+                doc.chmod(mode)
+                self.assertEqual(stage.kind(new, old), "runtime")
+            # Matching executable modes must not qualify as live data either.
+            prior = old / "os/runtime/instructions.md"
+            for item in (prior, doc):
+                item.chmod(0o755)
+            self.assertEqual(stage.kind(new, old), "runtime")
+            prior.chmod(0o644)
+            doc.unlink()
+            self.assertEqual(stage.kind(new, old), "runtime")
+            doc.symlink_to(old / "os/runtime/instructions.md")
+            self.assertEqual(stage.kind(new, old), "runtime")
+            doc.unlink()
+            doc.write_text("new")
+            doc.chmod(0o644)
+            (old / "os/instructions.md").write_text("old")
+            (new / "os/instructions.md").write_text("new")
+            self.assertEqual(stage.kind(new, old), "runtime")
+
+    def test_ci_sdk_changes_only_restart_the_worker(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            candidate, active = release_pair(Path(tmp))
             for slot in (candidate, active):
-                (slot / "bin").mkdir(parents=True)
-                (slot / "bin/aos-worker").write_bytes(b"worker")
-                (slot / "os/runtime/ci").mkdir(parents=True)
                 (slot / "os/runtime/ci/libaos_bytes.so.1").write_bytes(b"old")
                 (slot / "os/runtime/install").write_bytes(b"install")
 
@@ -47,13 +109,10 @@ class Slots(unittest.TestCase):
 
     def test_comparison_does_not_skip_unexpected_links_or_other_ci_directories(self):
         with tempfile.TemporaryDirectory() as tmp:
-            current, target = Path(tmp) / "active", Path(tmp) / "candidate"
+            target, current = release_pair(Path(tmp))
             for slot in (current, target):
                 (slot / "os/ci").mkdir(parents=True)
                 (slot / "os/ci/config").write_bytes(b"same")
-                (slot / "os/runtime/ci").mkdir(parents=True)
-                (slot / "bin").mkdir()
-                (slot / "bin/aos-worker").touch()
             other = target / "os/ci/config"
             other.write_bytes(b"changed")
             self.assertEqual(stage.kind(target, current), "runtime")

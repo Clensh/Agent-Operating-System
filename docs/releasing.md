@@ -73,14 +73,18 @@ A verified bundle contains the Rust binaries, UI, native policy, runtime, update
 
 | Change | Behavior |
 | --- | --- |
-| Console, UI or CLI only | Switch atomically, restart the console and check health. Existing jobs and T3 stay on their running processes. |
-| Worker binary or CI SDK files only | Wait for idle, close the connection gate, restart the worker and console as enabled and check health. T3 stays running. |
+| Console, UI, CLI or agent instruction text only | Switch atomically, restart the console and check health. Existing jobs and T3 stay on their running processes. |
+| Worker binary or CI SDK, including a concurrent instruction edit | Wait for idle, close the connection gate, restart the worker and console as enabled and check health. T3 stays running. |
 | Runtime or provider set | Wait for idle. Stop the worker and T3. Checkpoint the T3 profile before a pin change. Apply policies, start services, check tool versions, socket responses and readable activity state. |
 | Host reboot required | Record the boot ID. Check for idle again. A new boot consumes the request, preventing a reboot loop. |
 | Default development profile | The signed list in `os/native/development.txt` is installed on first bootstrapping. An upgrade stages missing packages. If a required package is missing, the manager runs the full installation at idle even when the new release changes only a binary. Daily checks resolve Ubuntu updates independently of GitHub availability and apply them only at idle. |
 | Host security and Firefox ESR | Ubuntu’s daily timers use the host security sources and the limited Mozilla source. Agent OS defers automatic restart until activity checks pass. |
 
-The [restart decision](../os/update/stage.py) compares file names, types, permissions and contents. The CLI and worker resolve `os/runtime/ci` relative to their own executables. Tests can use these files directly through `aos ci sdk`. T3 and the system installer have no dependency on this SDK. The manager restarts the worker when these files change, even if the worker binary is identical. A change to the SDK directory itself, another runtime path, a provider pin or a missing required package still requires the full runtime path. The whole release fingerprint includes the SDK on every path. The running manager makes the decision, so upgrading an older manager can still restart T3. See the [verification timings and replay of eleven upgrades](benchmarks/0.9.8.md).
+The [restart decision](../os/update/stage.py) compares file names, types, permissions and contents. The CLI and worker resolve `os/runtime/ci` relative to their own executables. Tests can use these files directly through `aos ci sdk`. T3 and the system installer have no dependency on this SDK. The manager restarts the worker when these files change, even if the worker binary is identical. A change to the SDK directory itself, to a provider pin or to any other runtime file still requires the full runtime path, except for the instruction text below. A missing required package always requires provisioning.
+
+The [agent instructions](../os/runtime/instructions.md) are an ordinary file with mode `0644`. Default Codex and Claude links resolve through `current` each time the file is opened. Existing sessions may keep previously read instructions. Editing that file alone does not require restarting T3 or the worker. Adding it, removing it, replacing it with a link or changing its permissions still requires full runtime activation. User-authored instruction files stay in place.
+
+The manager checks the signature and the full release fingerprint, including the instructions and SDK, for every activation type. The running manager makes the decision, so upgrading an older manager can still restart T3. See the [verification timings and replay of eleven upgrades](benchmarks/0.9.8.md).
 
 After a worker or console switch, the manager reads installed package versions from dpkg and publishes them with the new release number. It discards package plans from older releases. A failed inventory query leaves the verified release available and the next channel check retries the query.
 

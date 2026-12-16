@@ -44,8 +44,14 @@ def components(root: Path, prepare: bool) -> None:
     subprocess.run(argv, check=True, timeout=1700)
 
 
-def equal_files(a: Path, b: Path, *, defer: Path | None = None) -> bool:
-    """Compare modes and contents. Only defer an existing ordinary directory."""
+def equal_files(
+    a: Path,
+    b: Path,
+    *,
+    defer: Path | None = None,
+    guidance: Path | None = None,
+) -> bool:
+    """Compare release contents for service selection, after signature checks."""
     try:
         mode = a.lstat().st_mode
         if mode != b.lstat().st_mode:
@@ -53,6 +59,10 @@ def equal_files(a: Path, b: Path, *, defer: Path | None = None) -> bool:
     except FileNotFoundError:
         return False
     if stat.S_ISREG(mode):
+        # The guidance link resolves through current on every read. Only
+        # the contents of an existing 0644 file can change without a restart.
+        if a == guidance and stat.S_IMODE(mode) == 0o644:
+            return True
         return a.read_bytes() == b.read_bytes()
     if not stat.S_ISDIR(mode):
         return False
@@ -60,7 +70,7 @@ def equal_files(a: Path, b: Path, *, defer: Path | None = None) -> bool:
         return True
     children = list(a.iterdir())
     return {p.name for p in children} == {p.name for p in b.iterdir()} and all(
-        equal_files(p, b / p.name, defer=defer) for p in children
+        equal_files(p, b / p.name, defer=defer, guidance=guidance) for p in children
     )
 
 
@@ -70,7 +80,12 @@ def kind(root: Path, active: Path = CURRENT) -> str:
     sdk = root / "os/runtime/ci"
     if (
         not active.exists()
-        or not equal_files(root / "os", active / "os", defer=sdk)
+        or not equal_files(
+            root / "os",
+            active / "os",
+            defer=sdk,
+            guidance=root / "os/runtime/instructions.md",
+        )
         or toolchain.needs_provisioning(root)
     ):
         return "runtime"
