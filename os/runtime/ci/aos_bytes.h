@@ -58,6 +58,14 @@ uint32_t aos_reduce_many_v1(const void *data, size_t len, const uint32_t *operat
 uint32_t aos_classify_many_v1(const void *data, size_t len, const uint8_t *operations,
                               size_t count, uint64_t *results);
 
+/* Evaluate numeric and set checks together in request order. Same limits
+ * and result rules as aos_reduce_many_v1. Every record is 33 bytes.
+ * Numeric: one opcode, four little-endian argument bytes, then 28 zeros.
+ * Set: AOS_BYTE_SET_FLAG | opcode, then the 32 membership bytes. */
+#define AOS_BYTE_SET_FLAG 128u
+uint32_t aos_check_many_v1(const void *data, size_t len, const uint8_t *operations,
+                           size_t count, uint64_t *results);
+
 #ifdef __cplusplus
 }
 #endif

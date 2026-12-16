@@ -21,6 +21,26 @@ impl Check {
         }
     }
 
+    pub(crate) fn full_scan(&self) -> bool {
+        self.query == Query::Count
+    }
+
+    pub(in super::super) fn combined(&mut self, table: &super::super::runs::Table, offset: usize) {
+        if self.finished() {
+            return;
+        }
+        let contains = |b| super::contains(&self.mask, b);
+        let part = match self.query {
+            Query::Count => table
+                .values()
+                .filter(|&b| contains(b))
+                .map(|b| table.frequency(b))
+                .sum(),
+            Query::Find { outside, reverse } => table.locate(reverse, |b| contains(b) != outside),
+        };
+        self.accept(part, offset)
+    }
+
     fn finished(&self) -> bool {
         self.value != 0 && matches!(self.query, Query::Find { reverse: false, .. })
     }

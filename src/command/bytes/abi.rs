@@ -3,6 +3,8 @@
 
 #[path = "../bytes.rs"]
 mod bytes;
+use bytes::{batch, class, reduce, runs};
+mod program;
 
 /// Return zero for equality, a one-based mismatch or usize::MAX on bad arguments.
 ///
@@ -97,6 +99,42 @@ fn valid_batch<T>(operations: *const T, count: usize, results: *mut u64) -> bool
         && results.is_aligned()
 }
 
+/// Evaluate one ordered mix of the numeric and byte-set operations.
+///
+/// # Safety
+/// The input rules are those of aos_reduce_many_v1. Each operation is
+/// exactly 33 initialized bytes. Results must be writable and separate.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn aos_check_many_v1(
+    data: *const u8,
+    len: usize,
+    operations: *const u8,
+    count: usize,
+    results: *mut u64,
+) -> u32 {
+    if !valid_batch(operations, count, results) {
+        return 0;
+    }
+    // SAFETY: The caller guarantees stable and initialized inputs.
+    let Some(input) = (unsafe { input_slice(data, len) }) else {
+        return 0;
+    };
+    // SAFETY: Records are byte-aligned and count is bounded.
+    let codes =
+        unsafe { core::slice::from_raw_parts(operations.cast::<[u8; program::WIDTH]>(), count) };
+    let written = program::apply(
+        input,
+        codes,
+        0,
+        |_, _| None,
+        |i, value| {
+            // SAFETY: i < count and the caller owns the disjoint output array.
+            unsafe { results.add(i).write(value) };
+        },
+    );
+    if written.is_some() { count as u32 } else { 0 }
+}
+
 /// Apply set queries in order. Never write partial results for a bad request.
 ///
 /// # Safety
@@ -111,10 +149,7 @@ pub unsafe extern "C" fn aos_classify_many_v1(
     count: usize,
     results: *mut u64,
 ) -> u32 {
-    use bytes::class::{
-        Query,
-        group::{self, Check},
-    };
+    use bytes::class::{Query, group::Check};
     if !valid_batch(operations, count, results) {
         return 0;
     }
@@ -153,7 +188,7 @@ pub unsafe extern "C" fn aos_classify_many_v1(
         };
         *check = Check::new(query, mask);
     }
-    group::extend(checks, input, 0);
+    runs::extend(&mut [], checks, input, 0);
     for (i, c) in checks.iter().enumerate() {
         // SAFETY: The disjoint output array has exactly count usable slots.
         unsafe { results.add(i).write(c.value) };
@@ -176,7 +211,7 @@ pub unsafe extern "C" fn aos_reduce_many_v1(
     results: *mut u64,
 ) -> u32 {
     use bytes::{
-        batch::{self, Check, MAX_CHECKS},
+        batch::{Check, MAX_CHECKS},
         reduce::Op,
     };
     if !valid_batch(operations, count, results) {
@@ -218,7 +253,7 @@ pub unsafe extern "C" fn aos_reduce_many_v1(
         *check = Check::new(op);
     }
     // Each search can now look at the nearest end of the entire input.
-    batch::extend(checks, input, 0);
+    runs::extend(checks, &mut [], input, 0);
     for (i, check) in checks.iter().enumerate() {
         // SAFETY: i < count and the caller owns the disjoint output array.
         unsafe { results.add(i).write(check.value) };

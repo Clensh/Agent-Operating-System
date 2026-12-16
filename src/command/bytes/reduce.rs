@@ -92,7 +92,59 @@ fn scalar(bytes: &[u8], byte: Option<u8>) -> u64 {
     }
 }
 
-#[cfg(not(any(target_arch = "x86_64", target_arch = "wasm32")))]
+#[cfg(all(target_arch = "aarch64", target_feature = "neon"))]
+fn accumulate(bytes: &[u8], byte: Option<u8>) -> u64 {
+    // SAFETY: NEON is enabled for this build.
+    unsafe { neon(bytes, byte) }
+}
+
+#[cfg(all(target_arch = "aarch64", target_feature = "neon"))]
+#[target_feature(enable = "neon")]
+fn neon(bytes: &[u8], byte: Option<u8>) -> u64 {
+    use core::arch::aarch64::*;
+    let (blocks, tail) = bytes.as_chunks::<64>();
+    let load = |b: &[u8; 16]| {
+        // SAFETY: NEON is enabled for this build. Each unaligned load
+        // covers one complete 16-byte group within the slice.
+        unsafe { vld1q_u8(b.as_ptr()) }
+    };
+    let mut total = scalar(tail, byte);
+    if let Some(b) = byte {
+        let target = vdupq_n_u8(b);
+        // Every match adds one. Each byte lane sees at most 255 inputs.
+        for group in blocks.chunks(255) {
+            let mut sums = [vdupq_n_u8(0); 4];
+            for block in group {
+                for (sum, lane) in sums.iter_mut().zip(block.as_chunks::<16>().0) {
+                    *sum = vsubq_u8(*sum, vceqq_u8(load(lane), target));
+                }
+            }
+            for sum in sums {
+                total += u64::from(vaddlvq_u8(sum))
+            }
+        }
+    } else {
+        // Two bytes per 16-bit lane. 128 * 2 * 255 = 65,280.
+        for group in blocks.chunks(128) {
+            let mut sums = [vdupq_n_u16(0); 4];
+            for block in group {
+                for (sum, lane) in sums.iter_mut().zip(block.as_chunks::<16>().0) {
+                    *sum = vpadalq_u8(*sum, load(lane));
+                }
+            }
+            for sum in sums {
+                total += u64::from(vaddlvq_u16(sum))
+            }
+        }
+    }
+    total
+}
+
+#[cfg(not(any(
+    target_arch = "x86_64",
+    target_arch = "wasm32",
+    all(target_arch = "aarch64", target_feature = "neon")
+)))]
 #[inline(always)]
 fn accumulate(bytes: &[u8], byte: Option<u8>) -> u64 {
     scalar(bytes, byte)

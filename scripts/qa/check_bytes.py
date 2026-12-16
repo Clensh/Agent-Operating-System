@@ -12,6 +12,7 @@ def check(directory):
     combined(library)
     classify(library)
     classify_batch(library)
+    mixed_batch(library)
     python_adapter(directory)
     call = library.aos_compare_bytes_v1
     call.argtypes = [c.c_void_p, c.c_size_t] * 2
@@ -154,6 +155,36 @@ def classify_batch(library):
         counts = [data.count(b) for b in range(256)]
         answers = [sum(n for b,n in enumerate(counts) if bits[b >> 3] & (1 << (b & 7))) for bits in sets]
         assert values[:] == [73, *answers, 77]
+
+
+def mixed_batch(library):
+    run = library.aos_check_many_v1
+    run.argtypes = [c.c_void_p, c.c_size_t, c.c_void_p, c.c_size_t, c.c_void_p]
+    run.restype = c.c_uint32
+    mask = ((1 << 255) | 1).to_bytes(32, "little")
+    queries = [bytes(33), b"\x84" + mask, b"\x12\x17\x17" + bytes(30), b"\x91" + mask]
+    packed = b"".join(queries * 8)
+    block = bytes(range(256)) * 258
+    output = (c.c_uint64 * 32)()
+    for n in [0, 1, 23, 24, 255, 256, 4095, 4096, 65537]:
+        data = block[:n]
+        store = c.create_string_buffer(b"." + packed)
+        assert run(data or None, n, c.addressof(store) + 1, 32, output) == 32
+        assert list(output) == [sum(data), data.count(0) + data.count(255),
+                                data.rfind(b"\x17") + 1, 2 if n > 1 else 0] * 8
+
+    # A bad final record must leave every earlier slot untouched.
+    before = bytes(output)
+    for invalid in [b"\x07" + bytes(32), b"\x80" + mask, b"\x04\x00\x01" + bytes(30),
+                    b"\x10\x01\x02" + bytes(30), bytes(32) + b"\x01"]:
+        assert run(block, 17, packed[:-33] + invalid, 32, output) == 0
+        assert bytes(output) == before
+    for args in [(None, 1, packed, 32, output), (block, 1 << 32, packed, 32, output),
+                 (block, 17, None, 1, output), (block, 17, packed, 0, output),
+                 (block, 17, packed, 33, output), (block, 17, packed, 1, None),
+                 (block, 17, packed, 1, c.addressof(output) + 1)]:
+        assert run(*args) == 0
+        assert bytes(output) == before
 
 
 def classify(library):

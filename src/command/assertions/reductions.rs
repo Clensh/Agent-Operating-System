@@ -1,9 +1,10 @@
 //! Keep the compact, fused numeric checks contiguous. A set of bytes
 //! needs its own 32-byte mask only when the caller requests one.
 use crate::command::bytes::{
-    batch::{self, Check, MAX_CHECKS},
+    batch::{Check, MAX_CHECKS},
     class::{Mask, Query, group},
     reduce::Op,
+    runs,
 };
 use anyhow::{Context, Result, bail, ensure};
 use std::io::Write;
@@ -57,8 +58,7 @@ impl Checks {
     }
 
     pub fn extend(&mut self, data: &[u8], offset: usize) {
-        batch::extend(&mut self.plain, data, offset);
-        group::extend(&mut self.sets, data, offset);
+        runs::extend(&mut self.plain, &mut self.sets, data, offset);
     }
 
     pub fn len(&self) -> usize {

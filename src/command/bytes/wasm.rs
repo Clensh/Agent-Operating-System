@@ -1,9 +1,10 @@
 //! One private, fixed-size scratch area per JavaScript isolate. The module
 //! cannot reference host memory, make imports or transfer ownership.
 #![no_std]
-mod batch;
-mod class;
-mod reduce;
+#[path = "../bytes.rs"]
+mod bytes;
+use bytes::{batch, class, reduce, runs};
+mod program;
 
 #[panic_handler]
 fn abort(_: &core::panic::PanicInfo<'_>) -> ! {
@@ -57,7 +58,7 @@ pub extern "C" fn reduce(code: u32, arg: u32, len: usize) -> u32 {
 }
 
 const LIST: usize = batch::MAX_CHECKS;
-static mut REQUEST: [[u8; 33]; LIST] = [[0; 33]; LIST];
+static mut REQUEST: [[u8; program::WIDTH]; LIST] = [[0; program::WIDTH]; LIST];
 static mut OUTPUT: [f64; LIST] = [0.; LIST];
 
 #[unsafe(no_mangle)]
@@ -87,52 +88,20 @@ pub extern "C" fn extend(count: usize, len: usize, offset: usize) -> bool {
             &mut *(&raw mut OUTPUT),
         )
     };
-    use class::{Query, group};
-    let mut simple = [batch::Check::new(reduce::Op::Sum); LIST];
-    let mut sets = [group::Check::new(Query::Count, [0; 32]); LIST];
-    let (mut n, mut m) = (0, 0);
-    for (i, &[code, arg @ ..]) in request.iter().enumerate() {
-        let (value, limit) = if code & 128 != 0 {
-            let Ok(q) = Query::try_from(u32::from(code & 127)) else {
-                return false;
-            };
-            sets[m] = group::Check::new(q, arg);
-            m += 1;
-            (&mut sets[m - 1].value, offset as u64)
-        } else {
-            let input = u32::from_le_bytes([arg[0], arg[1], arg[2], arg[3]]);
-            let Ok(op) = reduce::Op::try_from((u32::from(code), input)) else {
-                return false;
-            };
-            simple[n] = batch::Check::new(op);
-            n += 1;
-            let limit = match op {
-                reduce::Op::Sum => offset as u64 * 255,
-                reduce::Op::Count(_) | reduce::Op::Search(_) => offset as u64,
-                _ => 255,
-            };
-            (&mut simple[n - 1].value, limit)
-        };
-        if offset > 0 {
-            let last = out[i] as u64;
-            if last > limit || last as f64 != out[i] {
-                return false;
-            }
-            *value = last;
-        }
-    }
-    batch::extend(&mut simple[..n], data, offset);
-    group::extend(&mut sets[..m], data, offset);
-    let mut a = simple.iter();
-    let mut b = sets.iter();
-    for (answer, op) in out.iter_mut().zip(request) {
-        let result = if op[0] & 128 != 0 {
-            b.next().unwrap().value
-        } else {
-            a.next().unwrap().value
-        };
-        // At most (2^32 - 1) * 255. Every legal result is exact.
-        *answer = result as f64;
-    }
-    true
+    // Snapshot numeric state before borrowing output for the writes.
+    let prior = *out;
+    program::apply(
+        data,
+        request,
+        offset,
+        |i, limit| {
+            let last = prior[i] as u64;
+            (last <= limit && last as f64 == prior[i]).then_some(last)
+        },
+        |i, result| {
+            // At most (2^32 - 1) * 255. Every legal result is exact.
+            out[i] = result as f64;
+        },
+    )
+    .is_some()
 }

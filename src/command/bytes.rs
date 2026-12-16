@@ -7,6 +7,8 @@ pub(crate) mod batch;
 pub(crate) mod class;
 #[path = "bytes/reduce.rs"]
 pub(crate) mod reduce;
+#[path = "bytes/runs.rs"]
+pub(crate) mod runs;
 
 // Only scan the first unequal block. Little endian puts the earliest
 // changed byte in the lowest bits, irrespective of the machine's byte order.

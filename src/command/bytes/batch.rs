@@ -28,6 +28,33 @@ impl Check {
         };
     }
 
+    pub(super) fn full_scan(&self) -> bool {
+        matches!(self.op, Op::Sum | Op::Count(_) | Op::Xor)
+    }
+
+    pub(super) fn combined(&mut self, table: &super::runs::Table, offset: usize) {
+        if self.finished() {
+            return;
+        }
+        let part = match self.op {
+            Op::Count(b) => table.frequency(b),
+            Op::Sum => table
+                .values()
+                .map(|b| u64::from(b) * table.frequency(b))
+                .sum(),
+            Op::Xor => table
+                .values()
+                .filter(|&b| !table.frequency(b).is_multiple_of(2))
+                .fold(0, |x, b| x ^ u64::from(b)),
+            Op::Or => table.values().fold(0, |x, b| x | u64::from(b)),
+            Op::And => table.values().fold(255, |x, b| x & u64::from(b)),
+            Op::Min => u64::from(table.values().min().unwrap_or(255)),
+            Op::Max => u64::from(table.values().max().unwrap_or(0)),
+            Op::Search(s) => table.locate(s.reverse, |b| s.matches(b)),
+        };
+        self.accept(part, offset)
+    }
+
     fn finished(&self) -> bool {
         match self.op {
             Op::And | Op::Min => self.value == 0,

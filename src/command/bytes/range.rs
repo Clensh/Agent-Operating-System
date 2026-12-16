@@ -37,7 +37,7 @@ impl Search {
         (self.lo, self.len)
     }
 
-    fn matches(self, b: u8) -> bool {
+    pub(crate) fn matches(self, b: u8) -> bool {
         u16::from(b.wrapping_sub(self.lo)) < self.len
     }
 
@@ -68,7 +68,45 @@ impl Search {
         }
     }
 
-    #[cfg(not(any(target_arch = "x86_64", target_arch = "wasm32")))]
+    #[cfg(all(target_arch = "aarch64", target_feature = "neon"))]
+    pub(super) fn run(self, bytes: &[u8]) -> u64 {
+        // SAFETY: NEON is enabled for this build.
+        unsafe { self.neon(bytes) }
+    }
+
+    #[cfg(all(target_arch = "aarch64", target_feature = "neon"))]
+    #[target_feature(enable = "neon")]
+    fn neon(self, bytes: &[u8]) -> u64 {
+        use core::arch::aarch64::*;
+        let low = vdupq_n_u8(self.lo);
+        let rest = self.skip(bytes, |block| {
+            let v = block.as_chunks::<16>().0;
+            let dist = |i: usize| {
+                // SAFETY: NEON is enabled and each block has eight full lanes.
+                let current = unsafe { vld1q_u8(v[i].as_ptr()) };
+                vsubq_u8(current, low)
+            };
+            let min4 = |i| {
+                vminq_u8(
+                    vminq_u8(dist(i), dist(i + 1)),
+                    vminq_u8(dist(i + 2), dist(i + 3)),
+                )
+            };
+            u16::from(vminvq_u8(vminq_u8(min4(0), min4(4)))) >= self.len
+        });
+        let offset = if self.reverse {
+            0
+        } else {
+            bytes.len() - rest.len()
+        };
+        self.scalar(rest).map_or(0, |i| (offset + i + 1) as u64)
+    }
+
+    #[cfg(not(any(
+        target_arch = "x86_64",
+        target_arch = "wasm32",
+        all(target_arch = "aarch64", target_feature = "neon")
+    )))]
     pub(super) fn run(self, bytes: &[u8]) -> u64 {
         self.scalar(bytes).map_or(0, |i| i as u64 + 1)
     }
@@ -121,7 +159,10 @@ impl Search {
 
     // Most validation scans miss. Reject four vectors with one mask and
     // resolve their exact offset only when at least one lane matched.
-    #[cfg(target_arch = "x86_64")]
+    #[cfg(any(
+        target_arch = "x86_64",
+        all(target_arch = "aarch64", target_feature = "neon")
+    ))]
     #[inline(always)]
     fn skip(self, bytes: &[u8], misses: impl Fn(&[u8; 128]) -> bool) -> &[u8] {
         let mut rest = bytes;
