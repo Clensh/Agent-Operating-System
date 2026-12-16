@@ -1,8 +1,8 @@
 //! Cgroup accounting includes grandchildren even when they exit between
 //! samples. Background activity is charged conservatively against spare CPU.
-use crate::system::counters;
+use crate::system::{capacity, counters};
 use std::{
-    path::{Component, Path, PathBuf},
+    path::{Path, PathBuf},
     time::Instant,
 };
 
@@ -112,15 +112,9 @@ pub(crate) struct CpuSample {
 
 impl CpuSample {
     pub fn start() -> Option<Self> {
-        let group = counters::report("/proc/self/cgroup").ok()?;
-        let relative = Path::new(group.lines().find_map(|s| s.strip_prefix("0::/"))?);
-        if !relative
-            .components()
-            .all(|c| matches!(c, Component::Normal(_)))
-        {
-            return None;
-        }
-        let path = Path::new("/sys/fs/cgroup").join(relative).join("cpu.stat");
+        let path = Path::new(capacity::CGROUP_ROOT)
+            .join(capacity::current_group()?)
+            .join("cpu.stat");
         Some(Self {
             previous: Reading::at(&path)?,
             path,

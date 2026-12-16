@@ -26,7 +26,7 @@ use crate::{
 };
 use anyhow::{Context, Result, bail, ensure};
 use manifest::Pipeline;
-pub(crate) use preflight::preflight;
+pub(crate) use preflight::{preflight, waiting_for_capacity};
 use select::Scope;
 use serde_json::{Value, json};
 use std::{io::Read, path::Path, time::Instant};
@@ -49,8 +49,9 @@ impl Request {
         base: Option<&str>,
         prime: Option<&Overlay>,
         learn: Option<&Paths>,
+        worker: bool,
     ) -> Result<Self> {
-        let mut pipeline = Pipeline::load(root)?;
+        let mut pipeline = Pipeline::load(root, worker)?;
         let history = learn.and_then(|paths| history::History::load(root, paths, &mut pipeline));
         let mut scope = Scope::select(&mut pipeline, root, base);
         if let Some(changes) = prime {
@@ -90,7 +91,7 @@ impl Request {
 }
 
 pub(crate) fn preview(root: &Path, base: Option<&str>, worker: bool) -> Result<Value> {
-    let request = Request::load(root, base, None, Some(&Paths::from_env()))?;
+    let request = Request::load(root, base, None, Some(&Paths::from_env()), worker)?;
     let mut result = request
         .scheduler(if worker { Budget::worker } else { Budget::ci })?
         .preview()?;
@@ -156,6 +157,7 @@ pub(crate) async fn run(root: &Path, paths: &Paths, options: Options<'_>) -> Res
         base,
         prime.then_some(&overlay),
         (!fresh && !prime).then_some(paths),
+        observer.is_some(),
     )?;
     let guard = request.scope.fingerprint.as_deref();
     if expected.is_some() || guard.is_some() {

@@ -109,7 +109,7 @@ mod tests {
         fs::create_dir(project.path().join(".aos")).unwrap();
         let data = json!({"version":1,"steps":steps});
         fs::write(project.path().join(".aos/ci.json"), data.to_string()).unwrap();
-        let p = Pipeline::load(project.path()).unwrap();
+        let p = Pipeline::load(project.path(), false).unwrap();
         let order = order(&p);
         let budget = Budget {
             cpu_millicores: cpus * 1000,

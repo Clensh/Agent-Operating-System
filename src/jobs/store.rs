@@ -6,6 +6,13 @@ use anyhow::{Result, ensure};
 use rusqlite::{Connection, OpenFlags, OptionalExtension, TransactionBehavior, params};
 use std::{path::Path, sync::LazyLock, time::Duration};
 
+// The durable worker may claim only the exact CI request it inspected.
+// Direct, synchronous claim callers already decide whether builds can run.
+enum Pipelines<'a> {
+    AsBuilds,
+    Checked(Option<&'a str>),
+}
+
 pub struct Store {
     pub(super) conn: Connection,
     pub(super) cancellations: tokio::sync::Notify,
@@ -127,53 +134,85 @@ impl Store {
     }
 
     pub fn claim(&mut self, heavy: bool) -> Result<Option<Job>> {
-        self.claim_allowed(heavy, heavy, 1)
+        self.claim_allowed(heavy, heavy, 1, Pipelines::AsBuilds)
     }
 
     pub fn claim_eligible(&mut self, metrics: &crate::system::Metrics) -> Result<Option<Job>> {
-        self.claim_for_worker(metrics, 1)
+        self.claim_allowed(
+            metrics.restriction().is_none(),
+            metrics.script_restriction().is_none(),
+            1,
+            Pipelines::AsBuilds,
+        )
+    }
+
+    pub(super) fn queued_pipeline(&self) -> Result<Option<(String, String, i64)>> {
+        Ok(self
+            .conn
+            .query_row(
+                "SELECT id,project,unixepoch()-created FROM jobs
+            WHERE state='queued' AND task='ci' ORDER BY rowid LIMIT 1",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )
+            .optional()?)
     }
 
     pub(super) fn claim_for_worker(
         &mut self,
         metrics: &crate::system::Metrics,
         limit: usize,
+        pipeline: Option<&str>,
     ) -> Result<Option<Job>> {
         self.claim_allowed(
             metrics.restriction().is_none(),
             metrics.script_restriction().is_none(),
             limit,
+            Pipelines::Checked(pipeline.filter(|_| metrics.ci_restriction().is_none())),
         )
     }
 
-    fn claim_allowed(&mut self, builds: bool, scripts: bool, limit: usize) -> Result<Option<Job>> {
+    fn claim_allowed(
+        &mut self,
+        builds: bool,
+        scripts: bool,
+        limit: usize,
+        pipelines: Pipelines<'_>,
+    ) -> Result<Option<Job>> {
+        let (unfiltered, pipeline) = match pipelines {
+            Pipelines::AsBuilds => (true, None),
+            Pipelines::Checked(id) => (false, id),
+        };
         static CLAIM: LazyLock<String> = LazyLock::new(|| {
             // The placeholders follow the runner catalog so a new script
             // cannot be left out of the low-memory admission path.
-            let scripts = (6..6 + Task::SCRIPTS.len())
+            let scripts = (8..8 + Task::SCRIPTS.len())
                 .map(|slot| format!("?{slot}"))
                 .collect::<Vec<_>>()
                 .join(",");
             format!(
                 "UPDATE jobs SET state='running', started=unixepoch()
             WHERE rowid=(SELECT q.rowid FROM jobs q
-              WHERE q.state='queued' AND (?1 OR q.task IN (?2,?3) OR (?4 AND q.task IN ({scripts})))
+              WHERE q.state='queued' AND ((?1 AND (q.task<>'ci' OR ?7)) OR q.task IN (?2,?3)
+                OR (?4 AND q.task IN ({scripts})) OR (q.task='ci' AND q.id=?6))
                 AND NOT EXISTS (SELECT 1 FROM jobs b WHERE b.state IN ('running','stopping')
                   AND (q.task='ci' OR b.task='ci' OR b.project=q.project))
-                AND (?1=0 OR NOT EXISTS (SELECT 1 FROM jobs prior WHERE prior.state='queued'
+                AND ((?1=0 AND ?6 IS NULL) OR NOT EXISTS (SELECT 1 FROM jobs prior WHERE prior.state='queued'
                   AND prior.task='ci' AND prior.rowid < q.rowid))
               ORDER BY q.rowid LIMIT 1)
             AND (SELECT COUNT(*) FROM jobs WHERE state IN ('running','stopping')) < ?5
             RETURNING {SUMMARY}, output"
             )
         });
-        // Numbered parameters go first. The script list starts at slot six.
-        let fixed: [&dyn rusqlite::ToSql; 5] = [
+        // Numbered parameters go first. The script list starts at slot eight.
+        let fixed: [&dyn rusqlite::ToSql; 7] = [
             &builds,
             &Task::Map.name(),
             &Task::CheckDiff.name(),
             &scripts,
             &(limit as i64),
+            &pipeline,
+            &unfiltered,
         ];
         let scripts = Task::SCRIPTS.map(Task::name);
         let bindings = fixed

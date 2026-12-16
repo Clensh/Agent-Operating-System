@@ -2,6 +2,10 @@ use super::capacity::{Limits, MIB};
 use serde::Serialize;
 use std::{path::Path, time::Instant};
 
+pub(super) const BUILD_MEMORY: u64 = 640 * MIB;
+pub(super) const MIN_TASKS: u64 = 12;
+pub(super) const CI_MEMORY: u64 = 64 * MIB;
+
 #[derive(Clone, Copy, Default, Serialize, Debug)]
 pub struct Metrics {
     pub cpu: Option<f64>,
@@ -24,26 +28,32 @@ pub struct Metrics {
 
 impl Metrics {
     pub fn restriction(&self) -> Option<&'static str> {
-        self.check_headroom(640)
+        self.check_headroom(BUILD_MEMORY)
     }
 
     pub(crate) fn script_restriction(&self) -> Option<&'static str> {
         // Leave host reserves, PID limits and pressure checks unchanged.
         // A small interpreter can still run when just its service is capped.
-        self.check_headroom(320)
+        self.check_headroom(320 * MIB)
     }
 
-    fn check_headroom(&self, minimum_mib: u64) -> Option<&'static str> {
+    pub(crate) fn ci_restriction(&self) -> Option<&'static str> {
+        // Keep a minimum for the worker itself. Each pipeline separately
+        // charges every command, including the default memory allocation.
+        self.check_headroom(CI_MEMORY)
+    }
+
+    fn check_headroom(&self, minimum: u64) -> Option<&'static str> {
         if self.disk_free < 768 * MIB || self.host_free < 2048 * MIB {
             Some("Low disk space")
         } else if self.mem_free < 640 * MIB || self.memory_pressure > 5. {
             Some("Memory pressure")
-        } else if self
-            .build_memory
-            .is_some_and(|bytes| bytes < minimum_mib * MIB)
-        {
+        } else if self.build_memory.is_some_and(|bytes| bytes < minimum) {
             Some("Low memory in the agent workspace")
-        } else if self.build_tasks.is_some_and(|remaining| remaining < 12) {
+        } else if self
+            .build_tasks
+            .is_some_and(|remaining| remaining < MIN_TASKS)
+        {
             Some("Low process headroom in the agent workspace")
         } else if self.io_pressure > 15. {
             Some("Storage busy")
@@ -54,10 +64,10 @@ impl Metrics {
 
     pub fn parallelism(&self) -> usize {
         let host = self.mem_free.saturating_sub(512 * MIB);
-        let memory_jobs = host.min(self.build_memory.unwrap_or(host)) / (640 * MIB);
+        let memory_jobs = host.min(self.build_memory.unwrap_or(host)) / BUILD_MEMORY;
         // Cgroup weights protect interactive work when it becomes runnable.
         let cpu_jobs = self.cores;
-        let threads = self.build_tasks.map_or(64, |n| (n / 12) as usize);
+        let threads = self.build_tasks.map_or(64, |n| (n / MIN_TASKS) as usize);
         let quota = self.build_millicores.map_or(64, |m| m.div_ceil(1000));
         let slots = cpu_jobs.min(memory_jobs as usize).min(threads).min(quota);
         if self.memory_pressure > 2. || self.io_pressure > 5. {

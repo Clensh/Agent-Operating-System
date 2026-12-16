@@ -88,6 +88,7 @@ pub fn capabilities(root: &Path) -> Value {
         "roles":mode,
         "github":{"check":"aos github status","login":"aos github login","import":"aos github clone OWNER/REPO [NAME]"},
         "ci":{"enabled":mode.ci,"configured":root.join(".aos/ci.json").is_file(),
+            "resource_hold":metrics.ci_restriction(),
             "preview":"aos ci plan","execute":"aos ci run","queue":"aos check ci","prepare":"aos ci prime --patch",
             "select":"aos ci plan --base REF","create":"aos ci init [--scratch-mib N] [RUNNER ...]",
             "capacity_wait":"Top-level capacity_wait_ms (0–30000, default 0) lets CI wait for temporary headroom before any step. It consumes graph time. Preview is immediate.",

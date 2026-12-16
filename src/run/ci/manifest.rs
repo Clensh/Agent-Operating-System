@@ -99,7 +99,7 @@ fn validate_paths(inputs: &[String]) -> Result<()> {
 }
 
 impl Pipeline {
-    pub fn load(root: &Path) -> Result<Self> {
+    pub fn load(root: &Path, queued: bool) -> Result<Self> {
         let source = read(root)?;
         let manifest: Manifest = serde_json::from_str(&source).context("invalid .aos/ci.json")?;
         ensure!(manifest.version == 1, "unsupported CI manifest version");
@@ -140,7 +140,7 @@ impl Pipeline {
             if auto {
                 fields.remove("threads");
             }
-            let step: Step =
+            let mut step: Step =
                 serde_json::from_value(Value::Object(fields)).context("invalid CI step")?;
             ensure!(!matches!(step.id.as_str(), "." | ".."), "invalid step id");
             ensure!(
@@ -209,6 +209,12 @@ impl Pipeline {
                 } else {
                     Target::build(1)
                 };
+            }
+            // The durable worker may be sharing a small service with
+            // other jobs. Charge the default even for a single command.
+            // A foreground run can still opt into a smaller environment.
+            if queued {
+                step.memory_mib.get_or_insert(DEFAULT_MIB);
             }
             steps.push(step);
             recipes.push(Recipe {

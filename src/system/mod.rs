@@ -12,7 +12,7 @@ mod metrics;
 mod mode;
 pub use mode::Mode;
 mod resources;
-pub(crate) use capacity::build_cap;
+pub(crate) use capacity::{build_cap, wake::recheck};
 pub use resources::resources;
 pub(crate) use resources::{CpuSample, WorkerMeter, Workloads, slots};
 pub mod t3;

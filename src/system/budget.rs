@@ -66,6 +66,27 @@ impl Budget {
         )
     }
 
+    // Reuse the worker's admission sample when an idle queue is held.
+    pub(crate) fn queued(m: &super::Metrics) -> Self {
+        let limits = Limits {
+            memory: m.build_memory,
+            tasks: m.build_tasks,
+            millicores: m.build_millicores,
+            memory_pressure: m.memory_pressure,
+            io_pressure: m.io_pressure,
+            ..Default::default()
+        };
+        Self::with_ceiling(limits, Some(m.mem_free), affinity(), 64, true)
+    }
+
+    pub(crate) fn worker_room(&self) -> bool {
+        self.memory_available_bytes
+            .is_none_or(|b| b >= super::metrics::CI_MEMORY)
+            && self
+                .task_slots
+                .is_none_or(|n| n >= super::metrics::MIN_TASKS)
+    }
+
     pub fn worker() -> Self {
         Self::sample(64, Limits::worker(false), true)
     }

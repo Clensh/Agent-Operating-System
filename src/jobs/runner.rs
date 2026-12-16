@@ -124,10 +124,40 @@ async fn timed(job: Job, paths: &Paths, status: &Store, slots: usize) -> (String
     (job.id, result, slots)
 }
 
-fn claim(store: &mut Store, m: &Metrics, active: usize, free: usize) -> Result<Vec<(Job, usize)>> {
+// Only the oldest pipeline may own the worker. Inspect it outside the
+// SQLite write lock, then bind the decision to this exact request.
+fn ready_pipeline(
+    store: &Store,
+    projects: &std::path::Path,
+    metrics: &Metrics,
+) -> Result<Option<String>> {
+    let Some((id, project, age_seconds)) = store.queued_pipeline()? else {
+        return Ok(None);
+    };
+    // The worker's own footprint can keep a near-limit request from ever
+    // fitting. After 30 seconds in the queue, the scheduler must either
+    // admit under the live limits or report the remaining shortfall.
+    let held = (0..30).contains(&age_seconds)
+        && resolve(projects, &project)
+            .is_ok_and(|root| crate::run::ci::waiting_for_capacity(&root, metrics));
+    Ok((!held).then_some(id))
+}
+
+fn claim(
+    store: &mut Store,
+    m: &Metrics,
+    active: usize,
+    free: usize,
+    projects: &std::path::Path,
+) -> Result<Vec<(Job, usize)>> {
+    let pipeline = if active == 0 && free > 0 && m.ci_restriction().is_none() {
+        ready_pipeline(store, projects, m)?
+    } else {
+        None
+    };
     let mut ready = Vec::new();
     for _ in 0..free {
-        let Some(job) = store.claim_for_worker(m, active + free)? else {
+        let Some(job) = store.claim_for_worker(m, active + free, pipeline.as_deref())? else {
             break;
         };
         let pipeline = job.task == super::Task::Ci;
@@ -170,17 +200,16 @@ pub async fn run_worker(paths: Paths) -> Result<()> {
     let mut buf = [0; 1];
     let mut running = FuturesUnordered::new();
     let mut used = 0;
-    const FIRST_RECHECK: Duration = Duration::from_millis(125);
-    let mut backoff = FIRST_RECHECK;
+    let mut holds = 0u8;
     loop {
-        let mut held = false;
+        let mut held = None;
         if store.waiting()? && !paths.draining() {
             let metrics = sampler.measure_worker(&paths.projects);
             let room = metrics
                 .parallelism()
                 .min(crate::system::build_cap())
                 .saturating_sub(used);
-            let ready = claim(&mut store, &metrics, running.len(), room)?;
+            let ready = claim(&mut store, &metrics, running.len(), room, &paths.projects)?;
             if !ready.is_empty() {
                 super::change::signal(&lease);
             }
@@ -188,17 +217,14 @@ pub async fn run_worker(paths: Paths) -> Result<()> {
                 running.push(timed(job, &paths, &status, slots));
                 used += slots;
             }
-            held = running.is_empty() && metrics.restriction().is_some();
+            if running.is_empty() {
+                held = Some(metrics);
+            }
         }
-        // A released resource hold has no socket notification or running
-        // child to wake us. Keep the slow lost-datagram fallback at idle.
-        let recheck = if held {
-            let delay = backoff;
-            backoff = (backoff * 2).min(Duration::from_secs(1));
-            delay
+        holds = if held.is_some() {
+            holds.saturating_add(1)
         } else {
-            backoff = FIRST_RECHECK;
-            Duration::from_secs(8)
+            0
         };
         tokio::select! {
             Some((id,result,slots))=running.next(),if !running.is_empty()=>{
@@ -214,7 +240,7 @@ pub async fn run_worker(paths: Paths) -> Result<()> {
                     super::change::signal(&lease);
                 }
             }
-            _=time::sleep(recheck)=>{}
+            _=crate::system::recheck(held.as_ref(),holds)=>{}
         }
     }
 }

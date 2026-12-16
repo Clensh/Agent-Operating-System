@@ -4,11 +4,26 @@
 use super::counters;
 #[cfg(test)]
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 pub(super) mod stalls;
+pub(super) mod wake;
 
 pub(super) const MIB: u64 = 1 << 20;
 pub(super) const SLICE: &str = "/sys/fs/cgroup/agentos.slice";
+
+pub(super) const CGROUP_ROOT: &str = "/sys/fs/cgroup";
+
+fn clean_path(relative: &Path) -> bool {
+    relative
+        .components()
+        .all(|c| matches!(c, std::path::Component::Normal(_)))
+}
+
+pub(super) fn current_group() -> Option<PathBuf> {
+    let group = counters::report("/proc/self/cgroup").ok()?;
+    let relative = Path::new(group.lines().find_map(|s| s.strip_prefix("0::/"))?);
+    clean_path(relative).then(|| relative.to_owned())
+}
 
 fn clean_cache(stat: &str) -> u64 {
     let mut file = 0u64;
@@ -100,11 +115,7 @@ impl Limits {
     // At every level subtract the usage of that same cgroup. Sibling usage
     // matters at an ancestor, and must never be subtracted from the child twice.
     fn hierarchy(&mut self, mount: &Path, relative: &Path, maximum: bool) {
-        use std::path::Component;
-        if relative
-            .components()
-            .any(|c| !matches!(c, Component::Normal(_)))
-        {
+        if !clean_path(relative) {
             return;
         }
         for (i, suffix) in relative.ancestors().enumerate() {
@@ -137,13 +148,9 @@ impl Limits {
 
     fn for_process(maximum: bool) -> Self {
         let mut limits = Self::base(maximum);
-        let Ok(group) = counters::report("/proc/self/cgroup") else {
-            return limits;
-        };
-        let Some(path) = group.lines().find_map(|s| s.strip_prefix("0::/")) else {
-            return limits;
-        };
-        limits.hierarchy(Path::new("/sys/fs/cgroup"), Path::new(path), maximum);
+        if let Some(relative) = current_group() {
+            limits.hierarchy(Path::new(CGROUP_ROOT), &relative, maximum);
+        }
         limits
     }
 

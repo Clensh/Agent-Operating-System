@@ -97,7 +97,7 @@ fn sample(paths: &Paths, m: crate::system::Metrics) -> Value {
     let desktop = paths.desktop_state();
     let mode = paths.mode();
     json!({
-        "version":VERSION,"at":now(),"metrics":m,"restriction":m.restriction(),
+        "version":VERSION,"at":now(),"metrics":m,"restriction":m.restriction(),"ciRestriction":m.ci_restriction(),
         "roles":mode,"desktop":desktop,"worker":mode.ci && runtime.join("wakeup.sock").exists(),
         "drain":paths.draining(),"update":paths.update_status().ok(),"machine":load("machine.json"),
         "activity":mode.agents.then(||t3::activity(&paths.home).ok()).flatten(),
