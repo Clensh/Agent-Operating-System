@@ -2,6 +2,10 @@
 
 Agent OS runs on Ubuntu 24.04 LTS. The useful comparison is how quickly a specific job finishes on the same machine. Agent OS can schedule independent work, shorten a dependency chain's idle time, share file reads and move a build into review time. It cannot change a provider's response time or the CPU's peak throughput.
 
+## Agent OS 0.9.17 mixed byte checks
+
+A job with 126 JavaScript, TypeScript and Python tests ran eight passes inside each test. On two CPUs it took **395 ms with the SDK**, 397 ms with the previous SDK, 3.79 seconds with automatic Node acceleration and 23.66 seconds with ordinary code. Against the previous SDK, 103 of 126 test medians improved and five at least halved. A separate 14-language trial found its strongest gains on generated rows. Ordinary loops often won on tiny inputs. See [the test timings, client calls and output comparisons](benchmarks/0.9.17.md).
+
 ## Agent OS 0.9.16 small inputs and repeated checks
 
 On two CPUs, a job with 84 JavaScript, TypeScript and Python tests took **352 ms** with eight checks per test. It took 4,553 ms with ordinary code and 354 ms with the previous accelerated release. Across four conditions, 203 of 336 test medians at least halved against ordinary code. Against 0.9.15, 13 at least halved and three at least doubled. On a fresh 272-byte input, one native count took 5.2 µs versus 20.5 µs before. Including library loading it took 81.6 µs versus 89.0 µs. See [test timings, client calls and output comparisons](benchmarks/0.9.16.md).
