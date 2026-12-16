@@ -437,7 +437,7 @@ test('WebAssembly refuses malformed blocks without changing any result', () => {
 })
 
 test('the installed backend validates input types even when called directly', () => {
-    const backend = process.platform === 'linux' && process.arch === 'x64' &&
+    const backend = process.platform === 'linux' && ['x64', 'arm64'].includes(process.arch) &&
         !process.execArgv.includes('--no-addons') ? 'node-api' : 'wasm'
     assert.equal(stats().backend, backend)
     if (backend !== 'node-api') return

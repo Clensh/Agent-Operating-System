@@ -192,7 +192,11 @@ module.exports = function operation(fn) {
         return null
     }
     const prepared = lookup(recent, s)
-    if (prepared) return prepared
+    if (prepared) {
+        previous = prepared.spelling
+        plan = prepared
+        return prepared
+    }
     const matched = identify(s)
     const op = matched && freeze({...matched, spelling: s})
     if (op) {

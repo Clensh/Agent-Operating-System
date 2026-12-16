@@ -53,7 +53,7 @@ function packOperations(ops) {
 let many, sets, together
 let backend = 'none'
 function kernel(View, proto) {
-    if (process.platform === 'linux' && process.arch === 'x64' && !process.execArgv.includes('--no-addons')) {
+    if (process.platform === 'linux' && ['x64', 'arm64'].includes(process.arch) && !process.execArgv.includes('--no-addons')) {
         try {
             const native = require('./bytes.node')
             if (typeof native === 'function') {

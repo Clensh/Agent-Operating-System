@@ -1,0 +1,118 @@
+#!/usr/bin/env python3
+"""Compare the same node:test file with stock, WebAssembly and Node-API paths."""
+import argparse
+import hashlib
+import itertools
+import json
+import os
+import platform
+import resource
+import subprocess as sp
+import tempfile
+import time
+from pathlib import Path
+
+HERE = Path(__file__).parent.resolve()
+ORDERS = list(itertools.permutations(["standard", "wasm", "native"]))
+
+
+def inputs(work):
+    rows = []
+    for kind, n in itertools.product(("text", "binary", "edge"), (4133, 65573, 1048613)):
+        if kind == "text":
+            pattern = b"2025-01-31 13:15:12 200 GET /example.txt 1048576\n"
+            data = (pattern * (1 + n // len(pattern)))[:n]
+        elif kind == "binary":
+            data = hashlib.shake_256(b"byte operations").digest(n)
+        else:
+            data = b"\0" + b"S" * (n - 2) + b"\x80"
+        name = f"{kind}-{n}"
+        (work / name).write_bytes(b"\xff" * 37 + data + b"\0" * 41)
+        total = sum(data)
+        parity = 0
+        for b in data:
+            parity ^= b
+        expected = dict(
+            sum=total, parity=parity, lines=data.count(10),
+            alnum=sum(48 <= b <= 57 or 65 <= b <= 90 for b in data),
+            ascii=data.isascii(), invalid=next((i for i, b in enumerate(data) if b > 127), -1),
+            previous=data.rfind(b"\0"), visits=total,
+        )
+        rows.append(dict(file=name, count=n, repeats=max(1, 524288 // n), results=expected))
+    (work / "checks.json").write_text(json.dumps(rows))
+    return [(v["file"] + "/" + key, v["repeats"]) for v in rows for key in v["results"]]
+
+
+def clock():
+    usage = resource.getrusage(resource.RUSAGE_CHILDREN)
+    return round(1e6 * (usage.ru_utime + usage.ru_stime))
+
+
+def measure(binary, work, language, cases, mode, n):
+    args = ["node"] + (["--no-addons"] if mode == "wasm" else [])
+    args += ["--test", "--test-reporter=junit", "--test-reporter-destination=@junit",
+             "bytes.test." + language]
+    report = dict(format="junit", expected=len(cases), listed=len(cases))
+    step = dict(id="scan", argv=args, native_bytes=mode != "standard", threads=1,
+                report=report, memory_mib=160)
+    (work / ".aos/ci.json").write_text(json.dumps(dict(version=1, steps=[step])))
+    path = work / "observations.json"
+    assert not path.exists()
+    env = dict(os.environ, HOME=str(work), XDG_CACHE_HOME=str(work / "cache"),
+               AOS_CONFIG=str(work / "config"))
+    cpu = clock()
+    start = time.monotonic_ns()
+    run = sp.run([binary, "ci", "run", "--fresh"], cwd=work, env=env, timeout=60,
+                 capture_output=True, stdin=sp.DEVNULL)
+    elapsed = (time.monotonic_ns() - start) // 1000
+    charge = clock() - cpu
+    data = json.loads(run.stdout)
+    step, = data["steps"]
+    assert run.returncode == 0 and data["ok"] and step["ok"] and not step.get("cached"), (
+        step.get("reason"), step.get("stderr", "")[-250:], step.get("junit"))
+    observed = json.loads(path.read_bytes())
+    path.unlink()
+    assert step["reported_tests"] == step["junit"]["timed"] == len(cases)
+    assert [(row["name"], row["repeats"]) for row in observed["cases"]] == cases
+    stats = observed["stats"]
+    if mode == "standard":
+        assert stats is None
+    else:
+        assert step["native_bytes"] == dict(sdk=True, node_preloads=1)
+        assert stats["enabled"] and stats["backend"] == ("node-api" if mode == "native" else mode)
+    for row in observed["cases"]:
+        count = row["repeats"] if mode != "standard" and not row["name"].endswith("/visits") else 0
+        assert row["ns"] > 0 and row["calls"] == count, (mode, row, count)
+    return dict(observed, seq=n, mode=mode, language=language, wall_us=elapsed, cpu_us=charge,
+                step_ms=step["elapsed_ms"], step_cpu_us=step.get("cpu_us"), junit=step["junit"])
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("binary", type=Path)
+    parser.add_argument("--rounds", default=6, type=int, choices=range(1, 13))
+    args = parser.parse_args()
+    binary = args.binary.resolve(strict=True)
+    identity = hashlib.sha256(binary.read_bytes()).hexdigest()
+    if not __debug__ or platform.system() != "Linux":
+        parser.error("run checks with Python assertions enabled on Linux")
+    source = (HERE / "qa/adapter_latency.mts").read_text()
+    with tempfile.TemporaryDirectory(prefix="aos-adapter-") as folder:
+        work = Path(folder)
+        (work / ".aos").mkdir()
+        cases = inputs(work)
+        for language in ("mjs", "mts"):
+            body = source if language == "mts" else source.replace(": Uint8Array", "").replace(": number", "")
+            (work / ("bytes.test." + language)).write_text(body)
+            inventory = None
+            for n in range(-1, args.rounds):
+                for mode in ORDERS[n % len(ORDERS)]:
+                    result = measure(binary, work, language, cases, mode, n)
+                    key = result["junit"]["inventory_sha256"]
+                    assert inventory in (None, key)
+                    inventory = key
+                    print(json.dumps(dict(result, sha256=identity), separators=(",", ":")), flush=True)
+
+
+if __name__ == "__main__":
+    main()
