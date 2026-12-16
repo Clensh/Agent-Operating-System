@@ -50,6 +50,7 @@ function enable() {
             apply(Function.prototype.toString, d.value, []) !== 'function ' + name + '() { [native code] }') return 'modified'
     }
     const operation = require('./byte-callback.cjs')
+    const {shortPlan} = operation
     const kernel = require('./byte-kernel.cjs')
     backend = kernel.backend
     const {compute, lengthOf, storage} = kernel
@@ -61,15 +62,17 @@ function enable() {
         const search = name !== 'reduce' && name !== 'reduceRight'
         const slot = search ? ops.indexOf(name) : -1
         const adjust = name === 'every' ? 1 : (name === 'findLast' || name === 'findLastIndex' ? 2 : 0)
-        // A long scan pays for recognizing a predicate. Only then allow
-        // this method to reuse a verified plan on smaller views.
+        // Keep two distinct predicates that reached the backend on a
+        // long view with this method. An early hit cannot promote one.
+        let recent, earlier
         const longSearch = 1024
         let minimum = search ? longSearch : 64
         function evaluate(self, callback, count, initial) {
             if (count < 1 || count > 2 || typeOf(self) !== 'Uint8Array') return
             const n = lengthOf(self)
             if (n < minimum || n > 0xffffffff) return
-            const op = operation(callback, search && n < longSearch)
+            const op = search && n < longSearch
+                ? shortPlan(callback, recent, earlier) : operation(callback)
             if (!op || (op.code >= 16) !== search) return
             if (!search && (count === 1 ? op.code === 4 : !is(initial, op.initial))) return
             const buffer = storage(self)
@@ -100,7 +103,11 @@ function enable() {
             }
             if (value === undefined) {
                 value = compute(self, n, op, buffer, code)
-                if (search && value !== undefined) minimum = 128
+                if (search && n >= longSearch && value !== undefined && recent?.spelling !== op.spelling) {
+                    earlier = recent
+                    recent = op
+                    minimum = 128
+                }
             }
             if (value !== undefined) {
                 hits[search ? slot : op.code]++

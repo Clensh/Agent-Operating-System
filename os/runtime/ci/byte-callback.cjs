@@ -179,7 +179,7 @@ const recent = new Map()
 const keys = new Array(16).fill(undefined)
 let next = 0
 let previous, plan, declined
-module.exports = function operation(fn, cachedOnly = false) {
+module.exports = function operation(fn) {
     if (typeof fn !== 'function') return null
     const old = get(cache, fn)
     if (old !== undefined) return old
@@ -193,16 +193,15 @@ module.exports = function operation(fn, cachedOnly = false) {
     }
     const prepared = lookup(recent, s)
     if (prepared) return prepared
-    // A short call must not classify a new expression or mark it declined.
-    if (cachedOnly) return null
-    const op = identify(s)
+    const matched = identify(s)
+    const op = matched && freeze({...matched, spelling: s})
     if (op) {
         if (keys[next] !== undefined) forget(recent, keys[next])
         keys[next] = s
         next = (next + 1) % keys.length
         save(recent, s, op)
         previous = s
-        plan = freeze(op)
+        plan = op
     } else {
         // Repeated closures can capture different values. Only remember
         // to delegate. Never cache a user callback or reuse its result.
@@ -210,4 +209,14 @@ module.exports = function operation(fn, cachedOnly = false) {
     }
     set(cache, fn, op)
     return op
+}
+
+// A new closure can have the same proven source on every iteration.
+// Use exact strings here. A miss does not parse the callback or change
+// the cache that handles full-size inputs.
+module.exports.shortPlan = function shortPlan(fn, recent, earlier) {
+    if (typeof fn !== 'function' || isProxy(fn)) return null
+    const s = source(fn)
+    if (s === recent.spelling) return recent
+    return earlier && s === earlier.spelling ? earlier : null
 }

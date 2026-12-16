@@ -74,7 +74,7 @@ const identifierBytes = packet.every(b =>
 
 [JavaScript results](https://tc39.es/ecma262/multipage/indexed-collections.html#sec-%typedarray%.prototype.findindex) stay the same. Index methods return a zero-based index or −1. Value methods return the byte or `undefined`. `every` can stop on the first counterexample. Captured variables, extra parameters, calls, blocks, noncanonical numbers and source longer than 384 UTF-16 code units use the original callback. The adapter keeps up to 16 recognized spellings across repeated closures. No test result or buffer is reused. The adapter can remember that a spelling needs delegation. It always passes the current closure to the original method.
 
-After a search method sends a long input to the backend successfully, that method can reuse recognized predicates on views of 128 to 1,023 bytes. A match in the first 24 bytes checked in JavaScript does not enable this. Each method warms up separately. A short call with a new predicate runs the original callback.
+On views of 128 to 1,023 bytes each search method can reuse its last two distinct predicates that reached the backend on a longer input. A match in the first 24 bytes checked in JavaScript does not qualify. A new closure must have the same source as one of these verified expressions. Otherwise the method runs the original callback. The adapter keeps no input, callback or search result in these two slots.
 
 Use the ordinary method for workloads dominated by short inputs or immediate matches. Include existing library alternatives such as [Buffer.includes](https://nodejs.org/api/buffer.html#bufincludesvalue-byteoffset-encoding) in your measurements.
 

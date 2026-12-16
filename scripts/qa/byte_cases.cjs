@@ -75,6 +75,46 @@ test('short searches reuse validated predicates only after the method scans a lo
     assert.equal(stats().calls, before + 8)
 })
 
+test('a fast hit on one predicate stays local when another predicate scans the same view', () => {
+    const data = Buffer.alloc(4097, 77).subarray(1)
+    const page = data.subarray(0, 256)
+    const marker = () => sample => sample === 104 || sample === 110
+    const before = stats()
+    data[2] = 104
+    assert.equal(data.findIndex(marker()), 2)
+    assert.equal(data.findIndex(sample => sample === 199), -1)
+    assert.equal(page.findIndex(marker()), 2)
+    assert.equal(stats().calls - before.calls, 2)
+    assert.equal(stats().fallback - before.fallback, 1)
+    data[2] = 56
+    assert.equal(data.findIndex(marker()), -1)
+    page[245] = 110
+    assert.equal(page.findIndex(marker()), 245)
+    assert.equal(stats().calls - before.calls, 4)
+})
+
+test('short views reuse the last two scans of this method without consuming a cache slot', () => {
+    const data = new Uint8Array(1024)
+    const short = data.subarray(0, 256)
+    const a = () => k => k === 207
+    const b = () => k => k === 208
+    const c = () => k => k === 209
+    const before = stats().calls
+    assert.equal(data.findLastIndex(a()), -1)
+    assert.equal(data.findLastIndex(b()), -1)
+    assert.equal(data.findLastIndex(b()), -1)
+    assert.equal(short.findLastIndex(a()), -1)
+    assert.equal(short.findLastIndex(b()), -1)
+    assert.equal(data.findLastIndex(c()), -1)
+    assert.equal(short.findLastIndex(a()), -1)
+    assert.equal(short.findLastIndex(b()), -1)
+    assert.equal(short.findLastIndex(c()), -1)
+    assert.equal(short.findIndex(c()), -1)
+    const trap = new Proxy(a(), {apply() { throw Error('user callback') }})
+    assert.throws(() => short.findLastIndex(trap), /user callback/)
+    assert.equal(stats().calls - before, 8)
+})
+
 test('byte predicates preserve results, direction, view offsets and signed boundaries', () => {
     const data = Buffer.alloc(3 * 65536 + 181, 65).subarray(73, -45)
     data[65536] = 9
