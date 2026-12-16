@@ -113,13 +113,27 @@ def run(exe, where, argv, workers, env, mode, seq, expected):
             observed=bool(step.get("observed_wait")),
             policy=pool.get("learned_worker_millicores"),
             spare=pool.get("spare_cpu"),
+            pair=pool.get("pair_millicores"),
+            retained=pool.get("retained_max"),
+            limited_by=pool.get("limited_by"),
             measured=pool.get("measured_cpu_us"),
             reservation=step["reserved_mib"],
             step_ms=step["elapsed_ms"],
         )
         assert mode == "learned" or not data["prior"]
-        assert data["policy"] in ((250, 500) if data["prior"] else (None,))
-        assert width * (data["policy"] or 1000) <= workers * 1000
+        quota, period = map(int, a["caps"][0].split())
+        cpu = 1000 * quota // period
+        assert data["policy"] in ((250, 500, cpu // 2) if data["prior"] else (None,))
+        if data["pair"] is not None:
+            assert 500 <= cpu < 1000 and data["pair"] == cpu // 2 and data["observed"]
+        if data["retained"] is not None:
+            assert width <= data["retained"] <= 4 and data["prior"]
+        if cpu < 1000:
+            assert width == 1 or (width == data["retained"] == 2 and data["policy"] == cpu // 2)
+        if data["prior"]:
+            assert width == 1 or width * data["policy"] <= cpu
+        else:
+            assert width <= workers
     assert (
         "Result: SUCCESS" in out
         and "Total test files: run=8/8" in out
@@ -171,11 +185,11 @@ def main(args):
     identity = sha(exe.read_bytes())
     caps = counters()["caps"]
     if caps[0].startswith("max "):
-        raise SystemExit("Set the current cgroup CPU quota to one or two CPUs")
+        raise SystemExit("Set a CPU limit on the current cgroup before starting")
     quota, period = map(int, caps[0].split())
-    if quota not in (period, period * 2):
-        raise SystemExit("Use a quota of exactly one or two CPUs")
-    workers = quota // period
+    if 4 * quota not in (period, 2 * period, 3 * period, 4 * period, 6 * period, 8 * period):
+        raise SystemExit("Use a quota of 0.25, 0.5, 0.75, 1, 1.5 or 2 CPUs")
+    workers = (quota + period - 1) // period
     for workload in args.kind or SAMPLES:
         with tempfile.TemporaryDirectory(prefix="pysuite-") as tmp:
             root = Path(tmp)

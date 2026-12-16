@@ -54,25 +54,13 @@ Here the first worker, coordinator and temporary data share a reservation of 896
 
 ### Let a runner learn from a successful run
 
-For independent files with similar workloads, try `"worker_pool":{"env":"BROWSER_TEST_WORKERS","max":4,"worker_mib":420,"worker_tasks":112,"adaptive":true}`. This opts in to learning on Linux. Include the parent, threads and all child processes in the task estimates. Leave out `worker_millicores`. Keep `max` safe even if every worker starts at once.
+For independent tests that spend time waiting, try `"worker_pool":{"max":4,"worker_mib":160,"worker_tasks":32,"adaptive":true}` with an `@workers` argument. Include every child process and thread in the task estimates. Set the first worker's memory and coordinator costs separately. Leave out `worker_millicores`. Keep `max` safe even when all workers wake up at once.
 
-1. Run `aos ci run` with the full selection. The first run uses ordinary CPU sizing. Every test still executes. Check `observed_wait` in the step.
-2. Run `aos ci plan`. Check `previous_wait` and `learned_worker_millicores`. After the first qualifying wait, a worker can reserve 500 millicores. A two-CPU machine can then run up to four workers. Memory, task, pressure and concurrency limits still apply. The scheduler can fit one worker under a smaller quota.
-3. Compare `worker_pool.workers`, elapsed and CPU times and test outcomes. Confirm the file list and process isolation match. Use `aos ci run --fresh` for the ordinary sizing control. It ignores timing history and leaves it unchanged.
-
-Learning requires at least one second of command time, a voluntary wait, precise child CPU accounting and Linux cgroup CPU usage and pressure counters. The scheduler charges the higher of command and whole-cgroup CPU usage. It rejects stalls over 10% of command time and subtracts the measured stalls before checking for at most 20% of one CPU per worker. Sibling activity can suppress a hint. Missing evidence leaves the next full run on ordinary sizing.
-
-The scheduler compares a wider run with a successful narrower run. Check the actual width in `worker_pool.workers`. The next decision depends on elapsed time and total CPU cost.
-
-- A further increase to as many as four workers per CPU requires at least 25% less elapsed time, at most 25% more CPU time and no more than 10% of one available CPU per worker. That earns a 250 millicore reservation. A smaller `max` takes precedence.
-- An increase that saves less than 10% of elapsed time or adds more than 50% CPU time drops back one level. A 250 millicore pool also drops back when its spare CPU margin disappears. Under stable limits the scheduler waits for three more successful observations before trying again. A missing wait resets sizing.
-- The result shows `worker_pool.measured_cpu_us` and `worker_pool.spare_cpu` for a qualifying wait. When reported test counts change, the scheduler starts a new comparison. Equal counts cannot detect substitutions. Pin the [expected inventory](#require-an-exact-count) and compare identities when benchmarking.
-
-The hint belongs to this project path and manifest. It never authorizes reuse of a test result. Existing timing directories must be private, owned and writable by the current user, outside the checkout. A failed full run tries to clear the pool hints it used. Interruptions and storage errors can leave old timing data. When inputs or hardware change substantially, review the limits and run a fresh control. Keep automatic sizing off for CPU-heavy sections, workloads that change during a single invocation or runners that cannot vary concurrency safely.
+A full Linux run can teach a different worker count. Compare `aos ci run --fresh` with `aos ci run`. Check the planned and actual widths, elapsed time, total CPU and test identities. The scheduler can try a pair on half a CPU or more, keep a proven width through short CPU bursts and reduce concurrency after small gains. See [how to choose a pool and read its limits](worker-pools.md) for a complete example and thresholds.
 
 #### Check learning with an independent test suite
 
-The [CPython benchmark](../scripts/benchmark-pools) runs the interpreter’s own tests. Use a disposable Linux environment without network access, a non-root account and CPython 3.12 with its regression test package. The driver requires a private cgroup v2 with a quota of exactly one or two CPUs, readable pressure counters and enough memory and task slots for the workers. Those quotas reproduce the experiment. Agent OS also supports other capacities.
+The [CPython benchmark](../scripts/benchmark-pools) runs the interpreter’s own tests. Use a disposable Linux environment without network access, a non-root account and CPython 3.12 with its regression test package. The driver requires a private cgroup v2 with a quota of 0.25, 0.5, 0.75, 1, 1.5 or 2 CPUs, readable pressure counters and enough memory and task slots for the workers. Those quotas reproduce the experiments. Agent OS also supports other capacities.
 
 ```sh
 python3.12 -IB scripts/benchmark-pools /path/to/aos --direct --rounds 4 > pools.jsonl

@@ -1,0 +1,71 @@
+# Decide when to run more test workers
+
+An independent test that waits on a pipe, timer or queue can leave a CPU idle. A second worker may be able to run another file during that wait. Test workers also consume memory and process slots, and they may wake up at the same time. Measure CPU cost and individual test latency alongside total time.
+
+## Run a controlled comparison
+
+Use an [argument or environment setting the runner understands](test-execution.md#size-a-runners-own-worker-pool). For example, this command uses the built-in Node test runner. Replace the paths with independent files. Confirm the native command accepts the flags and reports the expected tests before using the manifest.
+
+```json
+{
+  "version": 1,
+  "steps": [{
+    "id": "protocol",
+    "argv": ["node", "--test", "--test-concurrency=@workers", "--test-reporter=tap", "test/read.js", "test/write.js"],
+    "memory_mib": 192,
+    "worker_pool": {
+      "max": 2, "worker_mib": 96, "worker_tasks": 24, "coordinator_tasks": 12, "adaptive": true
+    },
+    "report": "tap"
+  }]
+}
+```
+
+1. Set a safe `max` and measure memory and task use, including helper processes. The values above are examples. Include the parent in `memory_mib`. With two workers this example reserves 288 MiB and 60 tasks. On a two-CPU host, both may fit even on the first run.
+2. Run `aos ci run --fresh` for the ordinary sizing control. Then run `aos ci run` to collect a complete observation. Both execute the tests. Fresh runs bypass history and leave it alone.
+3. Inspect `aos ci plan`. Compare its `thread_plan` and `worker_limits` with the next full run's `worker_pool.workers` and `worker_pool.limited_by`. Inspect `worker_pool.learned_worker_millicores` for the actual policy in use.
+4. Repeat in alternating order. Compare wall time, CPU time, the slowest tests, memory and failures. Check identities and skip statuses. Equal counts cannot detect substitutions. Pin [reporter totals](test-execution.md#require-an-exact-count) where possible.
+
+Keep phases with different demands separate. A fast file and a file waiting on a database might have little in common. Use a single command for groups that must share state or run in a fixed order. Leave adaptive sizing off when concurrency itself is under test.
+
+## Why a worker count changes
+
+The scheduler checks actual room again as steps complete. A stall during setup can limit the first command. Once a later sample is clear, another pool can use the available slots. It keeps both the original resource envelope and the current limits. A command that has already started keeps its worker count.
+
+The plan maps each constrained step to one reason in `worker_limits`. A completed step records its own `worker_pool.limited_by`. Both fields are optional. A command meeting its configured or learned maximum may have no entry. Several constraints can apply at once.
+
+| Reason | What to check |
+| --- | --- |
+| `cpu` | CPU quota, process affinity and reservations already in use |
+| `memory` | Available memory, other running steps and per-worker estimates |
+| `tasks` | Available process and thread slots, coordinator and child counts |
+| `parallelism` | Pipeline command limit, including concurrent steps |
+| `io_pressure` or `memory_pressure` | Recent storage or memory stalls |
+| `headroom` | Remaining process slots and the minimum memory allowance for each command |
+
+Changing a reservation only changes the scheduler’s accounting. Underestimating memory, tasks or CPU can cause failures. Check actual process counts and cgroup events before raising concurrency.
+
+## When Linux can learn a different size
+
+Only a successful full run with `adaptive: true` and `worker_tasks` can teach a new size. Explicit `worker_millicores` selects a fixed reservation instead. Each qualifying command runs for at least one second and shows a voluntary wait. The scheduler charges the higher of child CPU time and whole-group usage, including sibling activity. Check `observed_wait`, `worker_pool.measured_cpu_us` and `worker_pool.spare_cpu` for that observation.
+
+The scheduler takes the largest of the observed quota delays and runnable stalls. These can overlap. Linux exposes CPU charges and throttle counters in [cgroup v2](https://docs.kernel.org/admin-guide/cgroup-v2.html#cpu). The [CPU pressure counter](https://docs.kernel.org/accounting/psi.html) tracks time when at least one task was stalled. A quota can throttle several [per-CPU run queues](https://docs.kernel.org/scheduler/sched-bwc.html) during a burst.
+
+### At least one CPU
+
+- If the delay is at most 10% of elapsed time, subtract it. Up to 30% of one remaining CPU per worker qualifies for an initial reservation of 500 millicores each. The scheduler checks all other limits before trying a wider run.
+- A further increase to as many as four workers per CPU requires at least 25% less elapsed time, at most 25% more total CPU time and at most 10% of one remaining CPU per worker. This earns a 250 millicore reservation.
+- A wider run that saves less than 10% or costs over 50% more CPU drops back one level. A 250 millicore pool also drops back when its spare CPU margin disappears.
+- A delay above 10% can preserve a proven width only when delay stays within 50% and runnable stalls within 20%. The scheduler deducts at least 10% of elapsed time and all runnable stalls. The same positive test count, a matching reservation, at least 25% time savings and at most 25% extra CPU are required. `worker_pool.retain_only` identifies the restricted observation. The next launch cannot exceed the observed number of workers.
+
+### Less than one CPU
+
+Between 500 and 999 millicores, a single worker can earn a two-worker trial. Each worker reserves half of the quota rounded down, never less than 250 millicores. The quota period must be known and the longest estimated pause must be at most 100 ms. Check `worker_pool.pair_millicores` for an eligible observation.
+
+Here the scheduler subtracts the **entire** delay before comparing usage with the smaller CPU quota. Delay must stay within 50% of wall time, runnable stalls within 10% and CPU use within 30% of the remaining quota per worker. A pair must save at least 25% of elapsed time at no more than 25% extra CPU to keep its advantage. It cannot earn a third slot. A different half-quota invalidates the pair. Below 500 millicores the worker floor permits just one.
+
+### History and fallback
+
+`worker_pool.retained_max` limits a proven width or a subcore pair. An unprofitable increase normally defers another trial for three qualifying observations. Missing measurements can reset the policy sooner. A different reported count starts a new comparison or drops an unverified pair.
+
+Hints are local to the checkout path and manifest. They contain no reusable test outcomes. Timing directories must be private, owned and writable by the current user, outside the checkout. A failed full run tries to clear the hints it used. Interruptions and storage errors can leave older hints on disk. Check a fresh control after moving a job or substantially changing its inputs.
