@@ -144,7 +144,7 @@ impl Outcomes {
         // The worker can be comparing a large stream while the child blocks.
         let waiting = ok
             && !comparing
-            && super::ready::waiting_after(elapsed.as_micros(), command_ms, cost, delay);
+            && super::super::history::waiting_after(elapsed.as_micros(), command_ms, cost, delay);
         if waiting {
             self.waits.push(idx);
         }

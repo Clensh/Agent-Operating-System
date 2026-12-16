@@ -18,6 +18,17 @@ pub(super) fn order(pipeline: &Pipeline) -> Vec<usize> {
     }
     let mut order: Vec<_> = (0..remaining.len()).collect();
     order.sort_by_key(|&i| Reverse(remaining[i]));
+    if pipeline.recipes.iter().any(|r| r.target.waited) {
+        // Every prerequisite has a strictly greater downstream cost
+        // than its dependents. Adjacent steps with equal downstream cost
+        // can trade places without crossing an edge or a fixed reservation.
+        let eligible = |i: usize| pipeline.recipes[i].target.can_wait(&pipeline.plan.steps[i]);
+        for group in order
+            .chunk_by_mut(|&i, &j| downstream[i] == downstream[j] && eligible(i) && eligible(j))
+        {
+            group.sort_by_key(|&i| !pipeline.recipes[i].target.waited);
+        }
+    }
     order
 }
 
@@ -123,6 +134,24 @@ mod tests {
             .unwrap()
             .ordered_preview(&p.deps, &order, &threads(&p, &order))
             .unwrap()
+    }
+
+    #[test]
+    fn known_waits_get_a_head_start_between_the_same_prerequisite_and_join() {
+        let project = tempfile::tempdir().unwrap();
+        fs::create_dir(project.path().join(".aos")).unwrap();
+        let data = json!({"version":1,"steps":[
+            {"id":"start","argv":["true"],"threads":1,"estimate_ms":1},
+            {"id":"cpu","argv":["true"],"after":["start"],"estimate_ms":700},
+            {"id":"wait","argv":["true"],"after":["start"],"estimate_ms":300},
+            {"id":"join","argv":["true"],"after":["cpu","wait"],"estimate_ms":1}
+        ]});
+        fs::write(project.path().join(".aos/ci.json"), data.to_string()).unwrap();
+        let mut p = Pipeline::load(project.path(), false).unwrap();
+        assert_eq!(order(&p), [0, 1, 2, 3]);
+        p.recipes[2].target.waited = true;
+        p.recipes[3].target.waited = true;
+        assert_eq!(order(&p), [0, 2, 1, 3]);
     }
 
     #[test]

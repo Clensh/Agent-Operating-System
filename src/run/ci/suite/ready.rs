@@ -1,36 +1,7 @@
 //! Overlap known waits with other independent groups. Preserve the
 //! longest-first order in each class and globally after a misprediction.
 mod stack;
-use crate::command::Cost;
 use stack::{Head, Stack};
-
-/// Count only time inside the commands. A slow copy or teardown can also
-/// make a CPU-bound command look idle. Whole milliseconds round down.
-pub(super) fn waiting_after(
-    group_us: u128,
-    command_ms: u128,
-    cost: Cost,
-    delay: impl FnOnce() -> Option<u64>,
-) -> bool {
-    if command_ms < 8 || group_us > command_ms * 1250 {
-        return false;
-    }
-    let minimum_us = match cost.cpu_us {
-        // Require a voluntary switch as well as a low CPU charge.
-        Some(us) if cost.blocked && us > 0 => 8_000.max(u128::from(us) * 5),
-        Some(_) => return false,
-        // A sub-tick reading says little about a short command.
-        None => match cost.cpu_ms {
-            Some(ms) => 100_000.max(u128::from(ms) * 5000),
-            None => return false,
-        },
-    };
-    // Only resample a possible wait. Exclude time lost to the quota or a
-    // busy neighbour before requiring at most 20% CPU in what remains.
-    (command_ms * 1000)
-        .checked_sub(minimum_us)
-        .is_some_and(|margin| delay().is_some_and(|lost| u128::from(lost) <= margin))
-}
 
 /// Within a class, prefer the earliest runnable group. Keep two stacks so
 /// even thousands of blocked writers cannot hide a reader or force a rescan.

@@ -1,7 +1,7 @@
 //! Only advisory costs live here. Neither a command nor an outcome is reusable.
 //! Hashing into 256 replaceable slots bounds storage without a daemon or index.
 use super::{cache, manifest::Pipeline, records};
-use crate::system::Paths;
+use crate::{command::Cost, system::Paths};
 use anyhow::{Result, ensure};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -10,6 +10,34 @@ use std::{
     cell::RefCell,
     path::{Path, PathBuf},
 };
+
+/// Count only time inside the commands. A slow copy or teardown can also
+/// make a CPU-bound command look idle. Whole milliseconds round down.
+pub(super) fn waiting_after(
+    group_us: u128,
+    command_ms: u128,
+    cost: Cost,
+    delay: impl FnOnce() -> Option<u64>,
+) -> bool {
+    if command_ms < 8 || group_us > command_ms * 1250 {
+        return false;
+    }
+    let minimum_us = match cost.cpu_us {
+        // Require a voluntary switch as well as a low CPU charge.
+        Some(us) if cost.blocked && us > 0 => 8_000.max(u128::from(us) * 5),
+        Some(_) => return false,
+        // A sub-tick reading says little about a short command.
+        None => match cost.cpu_ms {
+            Some(ms) => 100_000.max(u128::from(ms) * 5000),
+            None => return false,
+        },
+    };
+    // Only resample a possible wait. Exclude time lost to the quota or a
+    // busy neighbour before requiring at most 20% CPU in what remains.
+    (command_ms * 1000)
+        .checked_sub(minimum_us)
+        .is_some_and(|margin| delay().is_some_and(|lost| u128::from(lost) <= margin))
+}
 
 #[derive(Default, Serialize, Deserialize)]
 pub(super) struct Record {
@@ -23,11 +51,22 @@ pub(super) struct History {
     dir: PathBuf,
     key: String,
     staged: RefCell<Vec<Record>>,
+    pub track_waits: bool,
 }
 
 impl History {
     pub fn load(root: &Path, paths: &Paths, pipeline: &mut Pipeline) -> Option<Self> {
-        if !pipeline.recipes.iter().any(|r| r.suite.is_some())
+        let track_waits = cfg!(target_os = "linux")
+            && pipeline.plan.parallelism != Some(1)
+            && pipeline
+                .recipes
+                .iter()
+                .zip(&pipeline.plan.steps)
+                .filter(|(r, s)| r.target.can_wait(s))
+                .nth(1)
+                .is_some();
+        if !track_waits
+            && !pipeline.recipes.iter().any(|r| r.suite.is_some())
             && (pipeline.recipes.len() < 2
                 || pipeline
                     .recipes
@@ -46,9 +85,16 @@ impl History {
         let this = Self {
             dir,
             staged: RefCell::default(),
+            track_waits,
             key: format!("{:x}", hash.finalize()),
         };
         if let Ok(record) = this.read(&this.key, pipeline.recipes.len()) {
+            if track_waits {
+                for &i in &record.waits {
+                    let target = &mut pipeline.recipes[i].target;
+                    target.waited = target.can_wait(&pipeline.plan.steps[i]);
+                }
+            }
             for (r, cost) in pipeline.recipes.iter_mut().zip(record.costs_ms) {
                 if r.estimate_ms.is_none() && r.prepare.is_none() && cost != 0 {
                     r.observed_ms = Some(cost);
@@ -118,6 +164,20 @@ impl History {
 
     pub fn record(&self, root: &Path, pipeline: &Pipeline, result: &Value) -> Result<()> {
         if pipeline.recipes.len() > 1 {
+            let mut last = Vec::new();
+            let mut waits = Vec::new();
+            if self.track_waits {
+                for (i, r) in pipeline.recipes.iter().enumerate() {
+                    if r.target.waited {
+                        last.push(i);
+                    }
+                    if r.target.can_wait(&pipeline.plan.steps[i])
+                        && result["steps"][i]["observed_wait"] == true
+                    {
+                        waits.push(i);
+                    }
+                }
+            }
             let costs = pipeline.recipes.iter().enumerate().map(|(i, r)| {
                 let ms = if r.estimate_ms.is_some() || r.prepare.is_some() {
                     0
@@ -133,8 +193,8 @@ impl History {
                 self.key.clone(),
                 costs,
                 result["elapsed_ms"].as_u64().unwrap_or(0),
-                &[],
-                Vec::new(),
+                &last,
+                waits,
             );
         }
         if self.staged.borrow().is_empty() {

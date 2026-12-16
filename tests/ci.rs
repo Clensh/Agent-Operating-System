@@ -9,6 +9,9 @@ mod ci;
 use ci::{invoke, write};
 #[path = "support/ci_sdk.rs"]
 mod ci_sdk;
+#[cfg(target_os = "linux")]
+#[path = "support/ci_timing.rs"]
+mod ci_timing;
 
 #[test]
 fn validate_the_whole_dag_before_work_and_do_not_execute_during_preview() {

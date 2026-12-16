@@ -91,6 +91,10 @@ impl Runner<'_> {
             };
             vec![cmd]
         };
+        let watch = self
+            .history
+            .filter(|h| h.track_waits && pipeline.recipes[i].target.can_wait(spec))
+            .and_then(|_| crate::system::CpuSample::for_commands());
         let output = run_commands(
             commands,
             Check::Runner(runner),
@@ -107,6 +111,25 @@ impl Runner<'_> {
         )
         .await?;
         let mut page = json!(output);
+        if pipeline.recipes[i].target.waited {
+            page["previous_wait"] = json!(true);
+        }
+        if output.ok
+            && output.elapsed_ms >= 64
+            && output
+                .cost
+                .cpu_us
+                .is_some_and(|us| u128::from(us) <= 100 * output.elapsed_ms)
+            && let Some(sample) = watch
+            && super::history::waiting_after(
+                started.elapsed().as_micros(),
+                output.elapsed_ms,
+                output.cost,
+                || sample.lost_us(),
+            )
+        {
+            page["observed_wait"] = json!(true);
+        }
         bytes.report(&mut page);
         page["elapsed_ms"] = json!(started.elapsed().as_millis());
         if let Some(workspace) = scratch {

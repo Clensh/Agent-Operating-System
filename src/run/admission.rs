@@ -193,6 +193,10 @@ impl<'a> Pool<'a> {
         }
     }
 
+    pub fn shares_remainder(&self) -> bool {
+        self.capacity(true) > self.capacity(false)
+    }
+
     fn command_limit(&self) -> usize {
         self.plan.parallelism.unwrap_or(2)
     }
@@ -261,15 +265,15 @@ impl<'a> Pool<'a> {
             && self.current.io_pressure_10s <= 5.
             && self.current.memory_pressure_10s <= 2.
             && self.active.iter().all(|&i| {
-                targets.get(i).is_some_and(|t| t.command) && self.plan.steps[i].automatic_cpu()
+                targets
+                    .get(i)
+                    .is_some_and(|t| t.can_wait(&self.plan.steps[i]))
             }))
         .then_some(cpu)
     }
 
     pub fn can_overlap(&self, i: usize, targets: &[Target]) -> bool {
-        targets[i].command
-            && self.plan.steps[i].automatic_cpu()
-            && self.fits_with(&self.plan.steps[i], true)
+        targets[i].can_wait(&self.plan.steps[i]) && self.fits_with(&self.plan.steps[i], true)
     }
 
     fn cost(&self, i: usize) -> Reservation {

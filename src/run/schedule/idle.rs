@@ -1,25 +1,13 @@
 //! Let separate CI commands make progress while others are waiting.
 //! A grant applies to one dispatch only. A completion always takes priority.
+mod load;
+#[cfg(test)]
+mod tests;
 use super::Pool;
-use crate::{run::admission::Target, system::CpuSample};
+use crate::run::admission::Target;
+pub(super) use load::{Grant, Watch, wait};
 use serde_json::Value;
-use std::{
-    future::Future,
-    pin::pin,
-    time::{Duration, Instant},
-};
-
-const LAUNCH: Duration = Duration::from_millis(8);
-const FIRST: Duration = Duration::from_millis(24);
-const STEADY: Duration = Duration::from_millis(500);
-
-#[derive(Clone, Copy)]
-pub(super) struct Grant {
-    pub quota: usize,
-    pub count: usize,
-    pub percent: u32,
-}
-
+use std::time::Instant;
 const MIN_WAIT_MS: u64 = 64;
 
 // A quiet window can end with every child waking at once. Widen only
@@ -63,6 +51,28 @@ impl Waiting<'_> {
             .copied()
             .filter(|&i| self.eligible(pool, started, i));
         let width = cpu.div_ceil(1000);
+        // Use the last successful run to choose among ready commands,
+        // never as a substitute for this run's measured CPU grant.
+        let waits = pool
+            .active
+            .iter()
+            .filter(|&&i| self.targets[i].waited)
+            .count();
+        if waits > 0 {
+            if waits < 2 * width
+                && let Some(i) = self.next_wait(ready.clone(), width, waits)
+            {
+                return Some((cpu, i));
+            }
+            if pool.active.len() - waits < width
+                && let Some(i) = ready.clone().find(|&i| !self.targets[i].waited)
+            {
+                return Some((cpu, i));
+            }
+            if !self.evidence.0 && waits >= 2 * width {
+                return None;
+            }
+        }
         if pool.active.len() <= width || self.evidence.0 {
             return ready.next().map(|i| (cpu, i));
         }
@@ -92,17 +102,47 @@ impl Waiting<'_> {
             .map(|(_, i)| (cpu, i))
     }
 
+    fn next_wait(
+        &self,
+        ready: impl Iterator<Item = usize> + Clone,
+        width: usize,
+        waits: usize,
+    ) -> Option<usize> {
+        let quiet = |&i: &usize| self.targets[i].waited;
+        let mut options = ready.clone().filter(quiet);
+        if waits != width || self.evidence.0 {
+            return options.next();
+        }
+        // When a single runnable command can fill the quota, put long
+        // waits alongside the CPU backlog. Otherwise a short wait can
+        // establish current evidence while longer commands are in flight.
+        if width == 1 && ready.filter(|i| !quiet(i)).nth(1).is_some() {
+            return options.next();
+        }
+        options.min_by_key(|&i| {
+            self.targets[i]
+                .expected_ms
+                .filter(|&t| t >= MIN_WAIT_MS)
+                .unwrap_or(u64::MAX)
+        })
+    }
+
     fn eligible(&self, pool: &Pool<'_>, started: &[bool], i: usize) -> bool {
         !started[i]
             && self.deps[i].iter().all(|&p| self.results[p]["ok"] == true)
             && pool.can_overlap(i, self.targets)
     }
 
-    pub fn watch(&self, pool: &Pool<'_>, started: &[bool]) -> Option<usize> {
+    pub fn watch(&self, pool: &Pool<'_>, started: &[bool]) -> Option<Watch> {
         if Instant::now() >= self.deadline {
             return None;
         }
-        self.pick(pool, started).map(|(cpu, _)| cpu)
+        let (quota, _) = self.pick(pool, started)?;
+        Some(Watch {
+            quota,
+            predicted: pool.active.iter().any(|&i| self.targets[i].waited),
+            share: pool.shares_remainder(),
+        })
     }
 
     // Only the same active set at the same quota can spend a sample.
@@ -115,89 +155,32 @@ impl Waiting<'_> {
         pending: &mut Vec<usize>,
     ) -> Option<u32> {
         let grant = grant.filter(|_| pending.is_empty())?;
-        while pending.len() < grant.count {
+        // At most two previously quiet commands can share one measured
+        // idle core. Never split the last fractional slot or a busy grant.
+        if grant.fractional && !pool.shares_remainder() {
+            return None;
+        }
+        let mut units = grant.count * 2;
+        while units > 0 && pending.len() < grant.count + 2 {
             let Some((quota, i)) = self.pick(pool, started) else {
                 break;
             };
             if quota != grant.quota || Instant::now() >= self.deadline {
                 break;
             }
+            let cost = if self.targets[i].waited && grant.quota >= 1000 && !grant.fractional {
+                1
+            } else {
+                2
+            };
+            if cost > units {
+                break;
+            }
+            units -= cost;
             started[i] = true;
             pool.active.push(i);
             pending.push(i);
         }
         (!pending.is_empty()).then_some(grant.percent)
-    }
-}
-
-fn spare(quota: usize, used: Option<u32>, contended: bool) -> usize {
-    if contended {
-        return 0;
-    }
-    match used {
-        Some(0..=15) => (quota / 1000).max(1),
-        Some(cpu @ 16..=55) => (100 - cpu as usize) * quota / 100_000,
-        _ => 0,
-    }
-}
-
-pub(super) async fn wait<T>(
-    next: impl Future<Output = Option<T>>,
-    quota: Option<usize>,
-) -> (Option<T>, Option<Grant>) {
-    let Some(cpu) = quota.filter(|_| cfg!(target_os = "linux")) else {
-        return (next.await, None);
-    };
-    // Avoid reading cgroup files for very short commands. The first
-    // window measures a running process, after the initial fork.
-    let mut next = pin!(next);
-    if let Ok(finished) = tokio::time::timeout(LAUNCH, next.as_mut()).await {
-        return (finished, None);
-    }
-    let Some(mut sample) = CpuSample::for_commands() else {
-        return (next.await, None);
-    };
-    let mut interval = FIRST;
-    loop {
-        if let Ok(finished) = tokio::time::timeout(interval, next.as_mut()).await {
-            return (finished, None);
-        }
-        let Some(load) = sample.read(cpu) else {
-            return (next.await, None);
-        };
-        let spare = spare(cpu, load.percent, load.contended);
-        if let Some(percent) = load.percent
-            && spare > 0
-        {
-            return (
-                None,
-                Some(Grant {
-                    quota: cpu,
-                    count: spare,
-                    percent,
-                }),
-            );
-        }
-        interval = STEADY.min(interval * 2);
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn lend_only_the_measured_slack_and_never_rounded_up_cpu_time() {
-        for quota in [250, 500, 1000, 1500, 2000, 8000] {
-            for cpu in [None, Some(99), Some(132)] {
-                assert_eq!(spare(quota, cpu, false), 0);
-            }
-            assert_eq!(spare(quota, Some(0), true), 0);
-            assert_eq!(spare(quota, Some(0), false), (quota / 1000).max(1));
-        }
-        assert_eq!(spare(500, Some(18), false), 0);
-        assert_eq!(spare(1000, Some(35), false), 0);
-        assert_eq!(spare(1500, Some(45), false), 0);
-        assert_eq!(spare(2000, Some(50), false), 1);
-        assert_eq!(spare(8000, Some(50), false), 4);
     }
 }

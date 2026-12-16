@@ -22,6 +22,7 @@ pub(in crate::run) struct Target {
     pub max: usize,
     pub(super) command: bool,
     pub expected_ms: Option<u64>,
+    pub waited: bool,
     groups: Option<Groups>,
 }
 
@@ -44,8 +45,13 @@ impl Target {
             max,
             command: false,
             expected_ms: None,
+            waited: false,
             groups: None,
         }
+    }
+
+    pub fn can_wait(&self, step: &super::Step) -> bool {
+        self.command && step.automatic_cpu()
     }
 
     pub fn command() -> Self {
@@ -53,6 +59,7 @@ impl Target {
             max: 1,
             command: true,
             expected_ms: None,
+            waited: false,
             groups: None,
         }
     }
@@ -62,6 +69,7 @@ impl Target {
             max,
             command: false,
             expected_ms: None,
+            waited: false,
             groups: Some(Groups {
                 paid_mib,
                 cost: Cost::Same(per_group_mib),
@@ -94,6 +102,7 @@ impl Target {
             max,
             command: false,
             expected_ms: None,
+            waited: false,
             groups: Some(Groups {
                 paid_mib,
                 cost: Cost::Mixed(rows),
