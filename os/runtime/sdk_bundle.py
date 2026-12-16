@@ -13,18 +13,19 @@ from artifact import fetch
 from integrity import fingerprint
 
 PROVIDERS = {"codex", "claude", "t3"}
-SUPPORT = {"gh", "git-lfs", "novnc", "uv", "node", "tsc", "pnpm", "yarn", "esbuild", "swift", "zig"}
+NODES = {"node", "node24"}
+SUPPORT = NODES | {"gh", "git-lfs", "novnc", "uv", "tsc", "pnpm", "yarn", "esbuild", "swift", "zig"}
 COMPANIONS = {
     "node": {name: f"lib/node_modules/npm/bin/{name}-cli.js" for name in ("npm", "npx")},
     "uv": {"uvx": "uvx"},
     "swift": {name: f"usr/bin/{name}" for name in ("swiftc", "swift-format", "sourcekit-lsp")},
 }
 MAX_EXPANDED = 950 * 1024 * 1024
-XZ = {"node", "zig"}
+XZ = NODES | {"zig"}
 
 
 def tree_digest(name: str, root: Path) -> str:
-    return fingerprint(root, internal_links=name == "swift")
+    return fingerprint(root, internal_links=name in {"swift", "node24"})
 
 
 def verify(file: Path, spec: dict) -> None:
@@ -79,10 +80,12 @@ def unpack(file: Path, destination: Path, name: str) -> None:
                     raise ValueError("unsafe tool alias")
                 links.append((destination / relative, target))
                 continue
-            if name == "node" and member.issym():
-                # Never extract vendor links. Only the two documented aliases
-                # may be omitted. We link their regular targets ourselves.
+            if name in NODES and member.issym():
+                # Omit only the known vendor aliases. Build npm and npx
+                # from fixed targets after every regular file is in place.
                 script = COMPANIONS["node"].get(relative.name)
+                if name == "node24" and relative.name == "corepack":
+                    script = "lib/node_modules/corepack/dist/corepack.js"
                 if script and relative.parent == Path("bin") and member.linkname == "../" + script:
                     continue
             if not (member.isfile() or member.isdir()):
@@ -130,6 +133,12 @@ def extract(name: str, spec: dict, folder: Path, cache: Path | None) -> str:
     (dest / entry).chmod(0o644 if name == "novnc" else 0o755)
     for companion in COMPANIONS.get(name, {}).values():
         (dest / companion).chmod(0o755)
+    if name == "node24":
+        # The alternate runtime owns its whole PATH prefix. The default
+        # npm and npx links remain attached to the primary Node release.
+        for command, script in COMPANIONS["node"].items():
+            (dest / script).chmod(0o755)
+            (dest / "bin" / command).symlink_to("../" + script)
     marker = dest / ".digest"
     marker.write_text(spec.get("sha256") or spec["sha512"])
     marker.chmod(0o644)

@@ -30,6 +30,13 @@
     "sha256": "8cca2e7a67e8e7d21ba7929638b18c5ad1c77a3229c1105b687dd1522b7c3fc6",
     "entry": "bin/node"
   },
+  "node24": {
+    "version": "24.24.0",
+    "npm": "11.21.3",
+    "url": "https://nodejs.org/dist/v24.24.0/node-v24.24.0-linux-x64.tar.xz",
+    "sha256": "e18f625c59096773a08eabc889e41a9b44a265478ca3ad36441b66f8216dde17",
+    "entry": "bin/node"
+  },
   "pnpm": {
     "version": "12.29.0",
     "url": "https://registry.npmjs.org/@pnpm/exe.linux-x64/-/exe.linux-x64-12.29.0.tgz",

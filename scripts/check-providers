@@ -132,6 +132,7 @@ TOOLS = {
     "uv": (github, "astral-sh/uv", "uv-x86_64-unknown-linux-gnu.tar.gz", ""),
     "novnc": (npm, "@novnc/novnc"),
     "node": (node, 26),
+    "node24": (node, 24),
     "tsc": (npm, "@typescript/typescript-linux-x64"),
     "esbuild": (npm, "@esbuild/linux-x64"),
     "yarn": (npm, "@yarnpkg/cli-dist"),

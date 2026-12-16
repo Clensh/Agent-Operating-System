@@ -39,6 +39,11 @@
     "tree_sha256": "5f6247bc60c51395a0822d7e8b576c1dac3f2651f23dd25fea07a43d7cb93ab4",
     "staging_bytes": 285913875
   },
+  "node24": {
+    "version": "24.24.0",
+    "tree_sha256": "39d3889e218830f9405d0a399b6763c4ac54aa5f512ee727703e4fc04af654f1",
+    "staging_bytes": 258360948
+  },
   "pnpm": {
     "version": "12.29.0",
     "tree_sha256": "7cb04c20dffc5a86702bfc91998f754cc1dbae1246d7f815c3d4288a6eb0a21d",

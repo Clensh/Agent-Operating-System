@@ -81,8 +81,8 @@ def versions(slot: Path) -> dict:
     for name, pin in entries.items():
         if isinstance(pin, dict) and isinstance(pin.get("version"), str):
             result[name] = pin["version"]
-            if name == "node" and isinstance(pin.get("npm"), str):
-                result["npm"] = pin["npm"]
+            if name in {"node", "node24"} and isinstance(pin.get("npm"), str):
+                result["npm" + name.removeprefix("node")] = pin["npm"]
     return result
 
 

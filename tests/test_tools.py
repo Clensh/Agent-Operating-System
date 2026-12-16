@@ -39,6 +39,8 @@ class WorkspaceTools(unittest.TestCase):
                 suffix, mode = ("tar.xz", "w:xz") if name in sdk_bundle.XZ else ("tgz", "w:gz")
                 archive = seeds / f"{name}.{suffix}"
                 entries = [spec["entry"], *sdk_bundle.COMPANIONS.get(name, {}).values()]
+                if name == "node24":
+                    entries.extend(sdk_bundle.COMPANIONS["node"].values())
                 with tarfile.open(archive, mode) as tgz:
                     for entry in entries:
                         data = entry.encode()
@@ -73,6 +75,37 @@ class WorkspaceTools(unittest.TestCase):
         self.support.parent.mkdir()
         for path, data in self.fixtures:
             (self.cache / path).write_bytes(data)
+
+    def test_isolated_node_keeps_matching_npm_and_detects_a_redirect(self):
+        providers.provision(self.manifest, self.root, self.cache)
+        home = self.root / "opt/agent-os/tools/node24-1.0.0"
+        self.assertEqual(
+            (self.sdk / "bin/node24").readlink(), Path("/opt/agent-os/tools/node24-1.0.0/bin/node")
+        )
+        for name in ("npm", "npx"):
+            alias = home / "bin" / name
+            expected = home / "lib/node_modules/npm/bin" / f"{name}-cli.js"
+            self.assertEqual(alias.resolve(strict=True), expected.resolve())
+            self.assertEqual(
+                (self.sdk / "bin" / name).readlink(),
+                Path("/opt/agent-os/tools/node-1.0.0/lib/node_modules/npm/bin") / f"{name}-cli.js",
+            )
+        self.assertFalse((home / "bin/corepack").is_symlink())
+        alias = home / "bin/npm"
+        alias.unlink()
+        alias.symlink_to("../lib/node_modules/npm/bin/npx-cli.js")
+        with self.assertRaises(ValueError):
+            providers.prepare(self.manifest, self.root, None, offline=True)
+
+    def test_alternate_node_rejects_an_undocumented_package_manager_link(self):
+        archive = self.cache / "node24.tar.xz"
+        with tarfile.open(archive, "w:xz") as tgz:
+            link = tarfile.TarInfo("node/bin/corepack")
+            link.type = tarfile.SYMTYPE
+            link.linkname = "../lib/node_modules/other/plugin.js"
+            tgz.addfile(link)
+        with self.assertRaisesRegex(ValueError, "unexpected archive member"):
+            sdk_bundle.unpack(archive, self.root, "node24")
 
     def test_node_archive_never_extracts_links_into_the_installation(self):
         archive = self.cache / "node.tar.xz"

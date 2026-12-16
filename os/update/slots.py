@@ -54,6 +54,7 @@ def prune(
                 "uv",
                 "novnc",
                 "node",
+                "node24",
                 "tsc",
                 "pnpm",
                 "yarn",
