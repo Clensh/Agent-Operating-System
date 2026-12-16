@@ -168,22 +168,65 @@ fn feedback_respects_fresh_runs_caps_and_malformed_records() {
     invalid["anchor"]["workers"] = json!(65);
     save(json!([[0, invalid]]));
     assert!(preview().is_null());
+    // A forged second increase must also meet the tighter CPU bound.
+    invalid = sample.clone();
+    invalid["anchor"]["cpu_us"] = json!(1_240_001);
+    save(json!([[0, invalid]]));
+    assert!(preview().is_null());
+    // Neither the stored split nor the older waits-only fallback can
+    // authorize wider launches after a quota change.
+    let other = if initial["budget"]["cpu_millicores"] == 500
+        || initial["budget"]["cpu_millicores"] == 501
+    {
+        375
+    } else {
+        250
+    };
+    let stale = json!({"anchor":{"workers":1,"ms":6200,"cpu_us":770000,"reported":null,
+        "pair_millicores":other},"rate":"Half","hold":0});
+    fs::write(
+        &record,
+        json!({"key":key,"costs_ms":[6200],"waits":[0],"pools":[[0,stale]]}).to_string(),
+    )
+    .unwrap();
+    assert!(preview().is_null());
+    let mut limited = sample.clone();
+    limited["rate"] = json!("Half");
+    limited["anchor"]["workers"] = json!(1);
+    limited["anchor"]["reported"] = json!(32);
+    for cap in [0, 1, 65] {
+        limited["ceiling"] = json!(cap);
+        save(json!([[0, limited]]));
+        assert!(preview().is_null());
+    }
+    limited["ceiling"] = json!(2);
+    save(json!([[0, limited]]));
+    let bounded = run(&["plan"], true);
+    assert_eq!(bounded["steps"][0]["worker_pool"]["retained_max"], 2);
+    assert!(bounded["thread_plan"]["work"].as_u64().unwrap() <= 2);
     save(json!([[0, sample]]));
+    let expected = if initial["budget"]["cpu_millicores"].as_u64().unwrap() < 1000 {
+        assert!(preview().is_null());
+        save(json!([[0, limited]]));
+        500
+    } else {
+        250
+    };
     for mode in [0o755, 0o500] {
         fs::set_permissions(&folder, fs::Permissions::from_mode(mode)).unwrap();
         assert!(preview().is_null());
     }
     fs::set_permissions(&folder, fs::Permissions::from_mode(0o700)).unwrap();
-    assert_eq!(preview(), 250);
+    assert_eq!(preview(), expected);
     assert!(!root.join("calls").exists());
     let fresh = run(&["run", "--fresh"], true);
     assert!(fresh["steps"][0]["worker_pool"]["learned_worker_millicores"].is_null());
-    assert_eq!(preview(), 250);
+    assert_eq!(preview(), expected);
     fs::write(root.join("fail"), "").unwrap();
     let failed = run(&["run"], false);
     assert_eq!(
         failed["steps"][0]["worker_pool"]["learned_worker_millicores"],
-        250
+        expected
     );
     assert!(preview().is_null());
     let calls = fs::read_to_string(root.join("calls")).unwrap();

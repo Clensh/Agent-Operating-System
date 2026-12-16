@@ -58,7 +58,8 @@ impl Request {
         worker: bool,
     ) -> Result<Self> {
         let mut pipeline = Pipeline::load(root, worker)?;
-        let history = learn.and_then(|paths| history::History::load(root, paths, &mut pipeline));
+        let history =
+            learn.and_then(|paths| history::History::load(root, paths, &mut pipeline, worker));
         let mut scope = Scope::select(&mut pipeline, root, base);
         if let Some(changes) = prime {
             prepare::select(&mut pipeline, changes)?;

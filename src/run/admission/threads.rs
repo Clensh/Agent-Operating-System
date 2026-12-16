@@ -1,6 +1,7 @@
 //! Account for the actual memory added by each new execution slot.
 //! Commands, discovery and fixture builders may use compiler threads.
 use super::{Pool, Reservation};
+mod limits;
 
 const COMPILER_MIB: u64 = 384;
 
@@ -9,6 +10,7 @@ pub(in crate::run) struct Allocation {
     pub threads: usize,
     pub memory_mib: u64,
     pub overlap_cpu_percent: Option<u32>,
+    pub pair_millicores: Option<u16>,
 }
 
 #[derive(Default)]
@@ -35,6 +37,7 @@ struct Groups {
 
 #[derive(Clone)]
 enum Cost {
+    Worker(u64),
     Same(u64),
     Mixed(std::sync::Arc<[[u64; 3]]>),
 }
@@ -56,25 +59,27 @@ impl Target {
 
     pub fn command() -> Self {
         Self {
-            max: 1,
             command: true,
-            expected_ms: None,
-            waited: false,
-            groups: None,
+            ..Self::build(1)
         }
     }
 
+    pub fn workers(max: usize, worker_mib: u64) -> Self {
+        Self::grouped(max, worker_mib, Cost::Worker(worker_mib), false)
+    }
+
     pub fn suite(max: usize, paid_mib: u64, per_group_mib: u64, adaptive: bool) -> Self {
+        Self::grouped(max, paid_mib, Cost::Same(per_group_mib), adaptive)
+    }
+
+    fn grouped(max: usize, paid_mib: u64, cost: Cost, adaptive: bool) -> Self {
         Self {
-            max,
-            command: false,
-            expected_ms: None,
-            waited: false,
             groups: Some(Groups {
                 paid_mib,
-                cost: Cost::Same(per_group_mib),
+                cost,
                 adaptive,
             }),
+            ..Self::build(max)
         }
     }
 
@@ -98,17 +103,7 @@ impl Target {
                 [heavy, companion, light]
             })
             .collect();
-        Self {
-            max,
-            command: false,
-            expected_ms: None,
-            waited: false,
-            groups: Some(Groups {
-                paid_mib,
-                cost: Cost::Mixed(rows),
-                adaptive,
-            }),
-        }
+        Self::grouped(max, paid_mib, Cost::Mixed(rows), adaptive)
     }
 
     fn extra_mib(&self, n: usize) -> [u64; 3] {
@@ -116,7 +111,7 @@ impl Target {
             return [(n - 1) as u64 * COMPILER_MIB; 3];
         };
         let options = match &g.cost {
-            Cost::Same(mib) => [n as u64 * mib; 3],
+            Cost::Same(mib) | Cost::Worker(mib) => [n as u64 * mib; 3],
             Cost::Mixed(rows) => rows[n - 1],
         };
         options.map(|mib| mib.saturating_sub(g.paid_mib))
@@ -158,16 +153,9 @@ impl Room {
     }
 
     fn charge(&mut self, pool: &mut Pool<'_>, i: usize, cost: Reservation) -> bool {
-        let mut total = self.total;
-        let mut fresh = self.fresh;
-        total.add(cost);
-        fresh.add(cost);
-        if total.commands > pool.command_limit()
-            || !total.fits(pool.initial)
-            || !fresh.fits(pool.current)
-        {
+        let Ok((total, fresh)) = self.check(pool, cost) else {
             return false;
-        }
+        };
         self.total = total;
         self.fresh = fresh;
         pool.extra[i].add(cost);
@@ -219,10 +207,7 @@ impl Pool<'_> {
         let groups = self.current.group_parallelism();
         // A pool with an explicit CPU share can place more waiting workers
         // than whole CPUs. Keep the pressure, task and memory ceiling.
-        let hinted = self
-            .initial
-            .hinted_parallelism
-            .min(self.current.hinted_parallelism);
+        let hinted = self.current.hints_after(self.initial);
         for _ in 1..commands.max(groups).max(hinted) {
             let mut placed = false;
             for &i in pending {
@@ -345,6 +330,10 @@ impl Pool<'_> {
             threads: self.threads(i),
             memory_mib: self.cost(i).memory_mib,
             overlap_cpu_percent: None,
+            pair_millicores: self
+                .initial
+                .pair_millicores()
+                .filter(|s| self.current.pair_millicores() == Some(*s)),
         }
     }
 }

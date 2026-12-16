@@ -22,6 +22,8 @@ pub(super) struct Workers {
     env: Option<Variables>,
     #[serde(skip_deserializing, skip_serializing_if = "Option::is_none")]
     argument_index: Option<usize>,
+    #[serde(skip_deserializing, skip_serializing_if = "Option::is_none")]
+    pub(super) retained_max: Option<usize>,
     max: usize,
     worker_mib: u64,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -165,12 +167,7 @@ impl Workers {
         }
         step.worker_tasks = self.worker_tasks;
         // The first worker, coordinator and scratch are already in memory_mib.
-        Ok(Target::suite(
-            self.max,
-            self.worker_mib,
-            self.worker_mib,
-            false,
-        ))
+        Ok(Target::workers(self.max, self.worker_mib))
     }
 
     pub fn argument(
@@ -196,6 +193,9 @@ impl Workers {
         }
         if let Some(cpu) = self.worker_millicores {
             status["reserved_millicores"] = (cpu * workers).into();
+        }
+        if let Some(cap) = self.retained_max {
+            status["retained_max"] = cap.into();
         }
         if self.adaptive {
             status["adaptive"] = true.into();

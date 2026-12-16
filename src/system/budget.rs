@@ -32,11 +32,70 @@ pub(super) fn affinity() -> usize {
     std::thread::available_parallelism().map_or(1, |n| n.get())
 }
 
+fn fractional(millicores: usize) -> bool {
+    millicores > 1000 && !millicores.is_multiple_of(1000)
+}
+
 fn cpu_slots(millicores: usize, share: bool) -> usize {
     (millicores / 1000 + usize::from(share)).max(1)
 }
 
+fn pressure_limit(memory: f64, io: f64) -> Option<&'static str> {
+    if memory > 2. {
+        Some("memory_pressure")
+    } else if io > 5. {
+        Some("io_pressure")
+    } else {
+        None
+    }
+}
+
+fn process_limit(tasks: Option<u64>) -> usize {
+    tasks.map_or(usize::MAX, |n| n.saturating_sub(2) as usize / 4)
+}
+
+// Even small reservations need process space and at least 16 MiB per command.
+fn hint_limit(processes: usize, memory: Option<u64>) -> usize {
+    processes
+        .min(memory.map_or(usize::MAX, |mib| (mib / 16) as usize))
+        .max(1)
+}
+
 impl Budget {
+    pub(crate) fn pressure_limit(&self) -> Option<&'static str> {
+        pressure_limit(self.memory_pressure_10s, self.io_pressure_10s)
+    }
+
+    /// A pressure reading expires. Keep the original process and memory
+    /// envelope, the current pressure cap and the current command limit.
+    pub(crate) fn hints_after(&self, initial: Self) -> usize {
+        let start = if initial.pressure_limit().is_some() {
+            hint_limit(
+                process_limit(initial.task_slots),
+                initial.command_memory_mib,
+            )
+        } else {
+            initial.hinted_parallelism
+        };
+        start.min(self.hinted_parallelism)
+    }
+
+    /// One half of the quota, rounded down. Never go below the ordinary
+    /// 250m worker floor or risk losing over a tenth of the shortest sample
+    /// to a single quota pause. A missing period is not evidence of room.
+    pub(crate) fn pair_millicores(self) -> Option<u16> {
+        ((500..1000).contains(&self.cpu_millicores) && self.subcore_gap_us? <= 100_000)
+            .then_some((self.cpu_millicores / 2) as u16)
+    }
+
+    /// Restore automatic sharing only when the initial quota itself
+    /// allowed it and current CI policy still offers a fractional slot.
+    pub(crate) fn shares_after(&self, initial: Self) -> bool {
+        self.share_cpu_remainder
+            && (initial.share_cpu_remainder
+                || (initial.pressure_limit().is_some() && fractional(initial.cpu_millicores)))
+    }
+
     /// A suite charges each group by its own estimate. Apply the same
     /// CPU, pressure, task and 16 MiB minimum as other hinted commands,
     /// without also charging the generic 128 MiB estimate per command.
@@ -153,12 +212,9 @@ impl Budget {
             .chain(l.memory.map(|n| n.saturating_sub((n / 4).min(128 * MIB))))
             .min();
         let memory = usable.map(|bytes| bytes / MIB);
-        let max_procs = l
-            .tasks
-            .map_or(usize::MAX, |n| n.saturating_sub(2) as usize / 4);
-        let pressure = l.memory_pressure > 2. || l.io_pressure > 5.;
-        let share_cpu_remainder =
-            share && cpu_millicores > 1000 && !cpu_millicores.is_multiple_of(1000) && !pressure;
+        let max_procs = process_limit(l.tasks);
+        let pressure = pressure_limit(l.memory_pressure, l.io_pressure).is_some();
+        let share_cpu_remainder = share && fractional(cpu_millicores) && !pressure;
         let cap = |n: usize, mib, lanes: usize| {
             let slots = memory.map_or(n, |size| (size / mib) as usize);
             let ceiling = if pressure { 1 } else { n };
@@ -174,10 +230,11 @@ impl Budget {
             io_pressure_10s: l.io_pressure,
             read_parallelism: cap(4, 48, cpu_millicores / 1000),
             command_parallelism: cap(ceiling, 128, cpu_slots(cpu_millicores, share_cpu_remainder)),
-            // Even explicitly tiny I/O reservations need process space.
-            hinted_parallelism: max_procs
-                .min(memory.map_or(ceiling, |n| (n / 16) as usize))
-                .clamp(1, if pressure { 1 } else { ceiling }),
+            hinted_parallelism: if pressure {
+                1
+            } else {
+                hint_limit(max_procs, memory).min(ceiling)
+            },
             command_memory_mib: memory,
         }
     }
@@ -186,6 +243,30 @@ impl Budget {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_short_known_pause_and_two_quarter_slots_qualify_for_a_pair() {
+        let slot = |quota, pause| {
+            Budget::compute(
+                Limits {
+                    millicores: Some(quota),
+                    subcore_gap_us: pause,
+                    ..Limits::default()
+                },
+                None,
+                2,
+            )
+            .pair_millicores()
+        };
+        assert_eq!(slot(499, Some(50_100)), None);
+        assert_eq!(slot(500, Some(50_000)), Some(250));
+        assert_eq!(slot(751, Some(24_900)), Some(375));
+        assert_eq!(slot(999, Some(100_000)), Some(499));
+        assert_eq!(slot(1000, Some(0)), None);
+        assert_eq!(slot(500, None), None);
+        assert_eq!(slot(500, Some(100_001)), None);
+    }
+
     #[test]
     fn budgets_follow_nested_caps_and_pressure_without_disabling_one_light_task() {
         let host = Some(64 * 1024 * MIB);

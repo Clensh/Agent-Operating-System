@@ -284,6 +284,8 @@ fn ci_uses_the_fractional_tail_without_changing_explicit_reservations() {
         cpu_millicores: 1500,
         command_parallelism: 2,
         share_cpu_remainder: true,
+        io_pressure_10s: 0.,
+        memory_pressure_10s: 0.,
         hinted_parallelism: 4,
         command_memory_mib: Some(640),
         task_slots: Some(16),
@@ -306,6 +308,38 @@ fn ci_uses_the_fractional_tail_without_changing_explicit_reservations() {
     pool.distribute(&[0], &std::array::from_fn::<_, 5, _>(|_| Target::build(2)));
     assert_eq!(pool.threads(0), 2);
     assert!(!pool.fits(&plan.steps[4]));
+
+    // A cold setup can overload disk briefly under a fractional quota.
+    // Once the stall has ended, allow two automatic slots again. Preserve
+    // both exact reservations and the smaller of the two CPU limits.
+    let stalled = Budget {
+        command_parallelism: 1,
+        hinted_parallelism: 1,
+        share_cpu_remainder: false,
+        io_pressure_10s: 9.,
+        ..limit
+    };
+    let recovered = |initial, live| {
+        let mut pool = Pool::new(&plan, initial).unwrap();
+        pool.refresh(live);
+        pool.active.push(0);
+        (pool.fits(&plan.steps[1]), pool.fits(&plan.steps[3]))
+    };
+    assert_eq!(recovered(stalled, stalled), (false, false));
+    assert_eq!(recovered(stalled, limit), (true, false));
+    assert_eq!(recovered(limit, stalled), (false, false));
+    for initial in [
+        Budget {
+            cpu_millicores: 950,
+            ..stalled
+        },
+        Budget {
+            io_pressure_10s: 0.,
+            ..stalled
+        },
+    ] {
+        assert_eq!(recovered(initial, limit), (false, false));
+    }
 }
 
 #[test]

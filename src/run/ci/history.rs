@@ -50,6 +50,44 @@ pub(super) struct Record {
     pools: Vec<(usize, Advice)>,
 }
 
+impl Record {
+    fn apply_waits(&self, pipeline: &mut Pipeline, worker: bool) {
+        for &i in &self.waits {
+            let recipe = &mut pipeline.recipes[i];
+            let step = &mut pipeline.plan.steps[i];
+            // Older records encode only the first increase. A pool hint
+            // spends a fixed share and cannot also borrow idle slots.
+            step.worker_share = recipe.adaptive_pool().then_some(500);
+            recipe.target.waited = recipe.target.can_wait(step);
+        }
+
+        // One sample only for quota-sensitive hints. The launch still
+        // checks memory, task slots, current CPU limits and pressure.
+        let budget = std::cell::LazyCell::new(|| {
+            if worker {
+                super::Budget::worker()
+            } else {
+                super::Budget::ci()
+            }
+        });
+        for &(i, advice) in &self.pools {
+            let recipe = &mut pipeline.recipes[i];
+            if !recipe.adaptive_pool() {
+                continue;
+            }
+            let step = &mut pipeline.plan.steps[i];
+            step.worker_share = advice.share().filter(|_| advice.compatible(|| *budget));
+            if step.worker_share.is_some()
+                && let Some(cap) = advice.ceiling()
+                && let Some(pool) = &mut recipe.worker_pool
+            {
+                recipe.target.max = recipe.target.max.min(cap);
+                pool.retained_max = Some(recipe.target.max);
+            }
+        }
+    }
+}
+
 pub(super) struct History {
     dir: PathBuf,
     key: String,
@@ -60,7 +98,7 @@ pub(super) struct History {
 }
 
 impl History {
-    pub fn load(root: &Path, paths: &Paths, pipeline: &mut Pipeline) -> Option<Self> {
+    pub fn load(root: &Path, paths: &Paths, pipeline: &mut Pipeline, worker: bool) -> Option<Self> {
         let pool_count = pipeline
             .recipes
             .iter()
@@ -110,20 +148,7 @@ impl History {
         };
         if let Ok(record) = this.read(&this.key, pipeline.recipes.len()) {
             if track_waits {
-                for &i in &record.waits {
-                    let recipe = &mut pipeline.recipes[i];
-                    let step = &mut pipeline.plan.steps[i];
-                    // Pool hints spend a fixed share. Keep them out of the
-                    // in-run command lending path, including sibling loans.
-                    step.worker_share = recipe.adaptive_pool().then_some(500);
-                    recipe.target.waited = recipe.target.can_wait(step);
-                }
-                // Old records only encoded the first increase in waits.
-                for &(i, advice) in &record.pools {
-                    if pipeline.recipes[i].adaptive_pool() {
-                        pipeline.plan.steps[i].worker_share = advice.share();
-                    }
-                }
+                record.apply_waits(pipeline, worker);
                 this.pools = record.pools;
             }
             for (r, cost) in pipeline.recipes.iter_mut().zip(record.costs_ms) {

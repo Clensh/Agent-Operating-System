@@ -180,14 +180,23 @@ impl Runner<'_> {
             && let Some(sample) = watch
         {
             if adaptive {
-                if let Some(wait) =
-                    super::pools::pool_wait(output.elapsed_ms, threads, output.cost, || {
-                        sample.used_and_lost_us()
-                    })
+                if let Some(wait) = super::pools::pool_wait(
+                    output.elapsed_ms,
+                    threads,
+                    output.cost,
+                    allocation.pair_millicores,
+                    || sample.command_cpu(),
+                ) && (!wait.retain_only || spec.worker_share.is_some())
                 {
                     page["observed_wait"] = json!(true);
                     page["worker_pool"]["measured_cpu_us"] = json!(wait.charged_us);
                     page["worker_pool"]["spare_cpu"] = json!(wait.spare);
+                    if let Some(pair) = allocation.pair_millicores {
+                        page["worker_pool"]["pair_millicores"] = json!(pair);
+                    }
+                    if wait.retain_only {
+                        page["worker_pool"]["retain_only"] = json!(true);
+                    }
                 }
             } else if output.elapsed_ms >= 64
                 && output

@@ -134,6 +134,8 @@ fn invalid_pools_fail_during_planning() {
         ("worker_mib", json!(0)),
         ("worker_mib", json!(100)),
         ("mem_worker", json!(12)),
+        ("retained_max", json!(2)),
+        ("pair_millicores", json!(250)),
         ("worker_millicores", json!(249)),
         ("worker_millicores", json!(1001)),
         ("worker_millicores", json!(null)),
@@ -291,4 +293,22 @@ fn unavailable_node_line_never_falls_back_to_the_default_runtime() {
     assert!(!status.status.success());
     assert!(String::from_utf8_lossy(&status.stderr).contains("unknown toolchain"));
     assert!(!root.join("started").exists());
+}
+
+#[test]
+fn actual_worker_counts_explain_the_limit_without_changing_test_results() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    write(
+        root,
+        json!({"version":1,"parallelism":1,"steps":[
+            {"id":"one","argv":["sh","-ec","echo '# pass 8'"],"memory_mib":90,
+             "worker_pool":{"env":"DIAGNOSTIC_TEST_WORKERS","max":3,"worker_mib":32},"report":"tap"}
+        ]}),
+    );
+    let run = invoke(root, &["run", "--fresh"], true);
+    let step = &run["steps"][0];
+    assert_eq!(step["reported_tests"], 8);
+    assert_eq!(step["worker_pool"]["workers"], 1);
+    assert_eq!(step["worker_pool"]["limited_by"], "parallelism");
 }

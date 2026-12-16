@@ -6,6 +6,15 @@ fn reading(n: u8, elapsed: u32, cpu: u64) -> Reading {
         ms: elapsed,
         cpu_us: cpu * 1000,
         reported: Some(412),
+        pair_millicores: None,
+    }
+}
+
+fn capacity(cpu_millicores: usize) -> crate::system::Budget {
+    crate::system::Budget {
+        cpu_millicores,
+        subcore_gap_us: Some(50_000),
+        ..crate::system::Budget::local()
     }
 }
 
@@ -21,6 +30,7 @@ fn next(hint: Option<Advice>, reading: Reading, spare: bool) -> Advice {
 fn the_smallest_share_needs_proof_that_wider_execution_helped() {
     let a = next(None, first(), true);
     assert_eq!(a.share(), Some(500));
+    assert!(a.compatible(|| panic!("ordinary advice must not resample capacity")));
     let wide = reading(2, 6850, 960);
     for trial in [
         next(Some(a), reading(1, 5550, 560), true),
@@ -33,6 +43,9 @@ fn the_smallest_share_needs_proof_that_wider_execution_helped() {
     }
     let b = next(Some(a), wide, true);
     assert_eq!(b.share(), Some(250));
+    assert!(!b.compatible(|| capacity(750)));
+    assert!(!b.compatible(|| capacity(250)));
+    assert!(b.compatible(|| capacity(1000)));
     // Keep measuring against two workers so gradual regressions count.
     let c = next(Some(b), reading(4, 4200, 990), true);
     let d = next(Some(c), reading(4, 5350, 1150), true);
@@ -112,4 +125,142 @@ fn no_sample_without_a_complete_clean_observation() {
         bad["worker_pool"]["workers"] = serde_json::json!(workers);
         assert!(Advice::observe(None, &bad, 8).is_none());
     }
+}
+
+#[test]
+fn mixed_cpu_and_wait_can_expand_once_but_keep_the_same_cpu_ceiling() {
+    // At 30% per worker a doubling projects at most 60% of one CPU.
+    let mut result = serde_json::json!({"ok":true,"elapsed_ms":5000,"observed_wait":true,
+         "worker_pool":{"workers":1,"measured_cpu_us":1_500_000,"spare_cpu":false}});
+    let trial = Advice::observe(None, &result, 8).unwrap();
+    assert_eq!(trial.share(), Some(500));
+    result["worker_pool"]["measured_cpu_us"] = 1_500_001.into();
+    assert_eq!(Advice::observe(None, &result, 8), None);
+    result["worker_pool"]["workers"] = 2.into();
+    result["elapsed_ms"] = 2900.into();
+    assert_eq!(Advice::observe(Some(trial), &result, 8), Some(trial));
+}
+
+fn pressed(ms: u64) -> serde_json::Value {
+    serde_json::json!({"ok":true,"elapsed_ms":ms,"observed_wait":true,"reported_tests":412,
+        "worker_pool":{"workers":2,"measured_cpu_us":1_075_000,"spare_cpu":true,
+            "learned_worker_millicores":500,"retain_only":true}})
+}
+
+#[test]
+fn bursts_can_only_keep_the_width_that_proved_itself() {
+    let a = next(None, first(), true);
+    let sample = pressed(9000);
+    // Even when a normal trial could qualify for four workers, there is
+    // no permission to increase while another runnable task has to wait.
+    let b = Advice::observe(Some(a), &sample, 8).unwrap();
+    assert_eq!(b.share(), Some(500));
+    assert_eq!(serde_json::to_value(b).unwrap()["ceiling"], 2);
+    assert_eq!(Advice::observe(Some(b), &sample, 8), Some(b));
+    let mut ordinary = sample.clone();
+    ordinary["worker_pool"]["retain_only"] = false.into();
+    assert_eq!(
+        Advice::observe(Some(b), &ordinary, 8).unwrap().share(),
+        Some(250)
+    );
+}
+
+#[test]
+fn time_saved_under_pressure_needs_unchanged_work_and_bounded_cpu() {
+    let prior = Some(next(None, first(), true));
+    let sample = pressed(9000);
+    assert!(Advice::observe(None, &sample, 8).is_none());
+    assert!(Advice::observe(prior, &pressed(9001), 8).is_none());
+    assert!(Advice::observe(prior, &sample, 1).is_none());
+    for (field, value) in [
+        ("/worker_pool/learned_worker_millicores", 250),
+        ("/worker_pool/workers", 1),
+        ("/worker_pool/measured_cpu_us", 1_075_001),
+        ("/reported_tests", 411),
+    ] {
+        let mut bad = sample.clone();
+        *bad.pointer_mut(field).unwrap() = value.into();
+        assert!(Advice::observe(prior, &bad, 8).is_none(), "{field}");
+    }
+    let mut absent = sample;
+    absent["reported_tests"] = serde_json::Value::Null;
+    let mut anchor = first();
+    anchor.reported = None;
+    assert!(Advice::observe(Some(next(None, anchor, true)), &absent, 8).is_none());
+}
+
+#[test]
+fn the_smallest_share_rejects_an_unsupported_cpu_margin() {
+    let a = next(None, first(), true);
+    let mut observation = pressed(9000);
+    observation["worker_pool"]["retain_only"] = false.into();
+    observation["worker_pool"]["measured_cpu_us"] = 1_800_001.into();
+    assert!(Advice::observe(None, &observation, 8).is_none());
+    let mut saved = next(Some(a), reading(2, 6850, 960), true);
+    assert_eq!(saved.share(), Some(250));
+    saved.anchor.cpu_us = 1_370_000;
+    assert!(saved.valid());
+    saved.anchor.cpu_us += 1;
+    assert!(!saved.valid());
+}
+
+fn subcore(workers: u8, pair: u16, ms: u64, cpu: u64) -> serde_json::Value {
+    serde_json::json!({"ok":true,"elapsed_ms":ms,"observed_wait":true,
+        "worker_pool":{"workers":workers,"measured_cpu_us":cpu,"spare_cpu":false,
+          "pair_millicores":pair, "learned_worker_millicores":(workers==2).then_some(pair)}})
+}
+
+#[test]
+fn a_pair_shares_one_small_quota_and_never_grants_a_third_slot() {
+    for pair in [250, 375, 499] {
+        let single = subcore(1, pair, 26_000, 2_340_000);
+        let wide = subcore(2, pair, 14_000, 2_235_000);
+        let hint = Advice::observe(None, &single, 8).unwrap();
+        assert_eq!(hint.share(), Some(usize::from(pair)));
+        assert_eq!(hint.ceiling(), Some(2));
+        assert!(hint.compatible(|| capacity(usize::from(pair) * 2)));
+        assert!(!hint.compatible(|| capacity(1000)));
+        assert!(!hint.compatible(|| capacity(usize::from(pair) * 2 - 1)));
+        assert_eq!(Advice::observe(Some(hint), &wide, 8), Some(hint));
+        assert!(Advice::observe(None, &wide, 8).is_none());
+        assert!(Advice::observe(Some(hint), &wide, 1).is_none());
+        let mut changed = wide.clone();
+        changed["reported_tests"] = 164.into();
+        assert!(Advice::observe(Some(hint), &changed, 8).is_none());
+        changed = wide.clone();
+        changed["worker_pool"]["learned_worker_millicores"] = 500.into();
+        assert!(Advice::observe(Some(hint), &changed, 8).is_none());
+        for slower in [
+            subcore(2, pair, 19_501, 2_180_000),
+            subcore(2, pair, 14_000, 2_925_001),
+        ] {
+            let pause = Advice::observe(Some(hint), &slower, 8).unwrap();
+            assert!(pause.share().is_none());
+            let mut last = pause;
+            for expected in [None, None, hint.share()] {
+                last = Advice::observe(Some(last), &single, 8).unwrap();
+                assert_eq!(last.share(), expected);
+            }
+        }
+        let full = serde_json::json!({"ok":true,"elapsed_ms":24_000,"observed_wait":true,
+            "worker_pool":{"workers":1,"measured_cpu_us":2_180_000,"spare_cpu":true}});
+        assert_eq!(
+            Advice::observe(Some(hint), &full, 8),
+            Advice::observe(None, &full, 8)
+        );
+    }
+}
+
+#[test]
+fn small_quota_evidence_requires_a_real_budget_and_enough_idle_time() {
+    for bad in [
+        subcore(1, 0, 5000, 10_000),
+        subcore(1, 249, 5000, 10_000),
+        subcore(1, 500, 5000, 10_000),
+        subcore(1, 250, 5000, 750_001),
+        subcore(3, 300, 5000, 90_000),
+    ] {
+        assert!(Advice::observe(None, &bad, 8).is_none());
+    }
+    assert!(Advice::observe(None, &subcore(1, 250, 5000, 750_000), 8).is_some());
 }

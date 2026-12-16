@@ -20,6 +20,7 @@ fn the_queue_distinguishes_a_measured_zero_from_an_ordinary_launch() {
     let launch = Allocation {
         threads: 1,
         memory_mib: 128,
+        pair_millicores: None,
         overlap_cpu_percent: Some(0),
     };
     let active = row("waiting", &Value::Null, Some((123, launch)));
@@ -121,6 +122,7 @@ fn live_file_counts_survive_snapshots_without_exposing_test_names() {
     let allocation = Allocation {
         threads: 2,
         memory_mib: 128,
+        pair_millicores: None,
         overlap_cpu_percent: None,
     };
     let active = row("test", &Value::Null, Some((123, allocation)));

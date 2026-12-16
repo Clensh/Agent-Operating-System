@@ -130,11 +130,21 @@ impl Reservation {
         self.commands += other.commands;
     }
 
-    fn fits(self, budget: Budget) -> bool {
-        budget
+    fn shortage(self, budget: Budget) -> Option<&'static str> {
+        if budget
             .command_memory_mib
-            .is_none_or(|n| n > 0 && self.memory_mib <= n)
-            && budget.task_slots.is_none_or(|n| self.tasks <= n)
+            .is_some_and(|n| n == 0 || self.memory_mib > n)
+        {
+            Some("memory")
+        } else if budget.task_slots.is_some_and(|n| self.tasks > n) {
+            Some("tasks")
+        } else {
+            None
+        }
+    }
+
+    fn fits(self, budget: Budget) -> bool {
+        self.shortage(budget).is_none()
     }
 }
 
@@ -180,7 +190,7 @@ impl<'a> Pool<'a> {
     // Backfill the fraction only when no step has promised a CPU reservation.
     fn capacity(&self, automatic: bool) -> usize {
         let n = self.initial.cpu_millicores.min(self.current.cpu_millicores);
-        if automatic && self.initial.share_cpu_remainder && self.current.share_cpu_remainder {
+        if automatic && self.current.shares_after(self.initial) {
             n.next_multiple_of(1000)
         } else {
             n
@@ -212,7 +222,7 @@ impl<'a> Pool<'a> {
     fn fits_with(&self, next: &Step, overlap: bool, pending: Option<usize>) -> bool {
         let now = self.current;
         let limit = if overlap {
-            self.initial.hinted_parallelism.min(now.hinted_parallelism)
+            now.hints_after(self.initial)
         } else {
             self.limit.min(self.plan.concurrency(now))
         };
@@ -301,6 +311,7 @@ impl<'a> Pool<'a> {
         let mut waves = Vec::new();
         let mut allocation = serde_json::Map::new();
         let mut memory = serde_json::Map::new();
+        let mut limits = serde_json::Map::new();
         let mut pending = Vec::with_capacity(self.limit);
         while done.contains(&false) {
             pending.clear();
@@ -318,6 +329,9 @@ impl<'a> Pool<'a> {
                     let id = &self.plan.steps[i].id;
                     allocation.insert(id.clone(), json!(self.threads(i)));
                     memory.insert(id.clone(), json!(self.allocation(i).memory_mib));
+                    if let Some(reason) = self.worker_limit(i, &policy.targets) {
+                        limits.insert(id.clone(), json!(reason));
+                    }
                 }
             }
             ensure!(!self.active.is_empty(), "plan cannot make progress");
@@ -331,10 +345,15 @@ impl<'a> Pool<'a> {
                 .collect();
             waves.push(wave);
         }
-        Ok(
-            json!({"preview":true,"parallelism":self.limit,"budget":self.initial,"waves":waves,"thread_plan":allocation,"memory_plan_mib":memory,
-            "note":"No commands executed. Waves assume equal durations. Actual launches follow completion, limits and failure propagation."}),
-        )
+        let mut result = json!({
+            "preview":true, "parallelism":self.limit, "budget":self.initial,
+            "waves":waves, "thread_plan":allocation, "memory_plan_mib":memory,
+            "note":"No commands executed. Waves assume equal durations. Actual launches follow completion, limits and failure propagation."
+        });
+        if !limits.is_empty() {
+            result["worker_limits"] = Value::Object(limits);
+        }
+        Ok(result)
     }
 }
 

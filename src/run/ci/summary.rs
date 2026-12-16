@@ -55,6 +55,9 @@ pub(crate) fn summary(page: &Value) -> String {
         }
         if let Some(n) = step["worker_pool"]["workers"].as_u64() {
             let _ = write!(log, "  {n} worker{}", if n == 1 { "" } else { "s" });
+            if let Some(limit) = step["worker_pool"]["limited_by"].as_str() {
+                let _ = write!(log, " (limited by {})", limit.replace('_', " "));
+            }
         }
         if let Some(counts) = super::report::detail(step) {
             let _ = write!(log, "  {counts}");

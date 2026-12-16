@@ -129,6 +129,7 @@ impl<'a> Scheduler<'a> {
                 let mut allocation = pool.allocation(i);
                 allocation.overlap_cpu_percent = overlap;
                 let ci = !threads.targets.is_empty();
+                let limited_by = pool.worker_limit(i, &threads.targets);
                 let future = start(i, deadline, allocation);
                 running.push(async move {
                     let start = Instant::now();
@@ -143,6 +144,11 @@ impl<'a> Scheduler<'a> {
                     page["threads"] = json!(allocation.threads);
                     if let Some(percent) = allocation.overlap_cpu_percent {
                         page["overlap_cpu_percent"] = json!(percent);
+                    }
+                    if let Some(reason) = limited_by
+                        && page["worker_pool"].is_object()
+                    {
+                        page["worker_pool"]["limited_by"] = json!(reason);
                     }
                     if ci {
                         page["start_offset_us"] = json!(start.duration_since(begin).as_micros());

@@ -4,7 +4,7 @@ mod ci;
 mod cpu;
 use super::{Metrics, Sampler, build_cap, capacity::SLICE, now};
 pub(crate) use ci::WorkerMeter;
-pub(crate) use cpu::CpuSample;
+pub(crate) use cpu::{CommandCpu, CpuSample};
 use serde::Serialize;
 use serde_json::{Value, json};
 use std::{os::unix::fs::MetadataExt, path::Path, time::Instant};

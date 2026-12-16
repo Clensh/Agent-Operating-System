@@ -104,6 +104,16 @@ impl Reading {
     }
 }
 
+/// Whole-group CPU charged during a command, in microseconds. Quota
+/// counters accumulate run queue delays. PSI reports wall time with
+/// runnable tasks waiting for CPU. Never add those overlapping values.
+#[derive(Clone, Copy)]
+pub(crate) struct CommandCpu {
+    pub used: u64,
+    pub lost: u64,
+    pub stalled: u64,
+}
+
 pub(crate) struct CpuSample {
     path: PathBuf,
     previous: Reading,
@@ -131,16 +141,17 @@ impl CpuSample {
         Some(sample)
     }
 
-    pub fn used_and_lost_us(self) -> Option<(u64, u64)> {
+    pub fn command_cpu(self) -> Option<CommandCpu> {
         let next = Reading::at(&self.path)?;
-        Some((
-            next.used.checked_sub(self.previous.used)?,
-            next.lost_us(self.previous)?,
-        ))
+        Some(CommandCpu {
+            used: next.used.checked_sub(self.previous.used)?,
+            lost: next.lost_us(self.previous)?,
+            stalled: next.stalled(self.previous)?,
+        })
     }
 
     pub fn lost_us(self) -> Option<u64> {
-        self.used_and_lost_us().map(|(_, lost)| lost)
+        self.command_cpu().map(|cpu| cpu.lost)
     }
 
     pub fn read(&mut self, capacity_millicores: usize) -> Option<Load> {
