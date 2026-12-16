@@ -204,7 +204,7 @@ pub async fn run_worker(paths: Paths) -> Result<()> {
     loop {
         let mut held = None;
         if store.waiting()? && !paths.draining() {
-            let metrics = sampler.measure_worker(&paths.projects);
+            let (metrics, sample) = sampler.measure_worker(&paths.projects);
             let room = metrics
                 .parallelism()
                 .min(crate::system::build_cap())
@@ -218,7 +218,7 @@ pub async fn run_worker(paths: Paths) -> Result<()> {
                 used += slots;
             }
             if running.is_empty() {
-                held = Some(metrics);
+                held = Some(sample.into_hold(&metrics));
             }
         }
         holds = if held.is_some() {
@@ -240,7 +240,7 @@ pub async fn run_worker(paths: Paths) -> Result<()> {
                     super::change::signal(&lease);
                 }
             }
-            _=crate::system::recheck(held.as_ref(),holds)=>{}
+            _=crate::system::recheck(held,holds)=>{}
         }
     }
 }

@@ -54,11 +54,12 @@ fn ceiling(path: &Path) -> Option<u64> {
         .min()
 }
 
-fn headroom(path: &Path) -> Option<u64> {
+// Return both the estimated free space and the raw usage from this read.
+fn headroom(path: &Path) -> Option<(u64, u64)> {
     let ceiling = ceiling(path)?;
     let used = number(path, "memory.current")?;
     let cached = counters::report(path.join("memory.stat")).map_or(0, |stat| clean_cache(&stat));
-    Some(ceiling.saturating_sub(used.saturating_sub(cached)))
+    Some((ceiling.saturating_sub(used.saturating_sub(cached)), used))
 }
 
 pub(super) fn stall(path: &Path, kind: &str) -> Option<(f64, Option<u64>)> {
@@ -114,7 +115,13 @@ impl Limits {
 
     // At every level subtract the usage of that same cgroup. Sibling usage
     // matters at an ancestor, and must never be subtracted from the child twice.
-    fn hierarchy(&mut self, mount: &Path, relative: &Path, maximum: bool) {
+    fn hierarchy(
+        &mut self,
+        mount: &Path,
+        relative: &Path,
+        maximum: bool,
+        mut watch: Option<&mut wake::Sample>,
+    ) {
         if !clean_path(relative) {
             return;
         }
@@ -128,9 +135,25 @@ impl Limits {
                 self.memory = self.memory.into_iter().chain(ceiling(&path)).min();
                 continue;
             }
-            let spare = tasks.and_then(|n| Some(n.saturating_sub(number(&path, "pids.current")?)));
-            self.tasks = self.tasks.into_iter().chain(spare).min();
-            self.memory = self.memory.into_iter().chain(headroom(&path)).min();
+            if let Some(max) = tasks
+                && let Some(n) = number(&path, "pids.current")
+            {
+                let free = max.saturating_sub(n);
+                if self.tasks.is_none_or(|old| free < old) {
+                    self.tasks = Some(free);
+                    if let Some(sample) = watch.as_deref_mut() {
+                        sample.tasks(&path, n);
+                    }
+                }
+            }
+            if let Some((free, n)) = headroom(&path)
+                && self.memory.is_none_or(|old| free < old)
+            {
+                self.memory = Some(free);
+                if let Some(sample) = watch.as_deref_mut() {
+                    sample.memory(&path, n);
+                }
+            }
             self.memory_pressure = self
                 .memory_pressure
                 .max(pressure(&path.join("memory.pressure")));
@@ -139,17 +162,21 @@ impl Limits {
     }
 
     pub(super) fn current() -> Self {
-        Self::for_process(false)
+        Self::for_process(false, None)
     }
 
     pub(super) fn maximum() -> Self {
-        Self::for_process(true)
+        Self::for_process(true, None)
     }
 
-    fn for_process(maximum: bool) -> Self {
+    pub(super) fn admission(sample: &mut wake::Sample) -> Self {
+        Self::for_process(false, Some(sample))
+    }
+
+    fn for_process(maximum: bool, watch: Option<&mut wake::Sample>) -> Self {
         let mut limits = Self::base(maximum);
         if let Some(relative) = current_group() {
-            limits.hierarchy(Path::new(CGROUP_ROOT), &relative, maximum);
+            limits.hierarchy(Path::new(CGROUP_ROOT), &relative, maximum, watch);
         }
         limits
     }
@@ -164,7 +191,12 @@ impl Limits {
 
     pub(super) fn worker(maximum: bool) -> Self {
         let mut limits = Self::base(maximum);
-        limits.hierarchy(Path::new(SLICE), Path::new("agent-worker.service"), maximum);
+        limits.hierarchy(
+            Path::new(SLICE),
+            Path::new("agent-worker.service"),
+            maximum,
+            None,
+        );
         limits
     }
 }
@@ -208,9 +240,9 @@ mod tests {
         )
         .unwrap();
         let mut observed = Limits::default();
-        observed.hierarchy(base, Path::new("../team/step"), false);
+        observed.hierarchy(base, Path::new("../team/step"), false, None);
         assert!(observed.memory.is_none());
-        observed.hierarchy(base, Path::new("team/step"), false);
+        observed.hierarchy(base, Path::new("team/step"), false, None);
         assert_eq!(
             (observed.millicores, observed.memory, observed.tasks),
             (Some(900), Some(90), Some(2))
@@ -219,7 +251,7 @@ mod tests {
         assert!(quota("2 0").is_none());
         fs::write(base.join("team/memory.high"), "250").unwrap();
         let mut maximum = Limits::default();
-        maximum.hierarchy(base, Path::new("team/step"), true);
+        maximum.hierarchy(base, Path::new("team/step"), true, None);
         assert_eq!(
             (maximum.millicores, maximum.memory, maximum.tasks),
             (Some(900), Some(250), Some(10))
@@ -237,12 +269,12 @@ mod tests {
             "anon 400\nfile 1200\nshmem 120\nfile_dirty 100\nfile_writeback 20\nfile_mapped 60\n",
         )
         .unwrap();
-        assert_eq!(headroom(p), Some(800));
+        assert_eq!(headroom(p).map(|h| h.0), Some(800));
         fs::write(p.join("memory.high"), "max\n").unwrap();
-        assert_eq!(headroom(p), Some(1300));
+        assert_eq!(headroom(p).map(|h| h.0), Some(1300));
         fs::remove_file(p.join("memory.stat")).unwrap();
-        assert_eq!(headroom(p), Some(400));
+        assert_eq!(headroom(p).map(|h| h.0), Some(400));
         fs::write(p.join("memory.current"), "2200\n").unwrap();
-        assert_eq!(headroom(p), Some(0));
+        assert_eq!(headroom(p).map(|h| h.0), Some(0));
     }
 }

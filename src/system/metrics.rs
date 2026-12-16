@@ -1,4 +1,4 @@
-use super::capacity::{Limits, MIB};
+use super::capacity::{Limits, MIB, wake};
 use serde::Serialize;
 use std::{path::Path, time::Instant};
 
@@ -96,8 +96,10 @@ pub struct Sampler {
 }
 
 impl Sampler {
-    pub(crate) fn measure_worker(&mut self, workspace: &Path) -> Metrics {
-        self.admission(workspace, Limits::current())
+    pub(crate) fn measure_worker(&mut self, workspace: &Path) -> (Metrics, wake::Sample) {
+        let mut sample = wake::Sample::default();
+        let metrics = self.admission(workspace, Limits::admission(&mut sample));
+        (metrics, sample)
     }
 
     // The idle console retains a real one-second CPU and memory trace.
