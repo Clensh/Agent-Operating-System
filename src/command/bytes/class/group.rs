@@ -82,6 +82,56 @@ fn reuse(previous: Option<(&Mask, u64)>, mask: &Mask, len: u64) -> Option<u64> {
 }
 
 pub(crate) fn extend(checks: &mut [Check], data: &[u8], offset: usize) {
+    if data.len() >= 4096
+        && (8..=super::super::batch::MAX_CHECKS).contains(&checks.len())
+        && coalesce(checks, data, offset).is_some()
+    {
+        return;
+    }
+    distinct(checks, data, offset)
+}
+
+// Equal checks can be far apart in the request. Work on this chunk only,
+// then apply each answer to its own running count or search position.
+#[inline(never)]
+fn coalesce(checks: &mut [Check], data: &[u8], offset: usize) -> Option<()> {
+    use super::super::batch::MAX_CHECKS;
+    let mut slots = [0_u8; MAX_CHECKS];
+    let mut unique = [Check::new(Query::Count, [0; 32]); MAX_CHECKS];
+    let mut n = 0;
+    for (slot, c) in slots.iter_mut().zip(checks.iter()) {
+        if c.finished() {
+            continue;
+        }
+        if let Some(i) = unique
+            .iter()
+            .take(n)
+            .position(|q| q.query == c.query && q.mask == c.mask)
+        {
+            *slot = i as u8;
+        } else {
+            *slot = n as u8;
+            *unique.get_mut(n)? = Check::new(c.query, c.mask);
+            n += 1;
+        }
+    }
+    if n == checks.len() {
+        return None;
+    }
+    let selected = unique.get_mut(..n)?;
+    distinct(selected, data, 0);
+    for (c, slot) in checks.iter_mut().zip(slots) {
+        if !c.finished() {
+            let value = selected
+                .get(usize::from(slot))
+                .map_or_else(|| c.query.run(&c.mask, data), |q| q.value);
+            c.accept(value, offset);
+        }
+    }
+    Some(())
+}
+
+fn distinct(checks: &mut [Check], data: &[u8], offset: usize) {
     if checks.len() < 2 || data.len() < 256 {
         for check in checks {
             if !check.finished() {

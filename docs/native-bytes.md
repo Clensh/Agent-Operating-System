@@ -256,7 +256,9 @@ With AVX2 enabled, the [set matcher](../src/command/bytes/class/avx2.rs) can che
 
 One request amortizes a language bridge or pipe transfer. On x86-64 with AVX2, [the reducer](../src/command/bytes/fused.rs) shares loads across suitable operations on chunks of at least 32 KiB. It can count up to six different bytes per pass. It widens each byte counter after at most 255 contributions. Smaller chunks and other CPUs use the existing individual kernels. Searches still begin at the requested end. An empty count or a known range can [rule out a match](../src/command/bytes/batch.rs) for this chunk only.
 
-[Set checks](../src/command/bytes/class/group.rs) share a vector load across up to four counts on AVX2 and NEON. For larger batches, it can cost less to tally the 256 byte values once and answer each count from that table. The choice depends on the processor, input length and number of independent counts. Adjacent repeated or complementary masks often need just one scan. The table and any deductions about absent bytes expire after each block.
+[Set checks](../src/command/bytes/class/group.rs) share a vector load across up to four counts on AVX2 and NEON. For larger batches, it can cost less to tally the 256 byte values once and answer each count from that table. The choice depends on the processor, input length and number of independent counts. Adjacent repeated or complementary masks often need just one scan. In a batch of at least eight set checks on a chunk of at least 4 KiB, identical queries can also share a scan when they are far apart in the request. Each keeps its own position or running total.
+
+For mixed masks, AVX2 can test each 8 KiB block for high bytes and share that decision across counts. A single high byte keeps the general lookup for its block. The table and any deductions about absent bytes expire after each block.
 
 The WebAssembly fallback copies each block once when a batch includes a sum, XOR or count. It keeps searches separate when all the operations could finish near either end. Short buffers take a simpler path. Every invocation reads the current contents of the view.
 

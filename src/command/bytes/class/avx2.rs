@@ -22,9 +22,8 @@ impl Tables {
     fn prepare<const ASCII: bool>(mask: &Mask) -> Self {
         let mut table = Self::load(mask);
         if ASCII {
-            // If all high bytes belong to the set, search its complement
-            // using the low table. High bytes always miss in this mode.
-            table.lo = _mm256_xor_si256(table.lo, _mm256_set1_epi8(mask[16] as i8));
+            // The one-table path always treats a high byte as a miss.
+            table.lo = _mm256_xor_si256(table.lo, _mm256_set1_epi8(-i8::from(inverted(mask))));
         }
         table
     }
@@ -72,8 +71,14 @@ fn ascii(m: &Mask) -> bool {
     m[16..].iter().all(|&b| b == 0)
 }
 
-// A mask containing every byte above ASCII is the complement of an
-// ASCII-only query. Invert the mask once and adjust the result.
+// Use the complement if the high half is all ones. When the input
+// itself is ASCII, that half may be arbitrary. Invert the complete low
+// table or none of it and reverse the same choice at the result.
+#[inline]
+fn inverted(m: &Mask) -> bool {
+    m[16] == u8::MAX
+}
+
 #[inline]
 pub(super) fn one_bank(m: &Mask) -> bool {
     ascii(m) || m[16..].iter().all(|&b| b == 255)
@@ -140,7 +145,7 @@ pub(super) fn run(q: Query, mask: &Mask, bytes: &[u8]) -> u64 {
 #[target_feature(enable = "avx2")]
 fn search<const ASCII: bool>(mask: &Mask, bytes: &[u8], outside: bool, reverse: bool) -> u64 {
     let table = Tables::prepare::<ASCII>(mask);
-    let flip = if ASCII && mask[16] != 0 { u64::MAX } else { 0 };
+    let flip = if ASCII && inverted(mask) { u64::MAX } else { 0 };
     super::find::<64, 1>(mask, bytes, outside, reverse, |block| {
         let halves = block.as_chunks::<32>().0;
         let lo = _mm256_movemask_epi8(table.misses::<ASCII>(&halves[0]));
@@ -154,11 +159,36 @@ fn search<const ASCII: bool>(mask: &Mask, bytes: &[u8], outside: bool, reverse: 
 pub(super) fn counts<const N: usize>(masks: [&Mask; N], bytes: &[u8]) -> [u64; 4] {
     // Called after short() or for groups of at least one full vector.
     debug_assert!(bytes.len() >= MIN_BYTES);
+    // The upper table is unnecessary if every mask has a uniform high
+    // half. For a single mixed mask, use both tables immediately.
     if (N > 1 || bytes.len() >= CHECK_BANK) && masks.iter().all(|m| one_bank(m)) {
-        parallel::<N, true>(masks, bytes)
-    } else {
-        parallel::<N, false>(masks, bytes)
+        return parallel::<N, true>(masks, bytes);
     }
+    if N == 1 {
+        return parallel::<N, false>(masks, bytes);
+    }
+
+    // Share an exact high-bit test across the counts. Keep it local so a
+    // single non-ASCII byte only affects the block containing that byte.
+    let mut total = [0; 4];
+    for part in bytes.chunks(8192) {
+        if part.len() < MIN_BYTES {
+            for (dst, m) in total.iter_mut().zip(masks) {
+                *dst += Query::Count.scalar(m, part);
+            }
+            break;
+        }
+        let high = part.iter().fold(0_u8, |bits, b| bits | b);
+        let counts = if high < 128 {
+            parallel::<N, true>(masks, part)
+        } else {
+            parallel::<N, false>(masks, part)
+        };
+        for (dst, n) in total.iter_mut().zip(counts).take(N) {
+            *dst += n;
+        }
+    }
+    total
 }
 
 // Decode each input block once, then test each bitmap independently.
@@ -196,7 +226,7 @@ fn parallel<const N: usize, const ASCII: bool>(masks: [&Mask; N], bytes: &[u8]) 
             let bits = _mm256_movemask_epi8(tables[i].misses::<ASCII>(last)) as u32;
             misses += u64::from((bits >> (32 - tail.len())).count_ones());
         }
-        result[i] = if ASCII && masks[i][16] != 0 {
+        result[i] = if ASCII && inverted(masks[i]) {
             misses
         } else {
             bytes.len() as u64 - misses

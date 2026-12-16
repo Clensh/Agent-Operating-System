@@ -235,3 +235,34 @@ fn masks_covering_all_or_no_high_bytes_handle_binary_tails() {
         }
     }
 }
+
+#[test]
+fn shared_scans_recheck_the_last_byte_and_keep_each_chunks_positions() {
+    use super::group::{Check, extend};
+    let mut group = Vec::new();
+    for i in 0..32_u8 {
+        let kind = i % 7;
+        let mut mask = [0; 32];
+        mask[1] = 1 << kind;
+        mask[16] = [1, 0x55, 0xff, 0, 3, 5, 0xaa][usize::from(kind)];
+        mask[24] = 1 << kind;
+        let op = [4, 4, 4, 16, 18, 17, 19][usize::from(kind)];
+        group.push(Check::new(Query::try_from(op).unwrap(), mask));
+    }
+    let mut input = Vec::new();
+    for (n, last) in [
+        (8161, 10),
+        (8192, 128),
+        (4097, 196),
+        (4096, 195),
+        (65539, 129),
+    ] {
+        let start = input.len();
+        input.extend((8_u8..=10).cycle().take(n - 1));
+        input.push(last);
+        extend(&mut group, &input[start..], start);
+        for c in &group {
+            assert_eq!(c.value, c.query.scalar(&c.mask, &input));
+        }
+    }
+}
