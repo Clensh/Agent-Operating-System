@@ -2,7 +2,7 @@
 //! process names, command lines or access to arbitrary paths.
 mod ci;
 mod cpu;
-use super::{Metrics, Sampler, build_cap, capacity::SLICE, now};
+use super::{Metrics, build_cap, capacity::SLICE, now};
 pub(crate) use ci::WorkerMeter;
 pub(crate) use cpu::{CommandCpu, CpuSample};
 use serde::Serialize;
@@ -95,19 +95,25 @@ pub(crate) fn slots(metrics: &Metrics) -> usize {
 }
 
 pub fn resources(root: &Path) -> Value {
-    let m = Sampler::default().measure(root);
-    let services = Workloads::default().sample(m.cores);
-    let mode = super::Paths::from_env().mode();
-    json!({
-        "at":now(), "roles":mode, "local":super::Budget::local(), "build_slots":if mode.ci {slots(&m)}else{0},
-        "build_task_slots":m.build_tasks,"build_cpu_quota_millicores":m.build_millicores, "restriction":m.restriction(),"script_restriction":m.script_restriction(),
-        "ci_restriction":m.ci_restriction(),
-        "workspace_free_bytes":m.disk_free,"host_free_bytes":m.host_free,
-        "available_memory_bytes":m.mem_free,"build_memory_bytes":m.build_memory,
-        "cpu_cores":m.cores, "load_1m":m.load, "memory_pressure_10s":m.memory_pressure,
-        "io_pressure_10s":m.io_pressure,"services":services,
-        "note":"Local limits apply to foreground commands. Build slots estimate capacity in the verification queue. CPU microseconds are cumulative per service. Anonymous memory excludes file cache."
-    })
+    super::Planning::sample(root).resources()
+}
+
+impl super::Planning {
+    pub(crate) fn resources(self) -> Value {
+        let Self { worker: m, local } = self;
+        let services = Workloads::default().sample(m.cores);
+        let mode = super::Paths::from_env().mode();
+        json!({
+            "at":now(), "roles":mode, "local":local, "build_slots":if mode.ci {slots(&m)}else{0},
+            "build_task_slots":m.build_tasks,"build_cpu_quota_millicores":m.build_millicores, "restriction":m.restriction(),"script_restriction":m.script_restriction(),
+            "ci_restriction":m.ci_restriction(),
+            "workspace_free_bytes":m.disk_free,"host_free_bytes":m.host_free,
+            "available_memory_bytes":m.mem_free,"build_memory_bytes":m.build_memory,
+            "cpu_cores":m.cores, "load_1m":super::metrics::load(), "memory_pressure_10s":m.memory_pressure,
+            "io_pressure_10s":m.io_pressure,"services":services,
+            "note":"Local limits apply to foreground commands. Build slots estimate capacity in the verification queue. CPU microseconds are cumulative per service. Anonymous memory excludes file cache."
+        })
+    }
 }
 
 #[cfg(test)]

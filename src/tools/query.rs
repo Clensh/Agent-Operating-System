@@ -3,6 +3,37 @@ use crate::project::{Git, Index, Search, VersionControl};
 use anyhow::{Context, Result, bail};
 use serde_json::Value;
 use std::path::Path;
+
+// Compare alternatives against a single observation. A budget belongs to
+// this read request only and can never be passed to the command executor.
+#[derive(Default)]
+pub(super) struct Observation {
+    full: Option<crate::system::Planning>,
+    local: std::sync::OnceLock<crate::system::Budget>,
+}
+
+impl Observation {
+    pub fn for_batch<'a>(root: &Path, mut tools: impl Iterator<Item = &'a str>) -> Self {
+        let full = tools.any(|name| matches!(name, "host_resources" | "workspace_capabilities"));
+        Self {
+            full: full.then(|| crate::system::Planning::sample(root)),
+            ..Default::default()
+        }
+    }
+
+    pub fn budget(&self) -> crate::system::Budget {
+        match self.full {
+            Some(data) => data.local,
+            None => *self.local.get_or_init(crate::system::Budget::local),
+        }
+    }
+
+    fn host(&self, root: &Path) -> crate::system::Planning {
+        self.full
+            .unwrap_or_else(|| crate::system::Planning::sample(root))
+    }
+}
+
 fn optional_str<'a>(args: &'a Value, key: &str) -> Result<Option<&'a str>> {
     args.get(key)
         .filter(|v| !v.is_null())
@@ -53,6 +84,7 @@ pub(super) fn lines<'a>(
 /// A batch shares its inventory. Compatible searches also share a scan.
 pub(super) fn query<'a, R: Output>(
     root: &Path,
+    observation: &Observation,
     name: &str,
     args: &Value,
     snapshot: impl FnOnce() -> Result<&'a Index>,
@@ -78,10 +110,10 @@ pub(super) fn query<'a, R: Output>(
                 _ => bail!("preflight must be a boolean"),
             }
         }
-        "plan_commands" => crate::run::preview(root, args.clone())?,
+        "plan_commands" => crate::run::preview(root, args, || observation.budget())?,
         "preview_edits" => crate::project::patch(root, args.clone(), false)?,
-        "workspace_capabilities" => crate::system::capabilities(root),
-        "host_resources" => crate::system::resources(root),
+        "workspace_capabilities" => observation.host(root).capabilities(root),
+        "host_resources" => observation.host(root).resources(),
         "file_outline" => snapshot()?.outline(
             args["path"].as_str().context("path is required")?,
             args["offset"].as_u64().unwrap_or(0).try_into()?,

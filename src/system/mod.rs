@@ -21,8 +21,8 @@ pub(crate) use resources::{CommandCpu, CpuSample, WorkerMeter, Workloads, slots}
 pub mod t3;
 pub mod terminal;
 mod updates;
-pub(crate) use metrics::disk;
 pub use metrics::{Metrics, Sampler};
+pub(crate) use metrics::{Planning, disk};
 use std::path::PathBuf;
 
 /// Register a kernel descriptor for read readiness on the current runtime.

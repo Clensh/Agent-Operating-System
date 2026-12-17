@@ -224,19 +224,41 @@ impl Limits {
     }
 
     pub(super) fn worker(maximum: bool) -> Self {
+        if cfg!(target_os = "macos") {
+            return Self::default();
+        }
         let mode = if maximum {
             Measure::Ceiling
         } else {
             Measure::Live
         };
-        let mut limits = Self::base(mode);
-        limits.hierarchy(
+        Self::base(mode).for_worker(Path::new(SLICE), mode)
+    }
+
+    fn for_worker(mut self, slice: &Path, mode: Measure) -> Self {
+        self.hierarchy(slice, Path::new("agent-worker.service"), mode, None);
+        self
+    }
+
+    // One point-in-time host reading. Each branch still walks all of its
+    // own controllers and accounts for its own sibling usage.
+    pub(super) fn local_and_worker() -> (Self, Self) {
+        if cfg!(target_os = "macos") {
+            return (Self::default(), Self::default());
+        }
+        Self::base(Measure::Live).branches(
+            Path::new(CGROUP_ROOT),
+            current_group().as_deref(),
             Path::new(SLICE),
-            Path::new("agent-worker.service"),
-            mode,
-            None,
-        );
-        limits
+        )
+    }
+
+    fn branches(self, mount: &Path, relative: Option<&Path>, slice: &Path) -> (Self, Self) {
+        let mut local = self;
+        if let Some(path) = relative {
+            local.hierarchy(mount, path, Measure::Live, None);
+        }
+        (local, self.for_worker(slice, Measure::Live))
     }
 }
 
@@ -252,6 +274,48 @@ pub(crate) fn build_cap() -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn one_host_sample_keeps_queued_and_local_limits_independent() {
+        let dir = tempfile::tempdir().unwrap();
+        let base = dir.path();
+        for (name, cpu, tasks, pressure) in [
+            ("console", "25000 100000", 21, "0.5"),
+            ("agent-worker.service", "150000 100000", 80, "8.0"),
+        ] {
+            let path = base.join(name);
+            fs::create_dir(&path).unwrap();
+            fs::write(path.join("cpu.max"), cpu).unwrap();
+            fs::write(path.join("pids.max"), format!("{tasks}\n")).unwrap();
+            fs::write(path.join("pids.current"), "4\n").unwrap();
+            fs::write(
+                path.join("memory.pressure"),
+                format!("full avg10={pressure} total=152\n"),
+            )
+            .unwrap();
+        }
+        let shared = Limits {
+            memory_pressure: 1.,
+            io_pressure: 3.,
+            ..Limits::default()
+        };
+        let sample = || shared.branches(base, Some(Path::new("console")), base);
+        let (local, worker) = sample();
+        assert_eq!(
+            (local.millicores, local.tasks, local.memory_pressure),
+            (Some(250), Some(17), 1.)
+        );
+        assert_eq!(
+            (worker.millicores, worker.tasks, worker.memory_pressure),
+            (Some(1500), Some(76), 8.)
+        );
+        assert_eq!((local.io_pressure, worker.io_pressure), (3., 3.));
+        fs::write(base.join("console/pids.current"), "9\n").unwrap();
+        assert_eq!(sample().0.tasks, Some(12));
+        let (host, queue) = shared.branches(base, None, base);
+        assert!(host.millicores.is_none() && host.tasks.is_none());
+        assert_eq!(queue.tasks, Some(76));
+    }
+
     #[test]
     fn pool_uses_any_wait_total_with_the_same_full_pressure_average() {
         let d = tempfile::tempdir().unwrap();

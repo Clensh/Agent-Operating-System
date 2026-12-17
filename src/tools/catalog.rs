@@ -74,7 +74,7 @@ pub(super) const TOOLS: &[Tool] = &[
         Normal,
         &[Calls],
         &[Refresh],
-        "Combine 1–16 independent Agent OS reads in one call. Supply calls with tool and optional arguments. Shares inventory, compatible text scans and import graphs for change_impact calls in the same directory and a root verification_plan. Coalesces duplicates and returns one result or error per input in order. Files can change between reads. No nested batches, writes or shell commands.",
+        "Combine 1–16 independent Agent OS reads in one call. Supply calls with tool and optional arguments. Shares inventory, compatible text scans and import graphs for change_impact calls in the same directory and a root verification_plan. The local budget is shared by plan_commands, host_resources and workspace_capabilities for this batch only. Coalesces duplicates and returns one result or error per input in order. Files can change between reads. No nested batches, writes or shell commands.",
     ),
     tool(
         "ci_plan",
@@ -90,7 +90,7 @@ pub(super) const TOOLS: &[Tool] = &[
         Inline,
         &[Steps],
         &[Parallelism, TimeoutMs],
-        "Preview dependency and resource scheduling for terminal work. Use after with earlier IDs and exclusive for shared outputs. Estimates use this process's limits. Never executes. Submit the same JSON to aos run in an approved terminal.",
+        "Preview dependency and resource scheduling for terminal work. Use after with earlier IDs and exclusive for shared outputs. Estimates use this process's limits. Batch alternatives to compare waves with one reading. Execution rechecks capacity. Never executes. Submit the same JSON to aos run in an approved terminal.",
     ),
     tool(
         "preview_edits",

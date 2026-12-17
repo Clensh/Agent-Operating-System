@@ -137,7 +137,7 @@ impl Toolset {
         } else {
             None
         };
-        query(&root, name, args, || {
+        query(&root, &query::Observation::default(), name, args, || {
             self.snapshot(refresh, selected.as_ref().map(|one| one.as_slice()))
         })
     }

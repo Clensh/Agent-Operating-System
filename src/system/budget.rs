@@ -105,7 +105,11 @@ impl Budget {
     }
 
     pub fn local() -> Self {
-        Self::sample(8, Limits::current(), false)
+        Self::local_at(Limits::current(), memory::sample().available)
+    }
+
+    pub(super) fn local_at(limits: Limits, available: Option<u64>) -> Self {
+        Self::with_ceiling(limits, available, affinity(), 8, false)
     }
 
     pub fn ci() -> Self {

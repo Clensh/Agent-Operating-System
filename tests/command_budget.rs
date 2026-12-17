@@ -107,3 +107,33 @@ fn invalid_reservation_on_a_later_step_does_not_run_first_step() {
         assert!(!dir.path().join("effect").exists());
     }
 }
+
+#[test]
+fn plans_in_a_batch_compare_the_same_budget_without_sharing_failures() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut calls = vec![
+        json!({"tool":"workspace_capabilities"}),
+        json!({"tool":"host_resources"}),
+        json!({"tool":"plan_commands","arguments":{"steps":[{"id":"bad","argv": []}]}}),
+    ];
+    for i in 0..13 {
+        calls.push(json!({"tool":"plan_commands","arguments":{"steps":[
+            {"id":format!("cmd{i}"),"argv":["touch","should-not-run"],"memory_mib":16}
+        ]}}));
+    }
+    for _ in 0..2 {
+        let reply = command(dir.path(), "call", &["batch"], json!({"calls":calls}));
+        assert!(reply.status.success());
+        let reply: Value = serde_json::from_slice(&reply.stdout).unwrap();
+        assert_eq!(reply["unique_calls"], 16);
+        let entries = reply["results"].as_array().unwrap();
+        let budget = entries[1]["result"]["local"].as_object().unwrap();
+        assert_eq!(entries[0]["result"]["local"].as_object().unwrap(), budget);
+        assert!(entries[2]["error"].is_string());
+        for (i, row) in entries[3..].iter().enumerate() {
+            assert_eq!(row["result"]["budget"].as_object().unwrap(), budget);
+            assert_eq!(row["result"]["waves"], json!([[format!("cmd{i}")]]));
+        }
+    }
+    assert!(!dir.path().join("should-not-run").exists());
+}

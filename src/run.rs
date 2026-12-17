@@ -142,10 +142,10 @@ async fn execute(root: &Path, s: &Step, deadline: Instant) -> Result<Value> {
 
 /// One-way boundary for MCP. Validation and budgeting have no process
 /// handles, executor, or caller-controlled option to enable execution.
-pub(crate) fn preview(root: &Path, input: Value) -> Result<Value> {
-    let plan: Plan = serde_json::from_value(input)?;
+pub(crate) fn preview(root: &Path, input: &Value, read: impl FnOnce() -> Budget) -> Result<Value> {
+    let plan = Plan::deserialize(input)?;
     let deps = plan.validate(root)?;
-    Pool::new(&plan, Budget::local())?.preview(&deps)
+    Pool::new(&plan, read())?.preview(&deps)
 }
 
 async fn schedule(plan: &Plan, root: &Path) -> Result<Value> {
@@ -176,7 +176,7 @@ fn interruptible(work: impl std::future::Future<Output = Result<Value>>) -> Resu
 pub fn terminal(input: Value, dry_run: bool) -> Result<()> {
     let root = std::env::current_dir()?;
     if dry_run {
-        println!("{}", preview(&root, input)?);
+        println!("{}", preview(&root, &input, Budget::local)?);
         return Ok(());
     }
     let plan: Plan = serde_json::from_value(input)?;

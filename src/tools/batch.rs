@@ -78,8 +78,10 @@ impl Toolset {
         // separately in that case, without exposing a partial project map.
         let scoped = (scope == Need::Project && matches!(index, Some(Err(_))) && !paths.is_empty())
             .then(|| Index::for_files(&root, &paths));
+        let observation =
+            query::Observation::for_batch(&root, calls.iter().map(|c| c.tool.as_str()));
         let read = |call: &Call| {
-            let result = query(&root, &call.tool, &call.arguments, || {
+            let result = query(&root, &observation, &call.tool, &call.arguments, || {
                 if need(&call.tool) == Need::Files
                     && let Some(files) = &scoped
                 {
@@ -136,7 +138,7 @@ impl Toolset {
                 .iter()
                 .any(|&i| work(&unique[i].tool) == Work::Normal);
         let width = if concurrent {
-            let live = crate::system::Budget::local();
+            let live = observation.budget();
             live.read_parallelism.min(live.command_parallelism)
         } else {
             1

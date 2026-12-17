@@ -1,4 +1,5 @@
 use super::capacity::{Limits, MIB, wake};
+use super::{Budget, memory};
 use serde::Serialize;
 use std::path::Path;
 #[cfg(not(target_os = "macos"))]
@@ -92,6 +93,35 @@ pub(crate) fn disk(path: &Path) -> rustix::io::Result<(u64, u64)> {
     ))
 }
 
+pub(super) fn load() -> f64 {
+    #[cfg(target_os = "macos")]
+    let load = super::darwin::load();
+    #[cfg(not(target_os = "macos"))]
+    let load = read("/proc/loadavg")
+        .split_whitespace()
+        .next()
+        .and_then(|v| v.parse().ok());
+    load.unwrap_or_default()
+}
+
+// Resource and capability tools return queue and local limits together.
+// Read common host inputs once and skip network counters and uptime.
+#[derive(Clone, Copy)]
+pub(crate) struct Planning {
+    pub local: Budget,
+    pub worker: Metrics,
+}
+
+impl Planning {
+    pub fn sample(workspace: &Path) -> Self {
+        let (local, worker) = Limits::local_and_worker();
+        let mem = memory::sample();
+        let local = Budget::local_at(local, mem.available);
+        let worker = Sampler::default().admission(workspace, worker, mem);
+        Self { local, worker }
+    }
+}
+
 #[derive(Default)]
 pub struct Sampler {
     cpu: Option<(u64, u64)>,
@@ -102,14 +132,17 @@ pub struct Sampler {
 impl Sampler {
     pub(crate) fn measure_worker(&mut self, workspace: &Path) -> (Metrics, wake::Sample) {
         let mut sample = wake::Sample::default();
-        let metrics = self.admission(workspace, Limits::admission(&mut sample));
+        let metrics = self.admission(workspace, Limits::admission(&mut sample), memory::sample());
         (metrics, sample)
     }
 
     // The idle console retains a real one-second CPU and memory trace.
     // Avoid service, disk, network and pressure queries until a consumer asks.
     pub(crate) fn vitals(&mut self) -> Metrics {
-        let mem = super::memory::sample();
+        self.vitals_at(memory::sample())
+    }
+
+    fn vitals_at(&mut self, mem: memory::Memory) -> Metrics {
         #[cfg(target_os = "macos")]
         let busy = super::darwin::ticks().and_then(|(total, idle)| self.cpu_delta(total, idle));
         #[cfg(not(target_os = "macos"))]
@@ -137,7 +170,7 @@ impl Sampler {
 
     // Both paths need the same admission checks. Only the console needs
     // uptime, load and traffic, even while the worker is waiting for room.
-    fn admission(&mut self, workspace: &Path, worker: Limits) -> Metrics {
+    fn admission(&mut self, workspace: &Path, worker: Limits, mem: memory::Memory) -> Metrics {
         let (disk_total, disk_free) = disk(workspace).unwrap_or_default();
         Metrics {
             build_memory: worker.memory,
@@ -148,33 +181,29 @@ impl Sampler {
             host_free: disk(Path::new("/")).unwrap_or_default().1,
             memory_pressure: worker.memory_pressure,
             io_pressure: worker.io_pressure,
-            ..self.vitals()
+            ..self.vitals_at(mem)
         }
     }
 
     #[cfg(target_os = "macos")]
     pub fn measure(&mut self, workspace: &Path) -> Metrics {
         Metrics {
-            load: super::darwin::load().unwrap_or_default(),
+            load: load(),
             uptime: super::darwin::uptime().unwrap_or_default(),
-            ..self.admission(workspace, Limits::worker(false))
+            ..self.admission(workspace, Limits::worker(false), memory::sample())
         }
     }
 
     #[cfg(not(target_os = "macos"))]
     pub fn measure(&mut self, workspace: &Path) -> Metrics {
         let mut m = Metrics {
-            load: read("/proc/loadavg")
-                .split_whitespace()
-                .next()
-                .and_then(|v| v.parse().ok())
-                .unwrap_or(0.),
+            load: load(),
             uptime: read("/proc/uptime")
                 .split('.')
                 .next()
                 .and_then(|v| v.parse().ok())
                 .unwrap_or(0),
-            ..self.admission(workspace, Limits::worker(false))
+            ..self.admission(workspace, Limits::worker(false), memory::sample())
         };
         // Aggregate only non-loopback interfaces visible to this workspace.
         let (rx, tx) = read("/proc/net/dev")

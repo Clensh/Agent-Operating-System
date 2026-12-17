@@ -58,7 +58,9 @@ aos batch <<'JSON'
 JSON
 ```
 
-The two impact queries share a single import graph. If Git-visible changes require a graph for the plan, the batch also reuses it and reports two `scans_saved` instead of one. A clean checkout needs no plan scan. Use the same `directory` in multiple impact queries to narrow a large tree. Only queries at the root share the plan's graph. Each query keeps its own depth, limit and optional `expected_sha256`. A stale target fails independently. Check the reported gaps and truncation before choosing tests. Graphs expire when the batch ends.
+The two impact queries share a single import graph. If Git-visible changes require a graph for the plan, the batch also reuses it and reports two `scans_saved` instead of one. A clean checkout needs no plan scan. Use the same `directory` in multiple impact queries to narrow a large tree. Only queries at the root share the plan's graph. Each query keeps its own depth, limit and optional `expected_sha256`. A stale target fails independently. Check the reported gaps and truncation before choosing tests. Graphs expire when the batch ends. A persistent inventory can retain parsed imports for up to 4,096 files with at most eight links each. Agent OS reopens the file, checks for valid text and hashes the complete contents before reusing a matching entry. A changed file is parsed again. A refresh or inventory expiry discards the entries.
+
+On macOS 13 and later, opening a project file can use one descriptor-relative lookup with [symbolic links forbidden throughout the path](https://github.com/apple-oss-distributions/xnu/blob/xnu-8792.41.9/bsd/sys/fcntl.h#L2142). The [kernel flag combination](https://github.com/apple-oss-distributions/xnu/blob/xnu-8792.41.9/bsd/vfs/vfs_vnops.c#L2876) is different from the one used for a single component. Older Macs and paths too long for one lookup use the existing component walk.
 
 Keep the MCP connection open when navigating a project. A cold read of a known file can work even if a full map would exceed the 250,000-path, 32 MiB name or current memory budget. A later project-wide request always checks the full inventory. On Linux, a watched inventory expires after 30 seconds. Partial watch coverage uses a three-second expiry. A quiet connection releases the expired inventory and can be reused. Request `refresh: true` to force a new listing.
 
@@ -121,6 +123,28 @@ aos test-plan
 The terminal locks the originals and stages every replacement before publishing. A conflict triggers a reverse pass that restores earlier files only while both versions still match. Each file switches atomically. Another process can observe a partially published set. After an interruption or incomplete rollback, inspect both the named file and the indicated `.aos-edit-*` sibling before making another change. Preserve unrelated work and compare with Git.
 
 Use a separate Git worktree when tasks need independent checkouts. `aos worktree NAME` creates a sibling checkout. `aos pr` inspects GitHub’s current PR for the local revision with the signed-in GitHub CLI.
+
+## Compare command plans against the same available resources
+
+Send alternative `plan_commands` requests together when choosing a pool size or deciding whether two builds can run at once. The example compares two independent commands with the same commands in sequence. It runs neither.
+
+```sh
+aos batch <<'JSON'
+{"calls":[
+  {"tool":"host_resources"},
+  {"tool":"plan_commands","arguments":{"steps":[
+    {"id":"rust","argv":["cargo","test","--locked"],"memory_mib":768},
+    {"id":"web","argv":["npm","test"],"memory_mib":768}
+  ]}},
+  {"tool":"plan_commands","arguments":{"parallelism":1,"steps":[
+    {"id":"rust","argv":["cargo","test","--locked"],"memory_mib":768},
+    {"id":"web","argv":["npm","test"],"memory_mib":768}
+  ]}}
+]}
+JSON
+```
+
+Read `results[].result.budget` and `waves` on successful plans. A rejected alternative keeps its own error. The local budget matches `host_resources.local` and `workspace_capabilities.local` in the same batch. The worker can have a separate limit. A new request samples again. A preview reserves nothing, and live execution checks capacity independently.
 
 ## Run independent commands and verify the result
 
