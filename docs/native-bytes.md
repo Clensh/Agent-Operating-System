@@ -61,7 +61,7 @@ For a direct Node invocation without the Agent OS launcher, request the adapter 
 node --require "$(aos ci sdk --node-preload)" --test packets.test.mts
 ```
 
-The [preload](../os/runtime/ci/preload.cjs) wraps `reduce`, `reduceRight` and the [six search methods](#find-the-first-or-last-matching-byte) on the shared typed array prototype for that Node isolate. The wrapper is observable through reflection, function identity and stack traces. Leave it off for instrumented tests, coverage, debuggers, profiles, other loaders, code testing those methods themselves or code that depends on getting a callback at every iteration. Known conflicting options, including nonempty `NODE_OPTIONS` and `NODE_V8_COVERAGE`, disable automatic loading. There is no global change to `NODE_OPTIONS` or the host runtime.
+The [preload](../os/runtime/ci/preload.cjs) wraps `reduce`, `reduceRight` and the [six search methods](#find-the-first-or-last-matching-byte) on `Uint8Array.prototype` in that Node isolate. Other typed arrays retain their inherited methods. The wrapper is observable through reflection, function identity and stack traces. Leave it off for instrumented tests, coverage, debuggers, profiles, other loaders, code testing those methods themselves or code that depends on getting a callback at every iteration. Known conflicting options, including nonempty `NODE_OPTIONS` and `NODE_V8_COVERAGE`, disable automatic loading. There is no global change to `NODE_OPTIONS` or the host runtime.
 
 A matching reduction uses an ordinary fixed-length `Uint8Array` or Node `Buffer` of 64 to 4,294,967,295 bytes. It takes a two-parameter arrow with a [recognized expression](../os/runtime/ci/byte-callback.cjs), simple parameter names and the seed below. Node can [strip TypeScript annotations](https://nodejs.org/api/typescript.html) before the adapter sees the function. Whitespace and parameter names may vary. Unrecognized functions, side effects, proxies, other seeds, shared memory and resizable buffers go to the original method. No callback is run speculatively.
 
@@ -79,7 +79,7 @@ For counts, start at zero. The expression `a + (b === 10)` also works, as do the
 
 ### Find the first or last matching byte
 
-For inputs from 1,024 to 4,294,967,295 bytes, the same opt-in covers `every`, `some`, `find`, `findLast`, `findIndex` and `findLastIndex`. Use a single-parameter arrow that compares the byte with decimal literals from 0 to 255. Use `===`, `!==`, `<`, `<=`, `>` or `>=` with the byte parameter on the left. Combine comparisons with parentheses, `&&` and `||`. The adapter computes which of the 256 byte values satisfy the expression. It recognizes a contiguous interval or its complement and uses a 32-byte membership table for other sets. It never evaluates source text.
+For inputs from 1,024 to 4,294,967,295 bytes, the same opt-in covers `every`, `some`, `find`, `findLast`, `findIndex` and `findLastIndex`. Use a single-parameter arrow that compares the byte with decimal, hexadecimal or binary integer literals from 0 to 255. Use `===`, `!==`, `<`, `<=`, `>` or `>=` with the byte parameter on the left. Combine comparisons with parentheses, `&&` and `||`. The adapter computes which of the 256 byte values satisfy the expression. It recognizes a contiguous interval or its complement and uses a 32-byte membership table for other sets. It never evaluates source text.
 
 ```ts
 const printable = packet.every((b: number) => b >= 32 && b <= 126)
@@ -91,6 +91,16 @@ const fields = packet.reduce((n, b) => n + (b === 9 || b === 10 || b === 13 ? 1 
 const identifierBytes = packet.every(b =>
     (b >= 65 && b <= 90) || (b >= 97 && b <= 122) || b === 95)
 ```
+
+Bit fields use the same path. Put the bitwise operation in parentheses, keep the byte on the left and use one literal operand with `&`, `|` or `^`. Parentheses matter because equality binds before bitwise operations. Both operands in a comparison must describe bytes.
+
+```ts
+const continuations = packet.reduce((n, b) => n + ((b & 0xC0) === 0x80 ? 1 : 0), 0)
+const reserved = packet.findIndex(b => (b & 0b10000001) !== 0)
+const letters = packet.every(b => (b | 32) >= 0x61 && (b | 32) <= 0x7A)
+```
+
+The adapter computes a truth table for the literal expression. It leaves `b => b & 2 === 2`, `b => (b & externalMask) === 2`, extra statements and function calls to JavaScript. No callback is evaluated to discover a pattern.
 
 [JavaScript results](https://tc39.es/ecma262/multipage/indexed-collections.html#sec-%typedarray%.prototype.findindex) stay the same. Index methods return a zero-based index or −1. Value methods return the byte or `undefined`. `every` can stop on the first counterexample. Captured variables, extra parameters, calls, blocks, noncanonical numbers and source longer than 384 UTF-16 code units use the original callback. The adapter keeps up to 16 recognized spellings across repeated closures. No test result or buffer is reused. The adapter can remember that a spelling needs delegation. It always passes the current closure to the original method.
 
@@ -184,6 +194,10 @@ Use `+` to combine individual values and inclusive ranges. Each matching positio
 | `last-out=9+32..126` | Locate the last byte outside tab and printable ASCII. |
 
 All four searches accept sets. As before, their results are one-based positions or zero for no match. The complement includes all 256 possible byte values outside the set.
+
+A membership table can express a bit test even when the caller uses a language without a native adapter. On inputs of at least 16 KiB, the [shared kernel](../src/command/bytes/class/field.rs) checks whether the entire table agrees with `(byte & bits) == value` or its complement. It reconstructs all 256 entries before choosing the simpler instruction sequence. A single discrepancy keeps the ordinary lookup. Grouped counts use that path only when every participating set qualifies.
+
+AVX2 and NEON searches check up to 4 KiB at the requested end using the ordinary table first. They check the remaining span for a late match only if the first part misses. The return value still counts from the beginning of the supplied view, including for reverse searches. The same specialization covers counts on the WebAssembly fallback. Other targets keep their usual search routines.
 
 For native code, pass 32 initialized bytes to `aos_classify_bytes_v1`. The flag for `b` is bit `b & 7` in byte `b >> 3`. For example, count tabs, spaces and newlines with the same mask on either endianness.
 

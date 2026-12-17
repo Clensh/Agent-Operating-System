@@ -180,7 +180,7 @@ test('fallback keeps arbitrary predicates, short circuits and exceptional calls 
     assert.equal(data.every(b => b >= cutoff), false)
     assert.equal(data.some(x => x === 256), false)
     assert.equal(data.some(match, 1, 2), true)
-    assert.equal(data.some(x => x === 0xff), false)
+    assert.equal(data.some(x => x === 0xffn), false)
     assert.equal(data.some(x => x === 250 || x === limitFromCaller()), true)
     function limitFromCaller() { return 65 }
     assert.equal(data.some(x => x === 204 || x == 65), true)

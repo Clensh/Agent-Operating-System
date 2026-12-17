@@ -320,7 +320,9 @@ def node_adapter(binary, sdk, home):
         manifest = root / ".aos/ci.json"
         manifest.parent.mkdir()
         (root / "package.json").write_text("{}")
-        shutil.copyfile(source, root / "ops.test.cjs")
+        fixtures = ("ops.test.cjs", "flags.test.cjs")
+        shutil.copyfile(source, root / fixtures[0])
+        shutil.copyfile(source.with_name("flag_cases.cjs"), root / fixtures[1])
         script = root / "loader-coverage.mts"
         script.write_text(
             'import {createRequire} from "node:module"\n'
@@ -338,7 +340,9 @@ def node_adapter(binary, sdk, home):
             'assert.equal(data.some((x: number) => x === 9 || x === 32 || x >= 128), false)\n'
             'assert.equal(data.reduce((n: number, x: number) => n + (x === 3 || x === 5 ? 1 : 0), 0), data.length)\n'
             'assert.deepEqual([...batch("count-in=3+5,last-out=9..10+15")(data)], [data.length, data.length])\n'
-            'assert.equal(stats().calls - before, 5)\n'
+            'assert.equal(data.every((b: number) => (b & 0x07) === 0b0101), true)\n'
+            'assert.equal(data.reduce((n: number, x: number) => n + ((x ^ 4) <= 1 ? 1 : 0), 0), data.length)\n'
+            'assert.equal(stats().calls - before, 7)\n'
         )
         manifest.write_text(json.dumps({"version": 1, "steps": [
             {"id": "builtin", "runner": "node", "native_bytes": True},
@@ -393,9 +397,10 @@ def node_adapter(binary, sdk, home):
         assert not run()
         foreground("--", "node", script, expected=1)
         preload = sdk / "preload.cjs"
-        subprocess.run(["node", "--no-addons", "--require", preload, root / "ops.test.cjs"],
-                       env=dict(env, AOS_BYTES_SDK=str(sdk)), cwd=root,
-                       check=True, timeout=10, stdout=subprocess.PIPE)
+        for fixture in fixtures:
+            subprocess.run(["node", "--no-addons", "--require", preload, root / fixture],
+                           env=dict(env, AOS_BYTES_SDK=str(sdk)), cwd=root,
+                           check=True, timeout=10, stdout=subprocess.PIPE)
         guard = 'const api=require(process.argv[1]);if(api.stats().enabled)process.exit(1)'
         subprocess.run(["node", "--require", preload, "-e", guard, preload],
                        env=dict(env, NODE_V8_COVERAGE=str(root / "coverage")), cwd=root,

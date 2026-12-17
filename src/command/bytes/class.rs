@@ -1,5 +1,13 @@
 //! Membership of an arbitrary set of bytes. Bit (b & 7) of byte (b >> 3)
 //! describes b, independent of host integer size, byte order or alignment.
+#[cfg(any(
+    test,
+    target_arch = "aarch64",
+    target_arch = "x86_64",
+    target_arch = "wasm32"
+))]
+#[path = "class/field.rs"]
+mod field;
 #[path = "class/group.rs"]
 pub(crate) mod group;
 #[cfg(target_arch = "wasm32")]

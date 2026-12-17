@@ -4,6 +4,28 @@ use super::{Mask, Query, find};
 use core::arch::wasm32::*;
 
 pub(super) fn run(q: Query, set: &Mask, bytes: &[u8]) -> u64 {
+    if q == Query::Count
+        && bytes.len() >= super::field::MIN_BYTES
+        && let Some([field]) = super::field::all([set])
+    {
+        let (blocks, tail) = bytes.as_chunks::<16>();
+        let bits = u8x16_splat(field.bits);
+        let value = u8x16_splat(field.value);
+        let count = blocks
+            .iter()
+            .map(|block| {
+                // SAFETY: The unaligned load covers this entire block.
+                let input = unsafe { v128_load(block.as_ptr().cast()) };
+                u8x16_bitmask(u8x16_eq(v128_and(input, bits), value)).count_ones()
+            })
+            .sum::<u32>();
+        let total = if field.inverted {
+            (bytes.len() - tail.len()) as u32 - count
+        } else {
+            count
+        };
+        return u64::from(total) + q.scalar(set, tail);
+    }
     // SAFETY: Both unaligned loads fit in the 32-byte mask.
     let (a, b) = unsafe {
         let start = set.as_ptr();

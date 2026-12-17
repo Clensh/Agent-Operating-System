@@ -10,6 +10,7 @@ const get = unbind(WeakMap.prototype.get)
 const set = unbind(WeakMap.prototype.set)
 const cache = new WeakMap()
 const maxSource = 384
+const octet = unbind(String.prototype.charCodeAt)
 const slice = unbind(String.prototype.slice)
 const startsWith = unbind(String.prototype.startsWith)
 const endsWith = unbind(String.prototype.endsWith)
@@ -85,6 +86,35 @@ function identify(s) {
     return predicate(b, slice(body, prefix.length, end), true)
 }
 
+// Bits in the table are answers for byte values 0..255. Each input bit
+// partitions it into adjacent low/high runs of length 1, 2, 4, ..., 128.
+// AND copies the low half, OR copies the high half, XOR swaps them.
+// Compose at most eight such steps when recognizing a new callback.
+function project(table, op, operand) {
+    for (let bit = 1; bit < 256; bit *= 2) {
+        if (op === '&' ? (operand & bit) !== 0 : (operand & bit) === 0) continue
+        const shift = integer(bit)
+        const low = all / ((1n << shift) + 1n)
+        const a = table & low
+        const b = table & (all ^ low)
+        if (op === '&') table = a | (a << shift)
+        else if (op === '|') table = b | (b >> shift)
+        else table = (a << shift) | (b >> shift)
+    }
+    return table
+}
+
+function comparison(op, bit) {
+    switch (op) {
+        case '===': return bit
+        case '!==': return all ^ bit
+        case '<': return bit - 1n
+        case '>=': return all ^ (bit - 1n)
+        case '<=': return 2n * bit - 1n
+        case '>': return all ^ (2n * bit - 1n)
+    }
+}
+
 // A comparison of a byte and a literal has exactly 256 possible inputs.
 // Combine their truth tables with normal JS precedence. Reject the entire
 // plan on anything outside this grammar, including a partial match.
@@ -95,31 +125,50 @@ function predicate(key, body, count) {
         i += text.length
         return true
     }
-    function atom() {
-        if (take('(')) {
-            const value = union()
-            return take(')') ? value : null
+    function literal() {
+        let radix = 10
+        if (take('0x') || take('0X')) radix = 16
+        else if (take('0b') || take('0B')) radix = 2
+        const digits = i
+        let n = 0
+        while (i < body.length) {
+            const c = octet(body, i)
+            let digit
+            if (c >= 48 && c <= 57) digit = c - 48
+            else if (c >= 65 && c <= 70) digit = c - 55
+            else if (c >= 97 && c <= 102) digit = c - 87
+            else break
+            if (digit >= radix) return null
+            n = n * radix + digit
+            if (n > 255) return null
+            i++
         }
-        if (!take(key)) return null
+        if (digits === i || (radix === 10 && i - digits > 1 && body[digits] === '0')) return null
+        return n
+    }
+    function atom() {
+        let bitwise, operand
+        if (take('(')) {
+            const start = i
+            // JS equality binds more tightly than &, | or ^. Require
+            // parentheses around the entire field before a comparison.
+            if (take(key) && (take('&') || take('|') || take('^'))) {
+                bitwise = body[i - 1]
+                operand = literal()
+                if (operand === null || !take(')')) return null
+            } else {
+                i = start
+                const value = union()
+                return take(')') ? value : null
+            }
+        } else if (!take(key)) return null
         const start = i
         if (!take('===') && !take('!==') && !take('<=') && !take('>=') && !take('<') && !take('>')) return null
         const op = slice(body, start, i)
-        const digits = i
-        let n = 0
-        while (i < body.length && body[i] >= '0' && body[i] <= '9') {
-            n = n * 10 + (body[i++] - '0')
-            if (n > 255) return null
-        }
-        if (i === digits || (i - digits > 1 && body[digits] === '0')) return null
-        const bit = 1n << integer(n)
-        switch (op) {
-            case '===': return bit
-            case '!==': return all ^ bit
-            case '<': return bit - 1n
-            case '>=': return all ^ (bit - 1n)
-            case '<=': return 2n * bit - 1n
-            case '>': return all ^ (2n * bit - 1n)
-        }
+        const n = literal()
+        if (n === null) return null
+        const flags = comparison(op, 1n << integer(n))
+        return bitwise ? project(flags, bitwise, operand) : flags
     }
     function intersection() {
         let left = atom()
