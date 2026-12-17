@@ -133,15 +133,25 @@ def check(home, binary):
             suite = {
                 "case_memory_mib": 16,
                 "cases": [
-                    {"id": "first", "argv": ["printf", "# pass 3\\n"], "report": "tap"},
+                    # The client omits sub-millisecond floors. Keep one group
+                    # above that threshold even on a fast, idle worker.
+                    {"id": "first", "argv": ["sh", "-ec", "sleep 0.01; echo '# pass 3'"], "report": "tap"},
                     {"id": "second", "argv": ["printf", "# pass 2\\n"], "report": "tap"},
                 ],
             }
             config = {"version": 1, "steps": [{"id": "tests", "suite": suite}]}
             file.write_text(json.dumps(config))
             report = run(None)
-            if not re.search(r" ms execution · 5 tests reported · slowest (first|second) \d+ ms",report):
-                raise RuntimeError("no per-suite result received")
+            timings = re.findall(
+                r"^passed +tests +\d+ ms · (\d+) ms execution · (\d+) ms scheduling floor"
+                r" · 5 tests reported · slowest (?:first|second) \d+ ms",
+                report, re.MULTILINE,
+            )
+            if len(timings) != 1:
+                raise RuntimeError("missing or duplicate suite timing, test count or slowest group")
+            execution, floor = map(int, timings[0])
+            if not 0 < floor <= execution:
+                raise RuntimeError("scheduling floor outside the measured execution interval")
             suite["fixture"] = {
                 "argv": ["sh", "-ec", 'echo ready > "$AOS_FIXTURE"'],
                 "max_mib": 1,
