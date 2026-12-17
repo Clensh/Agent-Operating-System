@@ -52,15 +52,8 @@ fn uninstrumented(args: &[impl AsRef<OsStr>]) -> bool {
             let Some(arg) = arg.as_ref().to_str() else {
                 return true;
             };
-            let option = arg.split('=').next().unwrap_or_default();
-            // Node also accepts underscores in long option names.
-            let normalized;
-            let option = if option.starts_with("--") && option.contains('_') {
-                normalized = option.replace('_', "-");
-                normalized.as_str()
-            } else {
-                option
-            };
+            let name = super::argument::node_option(arg);
+            let option = name.as_ref();
             option.starts_with("-r")
                 || option.starts_with("--inspect")
                 || matches!(

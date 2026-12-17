@@ -191,7 +191,10 @@ fn never_silently_change_instrumentation_or_the_operators_cache_policy() {
         "NODE_DISABLE_COMPILE_CACHE",
         "NODE_COMPILE_CACHE",
         "NODE_COMPILE_CACHE_READONLY",
+        "NODE_COMPILE_CACHE_PORTABLE",
         "NYC_CONFIG",
+        "VITEST_COVERAGE",
+        "NODE_INSPECT_RESUME_ON_START",
     ] {
         assert!(
             !runner(root)
@@ -209,6 +212,8 @@ fn never_silently_change_instrumentation_or_the_operators_cache_policy() {
         "--coverage.enabled=true",
         "--experimental-test-coverage",
         "--cpu-prof",
+        "--cpu_prof",
+        "--heap_prof",
         "--inspect-brk=0",
         "test:coverage",
     ] {

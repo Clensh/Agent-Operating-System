@@ -11,6 +11,7 @@ pub(super) fn check(argv: &[String], scratch: Option<u64>) -> Result<()> {
     );
     for key in [
         "NODE_V8_COVERAGE",
+        "NODE_INSPECT_RESUME_ON_START",
         "NODE_OPTIONS",
         "NODE_COMPILE_CACHE",
         "NODE_DISABLE_COMPILE_CACHE",
@@ -29,10 +30,11 @@ pub(super) fn check(argv: &[String], scratch: Option<u64>) -> Result<()> {
     ensure!(
         !argv.iter().any(|arg| {
             let v = arg.to_ascii_lowercase();
+            let option = super::argument::node_option(&v);
             v.contains("coverage")
                 || ["--inspect", "--prof", "--cpu-prof", "--heap-prof"]
                     .iter()
-                    .any(|flag| v.starts_with(flag))
+                    .any(|flag| option.starts_with(flag))
         }),
         "use node_compile_cache only on uninstrumented commands"
     );
