@@ -20,17 +20,18 @@ const SESSION: u64 = 86400;
 const CSP: &str = "default-src 'self'; connect-src 'self' ws://127.0.0.1:4710; script-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'";
 
 pub struct Auth {
-    key: Vec<u8>,
+    mac: Hmac<Sha256>,
 }
 
 impl Auth {
     pub fn new(key: Vec<u8>) -> anyhow::Result<Self> {
         anyhow::ensure!(key.len() >= 32, "console credential too short");
-        Ok(Self { key })
+        let mac = Hmac::<Sha256>::new_from_slice(&key).expect("HMAC accepts any key size");
+        Ok(Self { mac })
     }
 
     fn mac(&self, message: &str) -> Hmac<Sha256> {
-        let mut h = Hmac::<Sha256>::new_from_slice(&self.key).expect("HMAC accepts any key size");
+        let mut h = self.mac.clone();
         h.update(message.as_bytes());
         h
     }
@@ -106,6 +107,26 @@ pub async fn authenticated(State(app): State<App>, mut req: Request, next: Next)
 #[derive(Clone, Copy)]
 pub struct Expiry(pub u64);
 
+fn static_asset(path: &str) -> bool {
+    path == "/wallpaper.svg"
+        || path.starts_with("/novnc/")
+        || (!path.starts_with("/api/")
+            && path != "/health"
+            && path != "/"
+            && !path.ends_with(".html")
+            && matches!(
+                path.rsplit_once('.').map(|(_, ext)| ext),
+                Some("js" | "mjs" | "css" | "svg" | "woff2" | "png" | "ico")
+            ))
+}
+
+fn asset_etag() -> &'static HeaderValue {
+    static ETAG: std::sync::OnceLock<HeaderValue> = std::sync::OnceLock::new();
+    ETAG.get_or_init(|| {
+        HeaderValue::from_str(&format!("\"v{}\"", crate::VERSION)).expect("valid version etag")
+    })
+}
+
 pub async fn perimeter(req: Request, next: Next) -> Response {
     let headers = req.headers();
     let origin = headers.get(header::ORIGIN);
@@ -121,9 +142,26 @@ pub async fn perimeter(req: Request, next: Next) -> Response {
     {
         return Code::FORBIDDEN.into_response();
     }
+    let cacheable = (req.method() == Method::GET || req.method() == Method::HEAD)
+        && static_asset(req.uri().path());
+    let etag = asset_etag();
+    let matched_etag = cacheable
+        && headers
+            .get(header::IF_NONE_MATCH)
+            .is_some_and(|value| value == etag);
     let mut res = next.run(req).await;
+    if matched_etag && res.status() == Code::OK {
+        res = Code::NOT_MODIFIED.into_response();
+    }
+    let cache_control =
+        if cacheable && (res.status().is_success() || res.status() == Code::NOT_MODIFIED) {
+            res.headers_mut().insert(header::ETAG, etag.clone());
+            "private, no-cache"
+        } else {
+            "no-store"
+        };
     for (name, value) in [
-        ("cache-control", "no-store"),
+        ("cache-control", cache_control),
         ("content-security-policy", CSP),
         ("x-frame-options", "DENY"),
         ("x-content-type-options", "nosniff"),

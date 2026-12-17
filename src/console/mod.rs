@@ -29,6 +29,7 @@ use tower_http::services::{ServeDir, ServeFile};
 struct App {
     paths: Arc<Paths>,
     db: Arc<Mutex<Store>>,
+    reader: Arc<Mutex<Store>>,
     auth: Arc<Auth>,
     samples: Arc<watch::Receiver<feed::Reading>>,
     refresh: Arc<tokio::sync::Notify>,
@@ -48,6 +49,20 @@ impl App {
         tokio::task::spawn_blocking(move || {
             let mut store = db.lock().map_err(|_| Error::busy())?;
             f(&mut store).map_err(|_| Error::busy())
+        })
+        .await
+        .map_err(|_| Error::busy())?
+    }
+
+    async fn read_database<F, T>(&self, f: F) -> Api<T>
+    where
+        F: FnOnce(&Store) -> Result<T> + Send + 'static,
+        T: Send + 'static,
+    {
+        let db = self.reader.clone();
+        tokio::task::spawn_blocking(move || {
+            let store = db.lock().map_err(|_| Error::busy())?;
+            f(&store).map_err(|_| Error::busy())
         })
         .await
         .map_err(|_| Error::busy())?
@@ -78,8 +93,12 @@ impl IntoResponse for Error {
 
 pub fn router(paths: Paths, key: Vec<u8>, web: PathBuf) -> Result<Router> {
     let (tx, samples) = watch::channel(feed::Reading::default());
+    let db_path = paths.database();
+    let db = Store::open(&db_path)?;
+    let reader = Store::open_readonly(&db_path)?;
     let app = App {
-        db: Arc::new(Mutex::new(Store::open(&paths.database())?)),
+        db: Arc::new(Mutex::new(db)),
+        reader: Arc::new(Mutex::new(reader)),
         auth: Arc::new(Auth::new(key)?),
         paths: Arc::new(paths),
         samples: Arc::new(samples),

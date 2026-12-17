@@ -44,8 +44,9 @@ fn dispatch(tools: &mut Toolset, message: Value) -> Option<Value> {
         "server/discover" => json!({"supportedVersions":[CURRENT],"capabilities":caps()}),
         "ping" => json!({}),
         "tools/list" => {
+            static DEFINITIONS: std::sync::OnceLock<Vec<Value>> = std::sync::OnceLock::new();
             let mut list = json!({});
-            list["tools"] = Value::Array(tools::definitions());
+            list["tools"] = Value::Array(DEFINITIONS.get_or_init(tools::definitions).clone());
             list
         }
         "tools/call" => {
@@ -96,7 +97,10 @@ pub fn stdio(tools: &mut Toolset) -> Result<()> {
         io::{self, BufReader},
         os::fd::AsFd,
     };
-    let reader = BufReader::new(File::from(io::stdin().as_fd().try_clone_to_owned()?));
+    let reader = BufReader::with_capacity(
+        64 * 1024,
+        File::from(io::stdin().as_fd().try_clone_to_owned()?),
+    );
     transport(reader, io::stdout().lock(), tools, |input, tools| {
         while let Some(remaining) = tools.release_expired() {
             if !input.buffer().is_empty() {

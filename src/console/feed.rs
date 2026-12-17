@@ -18,15 +18,58 @@ use serde_json::{Value, json};
 use std::{
     convert::Infallible,
     fs,
-    time::{Duration, Instant},
+    path::Path,
+    sync::Arc,
+    time::{Duration, Instant, SystemTime},
 };
 use tokio::{net::TcpStream, sync::watch, time};
 use tokio_stream::wrappers::WatchStream;
 
-#[derive(Clone, Default)]
+#[derive(Clone)]
 pub(super) struct Reading {
     at: Option<Instant>,
-    body: String,
+    body: Arc<str>,
+}
+
+impl Default for Reading {
+    fn default() -> Self {
+        Self {
+            at: None,
+            body: Arc::from(""),
+        }
+    }
+}
+
+#[derive(Default)]
+struct CachedJson {
+    stamp: Option<(Option<SystemTime>, u64)>,
+    value: Option<Value>,
+}
+
+impl CachedJson {
+    fn read(&mut self, path: &Path) -> Option<Value> {
+        let Ok(meta) = fs::metadata(path) else {
+            self.stamp = None;
+            self.value = None;
+            return None;
+        };
+        let stamp = (meta.modified().ok(), meta.len());
+        if self.stamp == Some(stamp) {
+            return self.value.clone();
+        }
+        let parsed = fs::read(path)
+            .ok()
+            .and_then(|b| serde_json::from_slice::<Value>(&b).ok());
+        self.stamp = Some(stamp);
+        self.value = parsed.clone();
+        parsed
+    }
+}
+
+#[derive(Default)]
+struct ConfigCache {
+    providers: CachedJson,
+    machine: CachedJson,
 }
 
 type Database = std::sync::Mutex<crate::jobs::Store>;
@@ -52,7 +95,7 @@ impl Reading {
         let current = sample["jobRevision"].as_u64()?;
         (revision != Some(current)).then(|| Self {
             at: self.at,
-            body: sample.to_string(),
+            body: Arc::from(sample.to_string()),
         })
     }
 
@@ -86,20 +129,19 @@ pub(super) async fn history(State(app): State<App>) -> Api {
     Ok(axum::Json(json!(*rows)))
 }
 
-fn sample(paths: &Paths, m: crate::system::Metrics) -> Value {
-    let load = |name: &str| {
-        fs::read(paths.config.join(name))
-            .ok()
-            .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
-    };
-    let versions = load("providers.json").unwrap_or(Value::Null);
+fn sample(paths: &Paths, m: crate::system::Metrics, config: &mut ConfigCache) -> Value {
+    let versions = config
+        .providers
+        .read(&paths.config.join("providers.json"))
+        .unwrap_or(Value::Null);
     let runtime = &paths.run;
     let desktop = paths.desktop_state();
     let mode = paths.mode();
     json!({
         "version":VERSION,"at":now(),"metrics":m,"restriction":m.restriction(),"ciRestriction":m.ci_restriction(),
         "roles":mode,"desktop":desktop,"worker":mode.ci && runtime.join("wakeup.sock").exists(),
-        "drain":paths.draining(),"update":paths.update_status().ok(),"machine":load("machine.json"),
+        "drain":paths.draining(),"update":paths.update_status().ok(),
+        "machine":config.machine.read(&paths.config.join("machine.json")),
         "activity":mode.agents.then(||t3::activity(&paths.home).ok()).flatten(),
         "versions":{"t3":versions["t3"]["version"],"codex":versions["codex"]["version"],"claude":versions["claude"]["version"]},
     })
@@ -110,12 +152,13 @@ fn sample(paths: &Paths, m: crate::system::Metrics) -> Value {
 pub(super) fn start(app: &App, tx: watch::Sender<Reading>) {
     let paths = app.paths.clone();
     let history = app.history.clone();
-    let database = app.db.clone();
+    let database = app.reader.clone();
     let refresh = app.refresh.clone();
     let workspaces = app.workspaces.clone();
     tokio::spawn(async move {
         let mut sampler = Sampler::default();
         let mut workloads = Workloads::default();
+        let mut config = ConfigCache::default();
         let mut tick = time::interval(Duration::from_secs(1));
         tick.set_missed_tick_behavior(time::MissedTickBehavior::Skip);
         let mut jobs = crate::jobs::change::Feed::default();
@@ -164,7 +207,7 @@ pub(super) fn start(app: &App, tx: watch::Sender<Reading>) {
             let rows = history.clone();
             let db = database.clone();
             let cache = workspaces.clone();
-            let Ok((s, w, mut data)) = tokio::task::spawn_blocking(move || {
+            let Ok((s, w, c, mut data)) = tokio::task::spawn_blocking(move || {
                 drop(retired);
                 cache.release_expired();
                 let m = if idle {
@@ -190,7 +233,7 @@ pub(super) fn start(app: &App, tx: watch::Sender<Reading>) {
                 let sample = if idle {
                     Value::Null
                 } else {
-                    let mut sample = sample(&paths, m);
+                    let mut sample = sample(&paths, m, &mut config);
                     sample["services"] = json!(workloads.sample(m.cores));
                     sample["buildSlots"] = json!(if sample["roles"]["ci"] == true {
                         slots(&m)
@@ -200,7 +243,7 @@ pub(super) fn start(app: &App, tx: watch::Sender<Reading>) {
                     job_snapshot(&mut sample, &paths, &db);
                     sample
                 };
-                (sampler, workloads, sample)
+                (sampler, workloads, config, sample)
             })
             .await
             else {
@@ -208,6 +251,7 @@ pub(super) fn start(app: &App, tx: watch::Sender<Reading>) {
             };
             sampler = s;
             workloads = w;
+            config = c;
             if idle {
                 continue;
             }
@@ -229,7 +273,7 @@ pub(super) fn start(app: &App, tx: watch::Sender<Reading>) {
             if tx
                 .send(Reading {
                     at: Some(Instant::now()),
-                    body: data.to_string(),
+                    body: Arc::from(data.to_string()),
                 })
                 .is_err()
             {
@@ -245,7 +289,7 @@ pub(super) async fn status(State(app): State<App>) -> Api<impl axum::response::I
         .await
         .map_err(|_| Error::busy())?
         .map_err(|_| Error::busy())?;
-    let data = rx.borrow().body.clone();
+    let data = rx.borrow().body.to_string();
     Ok(([(header::CONTENT_TYPE, "application/json")], data))
 }
 
@@ -255,7 +299,7 @@ pub(super) async fn events(
 ) -> Sse<impl Stream<Item = Result<Event, Infallible>>> {
     let stream = WatchStream::from_changes(subscribe(&app))
         .take_while(move |_| ready(now() < exp.0))
-        .map(|s| Ok(Event::default().data(s.body)));
+        .map(|s| Ok(Event::default().data(&*s.body)));
     Sse::new(stream).keep_alive(KeepAlive::default())
 }
 
@@ -280,7 +324,7 @@ mod tests {
         let when = Some(Instant::now());
         let last = Reading {
             at: when,
-            body: before.to_string(),
+            body: Arc::from(before.to_string()),
         };
         let refreshed = last.with_jobs(&paths, &db).unwrap();
         let value: Value = serde_json::from_str(&refreshed.body).unwrap();

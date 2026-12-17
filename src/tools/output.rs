@@ -45,11 +45,27 @@ impl Destination for String {
     }
 }
 
+pub(super) fn encoded_len(data: &impl Serialize) -> Result<usize> {
+    struct ByteCounter(usize);
+    impl std::io::Write for ByteCounter {
+        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+            self.0 += buf.len();
+            Ok(buf.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    let mut counter = ByteCounter(0);
+    serde_json::to_writer(&mut counter, data)?;
+    Ok(counter.0)
+}
+
 impl Destination for Value {
     type Item = Value;
     fn measure(data: impl Serialize) -> Result<(Self::Item, usize)> {
         let item = serde_json::to_value(data)?;
-        let bytes = serde_json::to_vec(&item)?.len();
+        let bytes = encoded_len(&item)?;
         Ok((item, bytes))
     }
 }

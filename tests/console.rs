@@ -365,3 +365,33 @@ async fn authenticated_status_wakes_an_idle_feed_and_events_reuse_the_fresh_samp
     let (_, history) = call(&app, "GET", "/api/history", key, origin, json!({})).await;
     assert!(!history.as_array().unwrap().is_empty());
 }
+
+#[tokio::test]
+async fn static_assets_revalidate_with_etag_while_api_stays_no_store() {
+    let temp = tempfile::tempdir().unwrap();
+    std::fs::write(temp.path().join("app.js"), b"export const ok = true;\n").unwrap();
+    let (app, _) = fixture(temp.path());
+    let get = |uri: &str, etag: Option<&str>| {
+        let mut builder = Request::builder()
+            .method("GET")
+            .uri(uri)
+            .header("Host", "127.0.0.1:4710");
+        if let Some(tag) = etag {
+            builder = builder.header("If-None-Match", tag);
+        }
+        app.clone().oneshot(builder.body(Body::empty()).unwrap())
+    };
+    let first = get("/app.js", None).await.unwrap();
+    assert_eq!(first.status(), StatusCode::OK);
+    assert_eq!(first.headers()["cache-control"], "private, no-cache");
+    let tag = first.headers()["etag"].to_str().unwrap().to_owned();
+    let cached = get("/app.js", Some(&tag)).await.unwrap();
+    assert_eq!(cached.status(), StatusCode::NOT_MODIFIED);
+    assert_eq!(cached.headers()["cache-control"], "private, no-cache");
+    let missing = get("/missing.js", Some(&tag)).await.unwrap();
+    assert_eq!(missing.status(), StatusCode::NOT_FOUND);
+    assert_eq!(missing.headers()["cache-control"], "no-store");
+    let health = get("/health", Some(&tag)).await.unwrap();
+    assert_eq!(health.status(), StatusCode::OK);
+    assert_eq!(health.headers()["cache-control"], "no-store");
+}
