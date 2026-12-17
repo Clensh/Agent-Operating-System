@@ -9,7 +9,7 @@ use sha2::{Digest, Sha256};
 use std::{
     env,
     fs::{self, File, OpenOptions, TryLockError},
-    io::{Read, Write},
+    io::{ErrorKind, Read, Seek, SeekFrom, Write},
     os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt},
     path::{Path, PathBuf},
     time::{Duration, Instant, SystemTime},
@@ -235,7 +235,11 @@ impl Artifact {
             "artifact must be one regular file of 1 byte to 64 MiB"
         );
         let executable = meta.mode() & 0o111 != 0;
-        let mut dest = File::create_new(to)?;
+        let mut dest = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create_new(true)
+            .open(to)?;
         let cloned = reflink(&from, &dest);
         let mut digest = Sha256::new();
         digest.update([executable as u8]);
@@ -243,13 +247,15 @@ impl Artifact {
         let bytes = if cloned {
             let bytes = dest.metadata()?.len();
             ensure!(bytes == meta.len(), "artifact changed while copying");
-            let mut verify = File::open(to)?;
+            dest.seek(SeekFrom::Start(0))?;
             let mut hashed = 0u64;
             loop {
-                let n = verify.read(&mut buf)?;
-                if n == 0 {
-                    break;
-                }
+                let n = match dest.read(&mut buf) {
+                    Ok(0) => break,
+                    Ok(n) => n,
+                    Err(err) if err.kind() == ErrorKind::Interrupted => continue,
+                    Err(err) => return Err(err.into()),
+                };
                 hashed += n as u64;
                 ensure!(hashed <= bytes, "artifact changed while copying");
                 digest.update(&buf[..n]);
@@ -259,10 +265,12 @@ impl Artifact {
         } else {
             let mut written = 0u64;
             loop {
-                let n = from.read(&mut buf)?;
-                if n == 0 {
-                    break;
-                }
+                let n = match from.read(&mut buf) {
+                    Ok(0) => break,
+                    Ok(n) => n,
+                    Err(err) if err.kind() == ErrorKind::Interrupted => continue,
+                    Err(err) => return Err(err.into()),
+                };
                 written += n as u64;
                 ensure!(written <= meta.len(), "artifact changed while copying");
                 digest.update(&buf[..n]);

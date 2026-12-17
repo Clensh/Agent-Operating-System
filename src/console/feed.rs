@@ -18,9 +18,10 @@ use serde_json::{Value, json};
 use std::{
     convert::Infallible,
     fs,
+    os::unix::fs::MetadataExt,
     path::Path,
     sync::Arc,
-    time::{Duration, Instant, SystemTime},
+    time::{Duration, Instant},
 };
 use tokio::{net::TcpStream, sync::watch, time};
 use tokio_stream::wrappers::WatchStream;
@@ -40,9 +41,11 @@ impl Default for Reading {
     }
 }
 
+type FileStamp = (u64, u64, u64, i64, i64, i64, i64);
+
 #[derive(Default)]
 struct CachedJson {
-    stamp: Option<(Option<SystemTime>, u64)>,
+    stamp: Option<FileStamp>,
     value: Option<Value>,
 }
 
@@ -53,15 +56,29 @@ impl CachedJson {
             self.value = None;
             return None;
         };
-        let stamp = (meta.modified().ok(), meta.len());
+        let stamp = (
+            meta.dev(),
+            meta.ino(),
+            meta.len(),
+            meta.mtime(),
+            meta.mtime_nsec(),
+            meta.ctime(),
+            meta.ctime_nsec(),
+        );
         if self.stamp == Some(stamp) {
             return self.value.clone();
         }
         let parsed = fs::read(path)
             .ok()
             .and_then(|b| serde_json::from_slice::<Value>(&b).ok());
-        self.stamp = Some(stamp);
-        self.value = parsed.clone();
+        // Never cache a transient read/parse failure; retry on the next sample.
+        if parsed.is_some() {
+            self.stamp = Some(stamp);
+            self.value = parsed.clone();
+        } else {
+            self.stamp = None;
+            self.value = None;
+        }
         parsed
     }
 }

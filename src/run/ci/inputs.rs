@@ -79,15 +79,20 @@ fn compiler(name: &str, path: &OsString) -> Result<Compiler> {
     let mut sha = Sha256::new();
     let mut file = File::open(&exe)?;
     let mut buf = vec![0u8; 128 * 1024];
+    let mut hashed = 0u64;
     loop {
-        let n = file.read(&mut buf)?;
-        if n == 0 {
-            break;
-        }
+        let n = match file.read(&mut buf) {
+            Ok(0) => break,
+            Ok(n) => n,
+            Err(err) if err.kind() == io::ErrorKind::Interrupted => continue,
+            Err(err) => return Err(err.into()),
+        };
+        hashed += n as u64;
+        ensure!(hashed <= id.2, "compiler changed during fingerprinting");
         sha.update(&buf[..n]);
     }
     ensure!(
-        identity(&exe)? == id,
+        hashed == id.2 && identity(&exe)? == id,
         "compiler changed during fingerprinting"
     );
     let digest: [u8; 32] = sha.finalize().into();
