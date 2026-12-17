@@ -1,6 +1,8 @@
 //! An exact subtree can be consumed in one byte comparison. Otherwise
 //! punctuation and primitive tokens follow the validated reference. Object
 //! members are the only tokens that can move relative to one another.
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
+mod layout;
 mod runs;
 use super::super::bytes;
 use super::{Cursor, Item, Plan};
@@ -77,8 +79,12 @@ impl Plan {
         deadline: Instant,
     ) -> Result<(), usize> {
         let item = self.items[root];
-        if actual.len() < PREFIX_MIN && &self.text[item.begin as usize..item.end as usize] == actual
-        {
+        let original = &self.text[item.begin as usize..item.end as usize];
+        if actual.len() < PREFIX_MIN && original == actual {
+            return Ok(());
+        }
+        #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
+        if layout::same(original, actual, deadline) {
             return Ok(());
         }
         let mut check = Cursor {

@@ -98,3 +98,28 @@ fn nested_block_indexes_share_space_with_escaped_names() {
     assert!(!run(&p, &actual.replacen(r#""w":"#, r#""\u0009":"#, 1)));
     assert!(run(&p, &actual));
 }
+
+#[test]
+fn formatted_sequence_checks_reordered_fields_and_reports_actual_offsets() {
+    // The target follows another document and ends before the outer bracket.
+    let rows = r#"{"note":"a, b","n":-11.50},"#.repeat(120);
+    let doc = format!(r#"[{rows}{{"tail":-92.00,"key":true}}]"#);
+    let plan = load(&format!(r#"[{{"n":0}},{doc}]"#));
+    let root = plan.sequence(2).unwrap().nth(1).unwrap() as usize;
+    let check = |bytes: &str| plan.compare_at(root, bytes.as_bytes(), super::limit());
+    let pretty = doc.replace("\":", "\" : ").replace("},", "},\r\n   ");
+    let position = pretty.find("-92.00").unwrap();
+    assert_eq!(check(&pretty), Ok(()));
+    assert_eq!(check(&pretty.replace("-92.00", "-92.0")), Err(position));
+    assert_eq!(check(&pretty.replace("-92.00", "-9 2.00")), Err(position));
+    let other = pretty.replace(
+        r#""tail" : -92.00,"key" : true"#,
+        r#""\u006Bey":true,"tail":-92.00"#,
+    );
+    assert_ne!(other, pretty);
+    assert_eq!(check(&other), Ok(()));
+    assert!(check(&other.replace("\"tail\"", r#""key""#)).is_err());
+    assert!(check(&pretty.replace("a, b", "a,b")).is_err());
+    let end = pretty.len();
+    assert_eq!(check(&(pretty + " true")), Err(end + 1));
+}

@@ -25,6 +25,10 @@ Agent OS validates UTF-8, JSON syntax, duplicate names and limits while building
 
 For large arrays, a verified common byte prefix can cover many complete values. The matcher jumps to the last complete value, verifies the next delimiter and checks the changed section normally. A longer number, an extra comma, a duplicate escaped name or a truncated last value must still fail. Nested arrays use four bytes per block of 64 children in the existing index budget. Flat arrays need no extra offsets. These paths are shared by `expect_json`, the framed command and the language bindings.
 
+For a large, densely reformatted document, the checker can compare 64 bytes at a time. It keeps spaces inside strings and requires a separator next to each run of whitespace between tokens. For example, `[1, 2]` matches `[1,2]`. The invalid input `[1 2]` still fails against `[12]`. When both documents use formatting, the checker keeps a small window of significant bytes. It never writes a second copy of the complete document.
+
+This path is automatic on supported x86-64 and ARM64 CPUs. If it cannot prove equality, the ordinary matcher checks the original input. That preserves key reordering, equivalent string escapes and the byte position on failure. No compiler flags, environment changes or additional services are required.
+
 ## Measure your own export
 
 Choose two verified Linux bundles with different JSON libraries. This driver runs each bundle’s `aos` command and imports its Python binding, so both bundles must be trusted. Give it a reference and an actual result that should match. Each file can be up to 16 MiB.
