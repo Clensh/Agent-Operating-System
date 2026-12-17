@@ -46,6 +46,20 @@ JSON
 
 The same JSON works with the MCP `batch` tool. Group up to 16 independent reads. Identical calls reuse their result. A batch that only requests known files checks the literal paths together. Compatible `search_code`, `find_symbols` and `find_references` requests share disk reads. The result includes `scans_saved`. Each query keeps its own limit and cursor. Check each result in input order for errors and continuation tokens. Files can change between reads. For multiple identifiers, prefer `aos trace first,second` to scan the text once.
 
+When changing two modules together, ask which files import them and which checks cover the worktree in the same request. This example works from the root of the Agent OS repository.
+
+```sh
+aos batch <<'JSON'
+{"calls":[
+  {"tool":"change_impact","arguments":{"path":"src/project/mod.rs","depth":1}},
+  {"tool":"change_impact","arguments":{"path":"src/tools.rs","depth":3}},
+  {"tool":"verification_plan","arguments":{"limit":5}}
+]}
+JSON
+```
+
+The two impact queries share a single import graph. If Git-visible changes require a graph for the plan, the batch also reuses it and reports two `scans_saved` instead of one. A clean checkout needs no plan scan. Use the same `directory` in multiple impact queries to narrow a large tree. Only queries at the root share the plan's graph. Each query keeps its own depth, limit and optional `expected_sha256`. A stale target fails independently. Check the reported gaps and truncation before choosing tests. Graphs expire when the batch ends.
+
 Keep the MCP connection open when navigating a project. A cold read of a known file can work even if a full map would exceed the 250,000-path, 32 MiB name or current memory budget. A later project-wide request always checks the full inventory. On Linux, a watched inventory expires after 30 seconds. Partial watch coverage uses a three-second expiry. A quiet connection releases the expired inventory and can be reused. Request `refresh: true` to force a new listing.
 
 Use `aos lines PATH 1-3,9,20-24 [SHA256]` for up to 16 ranges and 80 distinct lines from one version. A range has a one-based inclusive start and end. Check `truncated_lines` for lines longer than 400 characters.

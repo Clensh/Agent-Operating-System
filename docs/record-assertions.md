@@ -17,6 +17,12 @@ Supply 1–1,048,576 records of up to 65,536 bytes each before the terminator. P
 
 A mismatch points to the first byte of the unexpected, excess, too long or unfinished record in the actual data, counting from 1. If all supplied records matched but some were missing, the position is one past the end. Diagnostics never need to print the path itself.
 
+### When only a few records move
+
+For a prepared buffer, the library can prove that complete blocks have traded places or compare up to 32 displaced records per side. It checks all unchanged bytes and compares the displaced records exactly. Reversed sequences and long runs of the same record also have dedicated comparisons. If a shortcut cannot prove a match, the ordinary counter still checks the collection and locates the first failure. Keep the index across assertions to avoid rebuilding it. No result or record allowance carries over.
+
+For a child process, the worker can retain a small output with interleaved duplicates when the bytes, counters and buffers fit the same 5 MiB allowance. It samples the prefix to decide whether to stream instead. An overflow still drains the pipe, counts all bytes and fails the check. The input format, exit status check and deadline stay the same.
+
 ## Use a pipe
 
 Run `aos ci assert-records COUNT MAX_MIB [--nul]` once for 1–1,048,576 assertions. Send a reference frame followed by exactly `COUNT` actual frames, then close stdin. Prefix each frame with its byte length as a four-byte unsigned big-endian integer. Send raw bytes immediately after the prefix.
