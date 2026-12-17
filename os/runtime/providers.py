@@ -84,8 +84,14 @@ def prepare(
         if required and shutil.disk_usage(tools).free < required + 3 * 1024**3:
             raise OSError("insufficient free disk reserve for tool staging")
     # Bound simultaneous decompression and disk reads on two-core machines.
+    # Start the largest tool trees first (LPT) so Swift does not strand one worker.
+    ordered = sorted(
+        specs.items(),
+        key=lambda item: item[1].get("staging_bytes", 0),
+        reverse=True,
+    )
     with concurrent.futures.ThreadPoolExecutor(2) as pool:
-        tasks = {n: pool.submit(stage, n, spec, tools, cache, offline) for n, spec in specs.items()}
+        tasks = {n: pool.submit(stage, n, spec, tools, cache, offline) for n, spec in ordered}
         return {name: job.result() for name, job in tasks.items()}
 
 

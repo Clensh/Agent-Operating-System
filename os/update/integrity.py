@@ -57,6 +57,7 @@ def fingerprint(root: Path, *, internal_links: bool = False) -> str:
     encode = json.JSONEncoder(separators=(",", ":")).encode
     # Allocate one window per verification, not one per header or source file.
     window = memoryview(bytearray(256 * 1024))
+    resolved_root = root.resolve() if internal_links else None
 
     def visit(path: str, relative: str, info: os.stat_result) -> None:
         mode = info.st_mode
@@ -65,7 +66,7 @@ def fingerprint(root: Path, *, internal_links: bool = False) -> str:
         if internal_links and relative and stat.S_ISLNK(mode):
             link = Path(path)
             target = link.readlink()
-            if target.is_absolute() or not link.resolve(strict=True).is_relative_to(root.resolve()):
+            if target.is_absolute() or not link.resolve(strict=True).is_relative_to(resolved_root):
                 raise ValueError("external tool link")
             digest.update(encode([relative, "link", str(target)]).encode())
             return

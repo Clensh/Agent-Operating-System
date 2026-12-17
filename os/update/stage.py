@@ -53,8 +53,10 @@ def equal_files(
 ) -> bool:
     """Compare release contents for service selection, after signature checks."""
     try:
-        mode = a.lstat().st_mode
-        if mode != b.lstat().st_mode:
+        a_stat = a.lstat()
+        b_stat = b.lstat()
+        mode = a_stat.st_mode
+        if mode != b_stat.st_mode:
             return False
     except FileNotFoundError:
         return False
@@ -63,6 +65,8 @@ def equal_files(
         # the contents of an existing 0644 file can change without a restart.
         if a == guidance and stat.S_IMODE(mode) == 0o644:
             return True
+        if a_stat.st_size != b_stat.st_size:
+            return False
         return a.read_bytes() == b.read_bytes()
     if not stat.S_ISDIR(mode):
         return False
