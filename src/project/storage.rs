@@ -2,11 +2,11 @@
 //! names or open file contents. A measurement is not a deletion policy.
 use super::{Index, files};
 use anyhow::{Result, ensure};
+use foldhash::{HashSet, HashSetExt};
 use rustix::fs::{self, AtFlags, Dir, FileType, Mode, OFlags};
 use serde::Serialize;
 use serde_json::{Value, json};
 use std::{
-    collections::HashSet,
     ffi::CStr,
     fs::File,
     time::{Duration, Instant},
@@ -27,6 +27,22 @@ pub(crate) const AREAS: &[&str] = &[
     "coverage",
     "__pycache__",
     ".git",
+];
+const AREA_CSTRS: &[(&str, &CStr)] = &[
+    ("target", c"target"),
+    ("node_modules", c"node_modules"),
+    (".venv", c".venv"),
+    ("build", c"build"),
+    ("dist", c"dist"),
+    (".build", c".build"),
+    (".cache", c".cache"),
+    (".gradle", c".gradle"),
+    (".next", c".next"),
+    (".zig-cache", c".zig-cache"),
+    ("zig-out", c"zig-out"),
+    ("coverage", c"coverage"),
+    ("__pycache__", c"__pycache__"),
+    (".git", c".git"),
 ];
 const MAX_DEPTH: usize = 24;
 const MAX_ENTRIES: usize = 32_768;
@@ -81,11 +97,31 @@ impl Budget {
             if matches!(name.to_bytes(), b"." | b"..") {
                 continue;
             }
-            if self.entries == MAX_ENTRIES || Instant::now() >= self.until {
+            if self.entries == MAX_ENTRIES
+                || (self.entries & 63 == 0 && Instant::now() >= self.until)
+            {
                 usage.incomplete = true;
                 break;
             }
             self.entries += 1;
+            match item.file_type() {
+                FileType::Directory => {
+                    if depth == MAX_DEPTH
+                        || open_dir(&dir, name, self.device)
+                            .and_then(|d| self.walk(d, depth + 1, usage))
+                            .is_err()
+                    {
+                        usage.incomplete = true;
+                        usage.skipped += 1;
+                    }
+                    continue;
+                }
+                FileType::RegularFile | FileType::Unknown => {}
+                _ => {
+                    usage.skipped += 1;
+                    continue;
+                }
+            }
             let info = match fs::statat(&dir, name, AtFlags::SYMLINK_NOFOLLOW) {
                 Ok(stat) if stat.st_dev == self.device => stat,
                 _ => {
@@ -142,13 +178,15 @@ impl Index {
             until: Instant::now() + Duration::from_millis(250),
         };
         let mut usage = vec![];
-        for &name in AREAS.iter().filter(|&&name| area.is_none_or(|a| name == a)) {
+        for &(name, fixed) in AREA_CSTRS
+            .iter()
+            .filter(|&&(name, _)| area.is_none_or(|a| name == a))
+        {
             let mut row = Usage {
                 area: name,
                 ..Usage::default()
             };
-            let fixed = std::ffi::CString::new(name)?;
-            match open_dir(&parent, &fixed, budget.device) {
+            match open_dir(&parent, fixed, budget.device) {
                 Ok(dir) => {
                     if budget.walk(dir, 1, &mut row).is_err() {
                         row.incomplete = true;

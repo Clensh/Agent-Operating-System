@@ -3,15 +3,18 @@
 use super::{Index, Language, NOTE, extract, files};
 use crate::project::context;
 use anyhow::{Result, ensure};
+use foldhash::{HashMap, HashMapExt, HashSet, HashSetExt};
 use serde_json::{Value, json};
 use std::{
-    collections::{HashMap, HashSet, VecDeque},
+    collections::VecDeque,
+    thread,
     time::{Duration, Instant},
 };
 
 const MAX_FILES: usize = 4096;
 const MAX_EDGES: usize = 16_384;
 const MAX_BYTES: usize = 16 * 1024 * 1024;
+const BATCH: usize = 64;
 
 pub(in crate::project) struct Graph<'a> {
     reverse: HashMap<&'a str, Vec<(&'a str, usize)>>,
@@ -30,6 +33,44 @@ pub(in crate::project) struct Importer<'a> {
     pub test_candidate: bool,
 }
 
+enum Parsed<'a> {
+    Skipped(usize),
+    Ok {
+        candidate: &'a str,
+        bytes: usize,
+        found: Vec<(&'a str, usize)>,
+        unresolved: usize,
+        truncated: bool,
+    },
+}
+
+fn parse_chunk<'a>(index: &'a Index, chunk: &[(&'a str, Language)]) -> Vec<Parsed<'a>> {
+    let mut out = Vec::with_capacity(chunk.len());
+    let mut buf = Vec::new();
+    for &(candidate, lang) in chunk {
+        let body = files::read_into(&index.root, candidate, &mut buf)
+            .and_then(|_| Ok(std::str::from_utf8(&buf)?));
+        let len = buf.len();
+        let Ok(body) = body else {
+            out.push(Parsed::Skipped(len));
+            continue;
+        };
+        let links = extract(index, candidate, body, lang);
+        out.push(Parsed::Ok {
+            candidate,
+            bytes: len,
+            found: links
+                .found
+                .into_iter()
+                .map(|link| (link.path, link.line))
+                .collect(),
+            unresolved: links.unresolved,
+            truncated: links.truncated,
+        });
+    }
+    out
+}
+
 impl<'a> Graph<'a> {
     pub fn load(index: &'a Index, directory: &str) -> Result<Self> {
         let start = Instant::now();
@@ -37,11 +78,17 @@ impl<'a> Graph<'a> {
         let mut reverse = HashMap::<&str, Vec<(&str, usize)>>::new();
         let (mut files_read, mut bytes, mut skipped, mut unresolved, mut edges) = (0, 0, 0, 0, 0);
         let mut partial = false;
-        let mut buf = Vec::new();
-        for candidate in paths {
-            let Some(lang) = Language::from_path(candidate) else {
-                continue;
-            };
+        let candidates: Vec<(&'a str, Language)> = paths
+            .iter()
+            .filter_map(|p| Language::from_path(p).map(|lang| (p.as_str(), lang)))
+            .collect();
+        let workers = if candidates.len() >= BATCH {
+            crate::system::Budget::local().read_parallelism.max(1)
+        } else {
+            1
+        };
+        let mut offset = 0;
+        'batches: while offset < candidates.len() {
             if files_read >= MAX_FILES
                 || edges >= MAX_EDGES
                 || bytes >= MAX_BYTES
@@ -50,27 +97,61 @@ impl<'a> Graph<'a> {
                 partial = true;
                 break;
             }
-            files_read += 1;
-            let body = files::read_into(&index.root, candidate, &mut buf)
-                .and_then(|_| Ok(std::str::from_utf8(&buf)?));
-            bytes += buf.len();
-            let Ok(body) = body else {
-                skipped += 1;
-                continue;
+            let remaining = (MAX_FILES - files_read).min(candidates.len() - offset);
+            let span = remaining.min(BATCH * workers);
+            let slice = &candidates[offset..offset + span];
+            offset += span;
+            let results: Vec<Parsed<'a>> = if workers == 1 || slice.len() < 16 {
+                parse_chunk(index, slice)
+            } else {
+                let chunk_size = slice.len().div_ceil(workers);
+                thread::scope(|scope| {
+                    let handles: Vec<_> = slice
+                        .chunks(chunk_size)
+                        .map(|chunk| scope.spawn(move || parse_chunk(index, chunk)))
+                        .collect();
+                    let mut merged = Vec::with_capacity(slice.len());
+                    for handle in handles {
+                        merged.extend(handle.join().unwrap_or_default());
+                    }
+                    merged
+                })
             };
-            let links = extract(index, candidate, body, lang);
-            partial |= links.truncated;
-            unresolved += links.unresolved;
-            for link in links.found {
-                if edges == MAX_EDGES {
+            for (idx, item) in results.into_iter().enumerate() {
+                if files_read >= MAX_FILES
+                    || edges >= MAX_EDGES
+                    || bytes >= MAX_BYTES
+                    || (idx & 31 == 0 && start.elapsed() > Duration::from_millis(350))
+                {
                     partial = true;
-                    break;
+                    break 'batches;
                 }
-                reverse
-                    .entry(link.path)
-                    .or_default()
-                    .push((candidate, link.line));
-                edges += 1;
+                files_read += 1;
+                match item {
+                    Parsed::Skipped(len) => {
+                        bytes += len;
+                        skipped += 1;
+                    }
+                    Parsed::Ok {
+                        candidate,
+                        bytes: len,
+                        found,
+                        unresolved: missing,
+                        truncated,
+                    } => {
+                        bytes += len;
+                        partial |= truncated;
+                        unresolved += missing;
+                        for (target, line) in found {
+                            if edges == MAX_EDGES {
+                                partial = true;
+                                break;
+                            }
+                            reverse.entry(target).or_default().push((candidate, line));
+                            edges += 1;
+                        }
+                    }
+                }
             }
         }
 

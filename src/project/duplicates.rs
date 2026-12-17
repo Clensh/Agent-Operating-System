@@ -44,9 +44,10 @@ impl Index {
             (16..=16384).contains(&bytes),
             "select 16 bytes to 16 KiB of text"
         );
-        let anchor = lines
+        let (anchor_offset, anchor) = lines
             .iter()
-            .max_by_key(|s| s.len())
+            .enumerate()
+            .max_by_key(|(_, s)| s.len())
             .expect("validated selection");
         let prefilter = memchr::memmem::Finder::new(anchor.as_bytes());
         let query = format!("{path}\0{hash}\0{start}\0{end}");
@@ -58,9 +59,28 @@ impl Index {
                 cursor: cursor.as_deref(),
             }],
             |_, source, skip, page| {
-                prefilter.find(source.body.as_bytes())?;
+                let raw = source.body.as_bytes();
+                let start_byte = if skip == 0 {
+                    0
+                } else {
+                    memchr::memchr_iter(b'\n', raw)
+                        .nth(skip - 1)
+                        .map_or(raw.len(), |i| i + 1)
+                };
+                let hit = prefilter.find(&raw[start_byte..])?;
+                let hit_line =
+                    skip + memchr::memchr_iter(b'\n', &raw[start_byte..start_byte + hit]).count();
+                let begin_line = hit_line.saturating_sub(anchor_offset).max(skip);
+                let begin_byte = if begin_line == skip {
+                    start_byte
+                } else {
+                    memchr::memchr_iter(b'\n', &raw[start_byte..])
+                        .nth(begin_line - skip - 1)
+                        .map_or(raw.len(), |i| start_byte + i + 1)
+                };
                 let mut window = VecDeque::with_capacity(length);
-                for (i, line) in source.body.lines().enumerate().skip(skip) {
+                for (offset, line) in source.body[begin_byte..].lines().enumerate() {
+                    let i = begin_line + offset;
                     if window.len() == length {
                         window.pop_front();
                     }

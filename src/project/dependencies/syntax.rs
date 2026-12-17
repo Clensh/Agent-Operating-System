@@ -68,9 +68,11 @@ impl Language {
                         return;
                     }
                 }
-                for prefix in ["require(", "import("] {
-                    for spec in line.split(prefix).skip(1).take(16) {
-                        emit(Form::Js, literal(spec));
+                if memchr::memchr(b'(', line.as_bytes()).is_some() {
+                    for prefix in ["require(", "import("] {
+                        for spec in line.split(prefix).skip(1).take(16) {
+                            emit(Form::Js, literal(spec));
+                        }
                     }
                 }
             }
@@ -150,8 +152,10 @@ impl Language {
                 }
             }
             Self::Zig => {
-                for rest in line.split("@import(").skip(1).take(16) {
-                    emit(Form::Direct, literal(rest));
+                if memchr::memchr(b'@', line.as_bytes()).is_some() {
+                    for rest in line.split("@import(").skip(1).take(16) {
+                        emit(Form::Direct, literal(rest));
+                    }
                 }
             }
             Self::Ruby => {

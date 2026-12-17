@@ -41,10 +41,7 @@ struct Links<'a> {
 }
 
 fn extract<'a>(index: &'a Index, path: &'a str, body: &str, lang: Language) -> Links<'a> {
-    let resolver = Resolver {
-        index,
-        source: path,
-    };
+    let resolver = Resolver::new(index, path);
     let mut links = Links::default();
     let mut attempts = 0;
     for (n, line) in body.lines().enumerate() {

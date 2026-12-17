@@ -1,5 +1,8 @@
 use super::{Form, Index};
-use std::path::{Component, Path, PathBuf};
+use std::{
+    cell::RefCell,
+    path::{Component, Path, PathBuf},
+};
 
 fn normalized(parent: &str, spec: &str) -> Option<String> {
     if spec.is_empty() || spec.len() > 512 || spec.contains(['\\', ':', '\0']) {
@@ -20,23 +23,48 @@ fn normalized(parent: &str, spec: &str) -> Option<String> {
 pub(super) struct Resolver<'a> {
     pub index: &'a Index,
     pub source: &'a str,
+    scratch: RefCell<String>,
 }
 
 impl<'a> Resolver<'a> {
-    fn lookup(&self, path: &str) -> Option<&'a str> {
-        let i = self
-            .index
-            .paths
-            .binary_search_by(|s| s.as_str().cmp(path))
-            .ok()?;
-        let matched = self.index.paths[i].as_str();
+    pub fn new(index: &'a Index, source: &'a str) -> Self {
+        Self {
+            index,
+            source,
+            scratch: RefCell::new(String::new()),
+        }
+    }
+
+    fn lookup_in(&self, slice: &'a [String], path: &str) -> Option<&'a str> {
+        let i = slice.binary_search_by(|s| s.as_str().cmp(path)).ok()?;
+        let matched = slice[i].as_str();
         (matched != self.source).then_some(matched)
     }
 
+    fn lookup(&self, path: &str) -> Option<&'a str> {
+        self.lookup_in(&self.index.paths, path)
+    }
+
     fn extensions(&self, path: &str, suffixes: &[&str]) -> Option<&'a str> {
-        suffixes
-            .iter()
-            .find_map(|s| self.lookup(&format!("{path}{s}")))
+        // One binary search proves whether any indexed path shares this prefix,
+        // eliminating 9-19 probes for stdlib/external or absent imports.
+        let start = self.index.paths.partition_point(|s| s.as_str() < path);
+        let tail = &self.index.paths[start..];
+        if tail.first().is_none_or(|s| !s.starts_with(path)) {
+            return None;
+        }
+        let mut buf = self.scratch.borrow_mut();
+        buf.clear();
+        buf.push_str(path);
+        let base = buf.len();
+        for suffix in suffixes {
+            buf.truncate(base);
+            buf.push_str(suffix);
+            if let Some(hit) = self.lookup_in(tail, &buf) {
+                return Some(hit);
+            }
+        }
+        None
     }
 
     fn rust(&self, parent: &str, form: Form, name: &str) -> Option<&'a str> {

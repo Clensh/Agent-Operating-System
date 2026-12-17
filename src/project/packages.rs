@@ -111,8 +111,21 @@ impl Index {
         );
         let mut catalog = Catalog::from_paths(paths);
         let mut unassigned = 0;
+        // Paths are sorted lexicographically, so siblings share the same
+        // parent directory and therefore the exact same owning package.
+        let mut cached_parent: Option<&str> = None;
+        let mut cached_owner: Option<&str> = None;
         for path in paths {
-            if let Some(dir) = catalog.owner(path)
+            let (dir_key, _) = parent(path);
+            let owner = if cached_parent == Some(dir_key) {
+                cached_owner
+            } else {
+                let found = catalog.owner(path);
+                cached_parent = Some(dir_key);
+                cached_owner = found;
+                found
+            };
+            if let Some(dir) = owner
                 && let Some(item) = catalog.roots.get_mut(dir)
             {
                 item.owned_files += 1;
