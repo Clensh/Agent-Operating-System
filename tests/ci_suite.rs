@@ -318,3 +318,31 @@ fn spreading_groups_is_explicit_and_never_changes_the_parent_mask() {
     write(root, recipe);
     invoke(root, &["plan"], false);
 }
+
+#[test]
+fn the_schedule_floor_uses_observed_durations_and_cannot_exceed_completed_work() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    write(
+        root,
+        json!({"version":1,"steps":[{
+            "id":"check","memory_mib":64,"threads":1,
+            "suite":{"case_memory_mib":32,"cases":[
+                {"id":"a","argv":["true"],"estimate_ms":1200},
+                {"id":"b","argv":["true"],"estimate_ms":2000}
+            ]}
+        }]}),
+    );
+    let run = invoke(root, &["run", "--fresh"], true);
+    let suite = &run["steps"][0]["suite"];
+    let rows = suite["results"].as_array().unwrap();
+    let work: u64 = rows.iter().map(|r| r["elapsed_us"].as_u64().unwrap()).sum();
+    assert_eq!(suite["lower_bound_us"], work);
+    let schedule = &suite["schedule"];
+    assert_eq!(schedule["ceiling"], 1);
+    assert_eq!(schedule["work_us"], work);
+    assert_eq!(schedule["order"], "longest_first");
+    assert!(schedule["execution_us"].as_u64().unwrap() >= work);
+    assert_eq!(rows[0]["id"], "a");
+    assert_eq!(rows[1]["id"], "b");
+}

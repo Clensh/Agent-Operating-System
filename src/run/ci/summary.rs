@@ -84,6 +84,9 @@ pub(crate) fn summary(page: &Value) -> String {
                 get(suite, "discovery_ms"),
                 get(suite, "execution_ms")
             );
+            if let Some(us) = suite["lower_bound_us"].as_u64() {
+                let _ = write!(log, "  {} ms scheduling floor", us / 1000);
+            }
             let fixture = &suite["fixture"];
             if let Some(ms) = fixture["setup_ms"].as_u64() {
                 let kind = match (fixture["read_only"] == true, fixture["shared"] == true) {

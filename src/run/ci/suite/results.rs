@@ -8,7 +8,7 @@ use std::time::Duration;
 
 pub(super) struct Outcomes {
     results: Vec<Value>,
-    pub costs: Vec<u64>,
+    pub elapsed_us: Vec<u64>,
     pub waits: Vec<usize>,
     pub passed: usize,
     pub reported: Option<u64>,
@@ -36,7 +36,7 @@ impl Outcomes {
     pub fn new(count: usize) -> Self {
         Self {
             results: vec![Value::Null; count],
-            costs: vec![0; count],
+            elapsed_us: vec![0; count],
             waits: Vec::new(),
             passed: 0,
             reported: None,
@@ -108,7 +108,7 @@ impl Outcomes {
             }
         }
         self.results[idx] = row;
-        self.costs[idx] = (elapsed.as_micros().div_ceil(1000) as u64).max(1);
+        self.elapsed_us[idx] = elapsed.as_micros() as u64;
         // The worker can be comparing a large stream while the child blocks.
         let waiting = ok
             && !comparing

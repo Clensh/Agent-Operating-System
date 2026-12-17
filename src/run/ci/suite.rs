@@ -2,6 +2,7 @@
 //! reservation. Only a trusted, explicitly selected manifest can opt in.
 mod fixture;
 mod lanes;
+mod order;
 mod ready;
 mod results;
 mod slots;
@@ -29,7 +30,6 @@ use spec::Case;
 pub(super) use spec::Suite;
 use std::{
     borrow::Cow,
-    cmp::Reverse,
     path::Path,
     time::{Duration, Instant},
 };
@@ -191,9 +191,6 @@ impl Execution<'_, '_> {
                 .as_ref()
                 .and_then(|(_, _, old)| old.costs_ms.get(i).copied())
         };
-        let mut order: Vec<usize> = (0..count).collect();
-        order
-            .sort_by_key(|&i| Reverse(cases[i].estimate_ms.or_else(|| previous(i)).unwrap_or(100)));
         let early =
             lanes::Launch::for_scratch(recipe.scratch_mib.is_some(), suite.fixture.is_some());
         let scratch = self.runner.scratch.open(
@@ -226,16 +223,23 @@ impl Execution<'_, '_> {
         );
         let width = lanes.pairing_width();
         let copy_slots = seed.as_ref().and_then(Seed::slots);
-        let mut ready = Ready::new(
-            order,
+        let limits = order::Limits {
+            base: lanes.base,
+            ceiling: lanes.ceiling,
+            memory: self.memory_mib - budget.shared,
+            costs: &budget.costs,
+            copies: copy_slots.unwrap_or(0),
+            writers: match (copy_slots, seed.as_ref()) {
+                (Some(_), Some(seed)) => cases.iter().map(|case| seed.needs_copy(case)).collect(),
+                _ => Vec::new(),
+            },
+        };
+        let (mut ready, priority) = limits.plan(
+            count,
+            |i| cases[i].estimate_ms.or_else(|| previous(i)),
             waits,
             if limit > width { width } else { 0 },
-            copy_slots.unwrap_or(0),
-            |i| copy_slots.is_some() && seed.as_ref().is_some_and(|s| s.needs_copy(&cases[i])),
         );
-        if !budget.costs.is_empty() {
-            ready.weigh(&budget.costs, self.memory_mib - budget.shared);
-        }
         let start = Instant::now();
         let mut outcomes = self
             .dispatch(
@@ -254,10 +258,10 @@ impl Execution<'_, '_> {
         if let Some((history, key, old)) = times {
             outcomes.waits.sort_unstable();
             let costs = outcomes
-                .costs
+                .elapsed_us
                 .iter()
                 .enumerate()
-                .map(|(i, &ms)| (old.costs_ms.get(i).copied(), ms));
+                .map(|(i, &us)| (old.costs_ms.get(i).copied(), us.div_ceil(1000).max(1)));
             history.stage(
                 key,
                 costs,
@@ -273,7 +277,9 @@ impl Execution<'_, '_> {
             ready.peak_mib
         };
         let hints = outcomes.cpu_hints;
+        let spans = std::mem::take(&mut outcomes.elapsed_us);
         let mut page = outcomes.finish(&cases, setup, elapsed, lanes.increases, learned);
+        limits.report(&mut page["suite"], elapsed, &spans, priority);
         suite.report_memory(&cases, peak, &mut page["suite"]);
         if suite.spread_cpus {
             page["suite"]["cpu_hints"] = json!(hints);

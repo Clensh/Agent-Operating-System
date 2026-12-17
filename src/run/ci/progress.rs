@@ -69,6 +69,8 @@ struct SuiteProgress {
     #[serde(skip_serializing_if = "Option::is_none")]
     execution_ms: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    lower_bound_us: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     peak_group_mib: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     discovery_ms: Option<u64>,

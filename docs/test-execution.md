@@ -244,6 +244,25 @@ Graph, memory, process and suite limits always apply. `--fresh` ignores history.
 
 The JSON result includes `suite.discovery_ms`, `execution_ms`, `peak_parallelism`, `adaptive_increases`, `paired`, `io_recoveries`, `slowest`, `first_failure` and a `results` array in declaration order. Group `elapsed_us` includes process time, private copies and teardown. Summing overlapping durations overstates wall time. `--summary` prints the major intervals. For a queued job, **Jobs** shows running groups, elapsed time, available worker metrics and a bounded private log. Running output is transient. Final diagnostics give failed groups priority. If a group fails, the console and Mac client show the first failure observed even while other groups are running. The shared progress feed carries the group ID. Command output is available separately in the selected job.
 
+### Read the scheduling floor
+
+After two or more groups finish with no skips, `suite.lower_bound_us` estimates the best possible schedule **with the same measured group durations and the same limits**. Compare it with `suite.schedule.execution_us`. If a run took 600 ms and the bound is 550 ms, a different order alone could save at most 50 ms under those assumptions. It might save less. A different input, cache state or combination of concurrent processes can change the times themselves.
+
+`suite.schedule` explains the calculation. The largest of these bounds wins.
+
+- `longest_us` is the duration of the longest group.
+- `slot_floor_us` divides the total duration (`work_us`) by the maximum simultaneous groups (`ceiling`), rounding up. `base` gives the initial reservation. Live pressure or busy siblings may prevent a run from reaching the ceiling.
+- With different memory costs, `memory_floor_us` accounts for the time each group reserves RAM. It also checks groups too large to overlap. For example, each group needing more than half the budget has to run separately from every other group that large.
+- With a private-copy limit, `copy_floor_us` divides the time spent by groups holding those slots by their number of slots. Sharing a read-only fixture can change this limit.
+
+The lower bound excludes discovery and fixture creation. It includes a group's own setup and cleanup. It cannot establish the processor's maximum speed or how quickly a different implementation of the same test could finish.
+
+#### How the scheduler chooses an order
+
+With complete `estimate_ms` values or timing history, the scheduler can put groups with fewer opportunities to overlap first (`resource_first`). It simulates two orders with the same memory and private-copy checks. It switches only if the predicted saving is at least 5 ms and at least 5% at the initial width, with no predicted slowdown at any other width. `longest_first_ms` and `predicted_ms` are the two estimates at that width. The measured result can differ, especially on a shared host.
+
+The fallback is `longest_first` with stable ties. Active wait predictions keep their own priority (`wait_pairing`). To bound planning costs, simulation applies only to 3–2,048 groups with at most 16,384 groups × slots. The executor checks live limits before every launch. The simulation runs no commands, drops no groups and leaves result rows in declaration order.
+
 ### Running numerical tests
 
 A matrix or dataframe library may create its own worker pool. A one-thread test can then occupy several CPUs while other checks run. Agent OS sets per-process hints for [OpenBLAS](https://www.openmathlib.org/OpenBLAS/docs/runtime_variables/), [BLIS](https://github.com/flame/blis/blob/master/docs/Multithreading.md), [oneMKL](https://www.intel.com/content/www/us/en/docs/onemkl/developer-guide-linux/2026-2/improving-performance-with-threading.html), [NumExpr](https://numexpr.readthedocs.io/en/latest/user_guide.html) and [Polars](https://docs.pola.rs/api/python/stable/reference/api/polars.thread_pool_size.html).

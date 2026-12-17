@@ -61,6 +61,10 @@ pub(super) struct Ready {
 }
 
 impl Ready {
+    pub fn pairing(count: usize, waits: &[usize], width: usize) -> bool {
+        width > 0 && !waits.is_empty() && count > width
+    }
+
     pub fn new(
         order: Vec<usize>,
         waits: &[usize],
@@ -68,7 +72,7 @@ impl Ready {
         slots: usize,
         needs_copy: impl Fn(usize) -> bool,
     ) -> Self {
-        let pair = width > 0 && !waits.is_empty() && order.len() > width;
+        let pair = Self::pairing(order.len(), waits, width);
         let mut normal = Queue::default();
         let mut waiting = Queue::default();
         for (rank, i) in order.into_iter().enumerate().rev() {

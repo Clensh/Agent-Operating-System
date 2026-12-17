@@ -43,7 +43,7 @@ impl Launch {
 }
 
 pub(super) struct Lanes {
-    base: usize,
+    pub base: usize,
     pub fractional: bool,
     waiting_only: bool,
     requested: usize,

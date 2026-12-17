@@ -43,6 +43,17 @@ class Tunnel:
 
 
 class Progress(unittest.TestCase):
+    def test_scheduling_floor_needs_a_complete_interval_and_cannot_exceed_it(self):
+        show = ci.__globals__["report_steps"]
+        stream = io.StringIO()
+        with contextlib.redirect_stdout(stream):
+            for floor in (None, 305123, 700000, "spoof"):
+                show([{"id": "unit", "state": "passed", "suite": {
+                    "groups": 8, "execution_ms": 405, "lower_bound_us": floor,
+                }}], {})
+        self.assertEqual(stream.getvalue().count("scheduling floor"), 1)
+        self.assertIn("405 ms execution · 305 ms scheduling floor", stream.getvalue())
+
     def test_partial_reports_show_first_failure_without_repeating_every_file(self):
         show = ci.__globals__["report_steps"]
         seen = {}

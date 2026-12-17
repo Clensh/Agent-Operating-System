@@ -88,6 +88,21 @@ test('pipeline preview keeps phase sizes separate on a narrow screen', async t =
   assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
 });
 
+test('completed groups expose their scheduling floor on a narrow screen', async t => {
+  const page = await pageFor(t, 320, 'dark');
+  await setup(page);
+  await page.evaluate(() => {
+    window.draw([3702000, undefined, 9000000].map((lower_bound_us,i) => ({
+      id:'test-'+i, state:'passed', elapsed_ms:4200,
+      suite:{ groups:8, finished:8, passed:8, execution_ms:4100, lower_bound_us }
+    })));
+  });
+  const rows = page.locator('.ci-steps li');
+  assert.match(await rows.first().innerText(), /execution · 3s scheduling floor/);
+  assert.equal(await rows.filter({ hasText:'scheduling floor' }).count(), 1);
+  assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+});
+
 test('job rows preserve failed steps, worker range and focus during live updates', async t => {
   const page = await pageFor(t, 356);
   await setup(page);

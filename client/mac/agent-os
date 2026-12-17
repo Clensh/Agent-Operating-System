@@ -198,6 +198,9 @@ def report_steps(steps, previous):
             metrics += f" · {step['reported_tests']} tests reported"
         if state in ("passed", "failed") and type(suite.get("execution_ms")) is int:
             metrics = f" · {suite['execution_ms']} ms execution"
+            floor = suite.get("lower_bound_us")
+            if type(floor) is int and 1000 <= floor < (suite["execution_ms"] + 1) * 1000:
+                metrics += f" · {floor // 1000} ms scheduling floor"
             if type(suite.get("reported_tests")) is int:
                 metrics += f" · {suite['reported_tests']} tests reported"
             fixture = suite.get("fixture") or {}

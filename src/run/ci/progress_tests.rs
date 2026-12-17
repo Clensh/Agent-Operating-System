@@ -51,7 +51,7 @@ fn live_and_finished_steps_keep_worker_range_without_variable_names() {
 #[test]
 fn the_slowest_group_keeps_peak_memory_when_detailed_rows_are_removed() {
     let report = serde_json::json!({"steps":[{"id":"test","ok":true,"elapsed_ms":10,"suite":{
-        "groups":2,"finished":2,"passed":2,"peak_group_mib":90,
+        "groups":2,"finished":2,"passed":2,"peak_group_mib":90,"lower_bound_us":7250,
         "slowest":{"id":"compile","elapsed_us":6200,"cpu_us":5130,"peak_rss_kib":2049},
         "results":[{"id":"compile","stdout":"private"}]
     }}]});
@@ -59,6 +59,8 @@ fn the_slowest_group_keeps_peak_memory_when_detailed_rows_are_removed() {
     let suite = &view[0]["suite"];
     assert_eq!(suite["slowest"]["peak_rss_kib"], 2049);
     assert_eq!(suite["peak_group_mib"], 90);
+    assert_eq!(suite["lower_bound_us"], 7250);
+    assert!(crate::run::ci::summary(&report).contains("7 ms scheduling floor"));
     assert!(suite.get("results").is_none());
     assert!(crate::run::ci::summary(&report).contains("3 MiB peak RSS"));
 }
@@ -101,7 +103,7 @@ fn the_live_reader_accepts_a_full_graph_with_group_failures() {
     let step = serde_json::json!({"ok":false,"threads":1,"scratch":"system",
         "elapsed_ms":124,"start_offset_us":78234,
         "suite":{"groups":1,"finished":1,"passed":0,"first_failure":group,
-        "first_difference":13,"stdout_checks":1,"execution_ms":88,"discovery_ms":0,
+        "first_difference":13,"stdout_checks":1,"execution_ms":88,"discovery_ms":0,"lower_bound_us":88221,
         "peak_group_mib":17,"fixture":{"setup_ms":8,"shared":true,"read_only":true},
         "slowest":{"id":group,"elapsed_us":88221,"cpu_us":38543,"peak_rss_kib":14477}}
     });

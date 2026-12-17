@@ -159,7 +159,7 @@ impl super::Planning {
                 "resource_hold":metrics.ci_restriction(),
                 "preview":"aos ci plan","execute":"aos ci run","queue":"aos check ci","prepare":"aos ci prime --patch",
                 "select":"aos ci plan --base REF","create":"aos ci init [--scratch-mib N] [--toolchain node24] [RUNNER ...]",
-                "capacity_wait":"Top-level capacity_wait_ms (0–30000, default 0) lets CI wait for temporary headroom before any step. It consumes graph time. Preview is immediate.",
+                "capacity_wait":"Top-level capacity_wait_ms (0–30000, default 0) lets CI wait for temporary headroom before any step. It consumes graph time. Preview is immediate. After launch, steps and groups share up to two seconds of resource rechecks. See recovery_wait_ms.",
                 "node_compile_cache":"Optional on one trusted argv step with scratch_mib. Use fresh private V8 bytecode storage shared by children of this command only. Leave off for coverage or instrumentation.",
                 "timeout_ms":"CI graphs default to one hour. Set an explicit graph deadline up to 14400000 ms (four hours) for long suites. Step and group deadlines can only shorten it. Framework timeouts are unchanged.",
                 "browsers":"Explicit trusted terminal only. Run aos ci browsers chromium webkit (or firefox) before a long Playwright run. Add chromium-full if the project uses chromium.executablePath(). Loads the project dependency. Probes each requested engine headless on an offline page without installing it. A failure exits nonzero. Planning never loads project code.",
@@ -201,7 +201,7 @@ impl super::Planning {
             "expect_stdout":"Use one argv without a reporter to compare stdout to the fixture. The result gives byte counts and the first difference (one-based). Only stderr is logged.",
             "expect_json":"Use one argv without a reporter for one UTF-8 document. Ignore whitespace and object member order. Array order and number spelling must match, duplicate keys fail. Use max_mib 1–16. Check json_check in the static plan.",
             "unordered":"Only where order is irrelevant, use expect_lines (LF) or expect_nul (NUL) with one argv and no reporter. Every record must end with the separator. Bytes and duplicate counts must match. Check record_check in the static plan for memory costs.",
-            "timing":"Read steps[].suite.results for group elapsed_us and optional cpu_us. Compare discovery, setup and execution separately.",
+            "timing":"Read steps[].suite.results for group elapsed_us and optional cpu_us. Compare discovery, setup and execution separately. For completed suites with multiple groups compare suite.schedule.execution_us to suite.lower_bound_us holding measured durations fixed. The order can prioritize groups constrained by memory or private copies when estimates are complete.",
             "overlap":"Adaptive Linux suites can pair a previously waiting group with a busy group. See suite.paired. Use --fresh to ignore history."
         })
     }

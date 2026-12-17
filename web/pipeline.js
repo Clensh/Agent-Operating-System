@@ -114,7 +114,10 @@ function groupSummary(step,elapsed) {
     step.state==='failed' && `${data.passed}/${data.groups} groups passed`,
     count,data.stdout_checks>0 && `${data.stdout_checks} output check${data.stdout_checks===1?'':'s'}`,
     Number.isFinite(fixture?.setup_ms) && `${timing(fixture.setup_ms)} ${kind}`,
-    Number.isFinite(data.execution_ms) && `${timing(data.execution_ms)} execution`,!failure && detail
+    Number.isFinite(data.execution_ms) && `${timing(data.execution_ms)} execution`,
+    Number.isSafeInteger(data.lower_bound_us) && data.lower_bound_us>=1000 &&
+      data.lower_bound_us<(data.execution_ms+1)*1000 && `${timing(Math.floor(data.lower_bound_us/1000))} scheduling floor`,
+    !failure && detail
   ].filter(Boolean).join(' · ');
 }
 
