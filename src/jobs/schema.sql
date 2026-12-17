@@ -32,6 +32,7 @@ CREATE TABLE IF NOT EXISTS consumed_grants (
     digest BLOB PRIMARY KEY CHECK(length(digest) = 32),
     expires INTEGER NOT NULL
 ) STRICT, WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS consumed_grants_expires ON consumed_grants(expires);
 
 -- Additive, so existing queues need no table copy or rewritten history.
 CREATE TABLE IF NOT EXISTS job_inputs (

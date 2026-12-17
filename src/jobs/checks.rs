@@ -223,6 +223,35 @@ impl Task {
         }
     }
 
+    pub(super) fn parse(name: &str) -> Self {
+        match name {
+            "check_diff" => Self::CheckDiff,
+            "verify_git" => Self::VerifyGit,
+            "map" => Self::Map,
+            "ci" => Self::Ci,
+            "test_rust" => Self::TestRust,
+            "test_python" => Self::TestPython,
+            "test_pytest" => Self::TestPytest,
+            "test_npm" => Self::TestNpm,
+            "test_node" => Self::TestNode,
+            "test_typescript" => Self::TestTypescript,
+            "test_go" => Self::TestGo,
+            "test_cmake" => Self::TestCmake,
+            "test_maven" => Self::TestMaven,
+            "test_dotnet" => Self::TestDotnet,
+            "test_ruby" => Self::TestRuby,
+            "test_php" => Self::TestPhp,
+            "test_swift" => Self::TestSwift,
+            "test_zig" => Self::TestZig,
+            "test_elixir" => Self::TestElixir,
+            "test_make" => Self::TestMake,
+            "test_perl" => Self::TestPerl,
+            "test_lua" => Self::TestLua,
+            "test_bash" => Self::TestBash,
+            _ => Self::Unsupported,
+        }
+    }
+
     pub fn is_test(self) -> bool {
         self == Self::Ci || self.check().is_some()
     }
@@ -235,6 +264,17 @@ mod tests {
         for check in super::CHECKS {
             assert_eq!(serde_json::to_value(check.task).unwrap(), check.name);
             assert_eq!(check.task.name(), check.name);
+            assert_eq!(super::Task::parse(check.name), check.task);
         }
+        for task in [
+            super::Task::CheckDiff,
+            super::Task::VerifyGit,
+            super::Task::Map,
+            super::Task::Ci,
+            super::Task::Unsupported,
+        ] {
+            assert_eq!(super::Task::parse(task.name()), task);
+        }
+        assert_eq!(super::Task::parse("future_check"), super::Task::Unsupported);
     }
 }

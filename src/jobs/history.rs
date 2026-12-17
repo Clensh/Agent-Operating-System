@@ -6,12 +6,31 @@ pub(super) const SUMMARY: &str = "id, project, task, state, created, started, en
     (SELECT expected FROM job_inputs WHERE job_id = jobs.id),
     (SELECT verified FROM job_inputs WHERE job_id = jobs.id), elapsed_ms";
 
+const LOOKUP_SQL: &str = "SELECT jobs.id, jobs.project, jobs.task, jobs.state, jobs.created,
+    jobs.started, jobs.ended, ji.expected, ji.verified, jobs.elapsed_ms, jobs.output
+    FROM jobs LEFT JOIN job_inputs ji ON ji.job_id = jobs.id WHERE jobs.id=?";
+
+const RECENT_SQL: &str = "SELECT jobs.id, jobs.project, jobs.task, jobs.state, jobs.created,
+    jobs.started, jobs.ended, ji.expected, ji.verified, jobs.elapsed_ms, NULL
+    FROM jobs LEFT JOIN job_inputs ji ON ji.job_id = jobs.id
+    ORDER BY (jobs.ended IS NULL) DESC, jobs.rowid DESC LIMIT 40";
+
+const PROJECT_JOBS_SQL: &str = "SELECT jobs.id, jobs.project, jobs.task, jobs.state, jobs.created,
+    jobs.started, jobs.ended, ji.expected, ji.verified, jobs.elapsed_ms, NULL
+    FROM jobs LEFT JOIN job_inputs ji ON ji.job_id = jobs.id
+    WHERE jobs.project=? ORDER BY (jobs.ended IS NULL) DESC, jobs.rowid DESC LIMIT 40";
+
+const LATEST_TEST_SQL: &str = "SELECT jobs.id, jobs.project, jobs.task, jobs.state, jobs.created,
+    jobs.started, jobs.ended, ji.expected, ji.verified, jobs.elapsed_ms, NULL
+    FROM jobs LEFT JOIN job_inputs ji ON ji.job_id = jobs.id
+    WHERE jobs.project=? AND jobs.task=? ORDER BY jobs.rowid DESC LIMIT 1";
+
 pub(super) fn read(row: &Row) -> rusqlite::Result<Job> {
-    let kind: String = row.get(2)?;
+    let task = Task::parse(row.get_ref(2)?.as_str()?);
     Ok(Job {
         id: row.get(0)?,
         project: row.get(1)?,
-        task: serde_json::from_value(kind.into()).unwrap_or(Task::Unsupported),
+        task,
         state: row.get(3)?,
         created: row.get(4)?,
         started: row.get(5)?,
@@ -26,27 +45,17 @@ pub(super) fn read(row: &Row) -> rusqlite::Result<Job> {
 }
 
 pub(super) fn lookup(conn: &Connection, id: &str) -> Result<Option<Job>> {
-    Ok(conn
-        .query_row(
-            &format!("SELECT {SUMMARY}, output FROM jobs WHERE id=?"),
-            [id],
-            read,
-        )
-        .optional()?)
+    Ok(conn.query_row(LOOKUP_SQL, [id], read).optional()?)
 }
 
 impl Store {
     pub fn recent(&self) -> Result<Vec<Job>> {
-        let mut stmt = self.conn.prepare(&format!(
-            "SELECT {SUMMARY}, NULL FROM jobs ORDER BY (ended IS NULL) DESC, rowid DESC LIMIT 40"
-        ))?;
+        let mut stmt = self.conn.prepare(RECENT_SQL)?;
         Ok(stmt.query_map([], read)?.collect::<rusqlite::Result<_>>()?)
     }
 
     pub fn project_jobs(&self, project: &str) -> Result<Vec<Job>> {
-        let mut stmt = self.conn.prepare(&format!(
-            "SELECT {SUMMARY}, NULL FROM jobs WHERE project=? ORDER BY (ended IS NULL) DESC, rowid DESC LIMIT 40"
-        ))?;
+        let mut stmt = self.conn.prepare(PROJECT_JOBS_SQL)?;
         Ok(stmt
             .query_map([project], read)?
             .collect::<rusqlite::Result<_>>()?)
@@ -59,7 +68,7 @@ impl Store {
             && row.output.is_some()
         {
             // A read-only client can open a queue from before the usage column.
-            let query = if self.conn.column_exists(None, "job_steps", "usage")? {
+            let query = if self.has_usage {
                 "SELECT steps,usage FROM job_steps WHERE job_id=?"
             } else {
                 "SELECT steps,NULL FROM job_steps WHERE job_id=?"
@@ -83,11 +92,7 @@ impl Store {
         // One indexed seek per supported test runner. Even a long series of
         // map jobs must not hide an older verification of this checkout.
         let tx = self.conn.unchecked_transaction()?;
-        let mut stmt = tx.prepare(&format!(
-            "SELECT {}, NULL FROM jobs
-            WHERE project=? AND task=? ORDER BY rowid DESC LIMIT 1",
-            SUMMARY
-        ))?;
+        let mut stmt = tx.prepare(LATEST_TEST_SQL)?;
         for name in super::CHECKS
             .iter()
             .map(|c| c.name)
