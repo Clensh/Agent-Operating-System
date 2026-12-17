@@ -6,7 +6,7 @@ use super::{Plan, Step};
 use crate::system::Budget;
 use anyhow::{Result, ensure};
 use serde_json::{Value, json};
-pub(super) use threads::{Allocation, Target, ThreadPlan};
+pub(super) use threads::{Allocation, PhaseCost, Target, ThreadPlan};
 use tokio::process::Command;
 
 pub(super) const DEFAULT_MIB: u64 = 128;
@@ -311,6 +311,7 @@ impl<'a> Pool<'a> {
         let mut waves = Vec::new();
         let mut allocation = serde_json::Map::new();
         let mut memory = serde_json::Map::new();
+        let mut tasks = serde_json::Map::new();
         let mut limits = serde_json::Map::new();
         let mut pending = Vec::with_capacity(self.limit);
         while done.contains(&false) {
@@ -327,8 +328,12 @@ impl<'a> Pool<'a> {
             if !policy.targets.is_empty() {
                 for &i in &pending {
                     let id = &self.plan.steps[i].id;
-                    allocation.insert(id.clone(), json!(self.threads(i)));
-                    memory.insert(id.clone(), json!(self.allocation(i).memory_mib));
+                    let grant = self.allocation(i);
+                    allocation.insert(id.clone(), json!(grant.threads));
+                    memory.insert(id.clone(), json!(grant.memory_mib));
+                    if self.plan.steps[i].worker_tasks.is_some() {
+                        tasks.insert(id.clone(), json!(grant.tasks));
+                    }
                     if let Some(reason) = self.worker_limit(i, &policy.targets) {
                         limits.insert(id.clone(), json!(reason));
                     }
@@ -350,6 +355,9 @@ impl<'a> Pool<'a> {
             "waves":waves, "thread_plan":allocation, "memory_plan_mib":memory,
             "note":"No commands executed. Waves assume equal durations. Actual launches follow completion, limits and failure propagation."
         });
+        if !tasks.is_empty() {
+            result["task_plan"] = Value::Object(tasks);
+        }
         if !limits.is_empty() {
             result["worker_limits"] = Value::Object(limits);
         }

@@ -83,6 +83,8 @@ struct Row {
     #[serde(skip_serializing_if = "Option::is_none")]
     workers: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    min_workers: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     test_detail: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     reported_tests: Option<u64>,
@@ -124,6 +126,7 @@ fn row(name: &str, item: &Value, active: Option<(u64, Allocation)>) -> Row {
     };
     Row {
         workers: item["worker_pool"]["workers"].as_u64(),
+        min_workers: item["worker_pool"]["min_workers"].as_u64(),
         test_detail: super::report::detail(item),
         reported_tests: item["reported_tests"].as_u64(),
         suite: SuiteProgress::deserialize(&item["suite"]).ok(),
@@ -198,8 +201,9 @@ impl<'a> Progress<'a> {
                 && let Some(&Some(active)) = starts.get(i)
             {
                 *step = row(&step.id, item, Some(active));
-                if pipeline.recipes[i].worker_pool.is_some() {
+                if let Some(pool) = &pipeline.recipes[i].worker_pool {
                     step.workers = step.threads;
+                    step.min_workers = pool.minimum(active.1);
                 }
             }
         }

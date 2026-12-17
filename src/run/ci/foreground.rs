@@ -113,12 +113,13 @@ pub fn foreground(args: &[OsString]) -> Result<()> {
     pool.active.push(0);
     let targets = [target];
     pool.distribute(&[0], &targets);
-    let n = pool.threads(0);
+    let allocation = pool.allocation(0);
+    let n = allocation.threads;
     if options.preview {
         let info = json!({
             "preview":true, "budget":budget, "threads":n,
-            "reserved_mib":pool.allocation(0).memory_mib,
-            "worker_pool":options.workers.as_ref().map(|w| w.report(n)),
+            "reserved_mib":allocation.memory_mib,
+            "worker_pool":options.workers.as_ref().map(|w| w.report(allocation)),
             "limited_by":pool.worker_limit(0,&targets),
         });
         println!("{info}");
@@ -134,7 +135,7 @@ pub fn foreground(args: &[OsString]) -> Result<()> {
     // Preserve the caller's CI mode, reporter, environment and streams.
     Step::thread_env(&mut cmd, if workers.is_some() { 1 } else { n });
     if let Some(w) = workers {
-        w.apply(&mut cmd, n);
+        w.apply(&mut cmd, allocation);
     } else {
         cmd.env("AOS_THREADS", n.to_string());
     }

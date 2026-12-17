@@ -2,6 +2,9 @@
 //! Commands, discovery and fixture builders may use compiler threads.
 use super::{Pool, Reservation};
 mod limits;
+mod phases;
+mod reserve;
+pub(in crate::run) use phases::PhaseCost;
 
 const COMPILER_MIB: u64 = 384;
 
@@ -9,6 +12,7 @@ const COMPILER_MIB: u64 = 384;
 pub(in crate::run) struct Allocation {
     pub threads: usize,
     pub memory_mib: u64,
+    pub tasks: u64,
     pub overlap_cpu_percent: Option<u32>,
     pub pair_millicores: Option<u16>,
 }
@@ -38,6 +42,7 @@ struct Groups {
 #[derive(Clone)]
 enum Cost {
     Worker(u64),
+    Phases(std::sync::Arc<[PhaseCost]>),
     Same(u64),
     Mixed(std::sync::Arc<[[u64; 3]]>),
 }
@@ -105,62 +110,19 @@ impl Target {
             .collect();
         Self::grouped(max, paid_mib, Cost::Mixed(rows), adaptive)
     }
+}
 
-    fn extra_mib(&self, n: usize) -> [u64; 3] {
-        let Some(g) = &self.groups else {
-            return [(n - 1) as u64 * COMPILER_MIB; 3];
-        };
-        let options = match &g.cost {
-            Cost::Same(mib) | Cost::Worker(mib) => [n as u64 * mib; 3],
-            Cost::Mixed(rows) => rows[n - 1],
-        };
-        options.map(|mib| mib.saturating_sub(g.paid_mib))
-    }
+// The booking has already passed both the initial and live bounds.
+struct Charge {
+    cost: Reservation,
+    total: Reservation,
+    fresh: Reservation,
 }
 
 struct Room {
     cpu: usize,
     total: Reservation,
     fresh: Reservation,
-}
-
-impl Room {
-    fn expand_slot(
-        &mut self,
-        pool: &mut Pool<'_>,
-        i: usize,
-        target: &Target,
-        width: usize,
-        loan: Option<u64>,
-    ) -> bool {
-        let mut last = None;
-        for wanted in target.extra_mib(width) {
-            if Some(wanted) == last || loan.is_some_and(|cap| wanted > cap) {
-                continue;
-            }
-            last = Some(wanted);
-            let cost = Reservation {
-                memory_mib: wanted.saturating_sub(pool.extra[i].memory_mib),
-                tasks: u64::from(loan.is_none()) * pool.plan.steps[i].tasks_per_slot(),
-                // Extra compiler threads don't take command permits.
-                commands: usize::from(loan.is_none() && target.groups.is_some()),
-            };
-            if self.charge(pool, i, cost) {
-                return true;
-            }
-        }
-        false
-    }
-
-    fn charge(&mut self, pool: &mut Pool<'_>, i: usize, cost: Reservation) -> bool {
-        let Ok((total, fresh)) = self.check(pool, cost) else {
-            return false;
-        };
-        self.total = total;
-        self.fresh = fresh;
-        pool.extra[i].add(cost);
-        true
-    }
 }
 
 impl Pool<'_> {
@@ -246,6 +208,7 @@ impl Pool<'_> {
         if !final_pass {
             return;
         }
+        room.fill_phases(self, pending, targets);
         // Only after admitting the real CPU slots, retain room for measured
         // waits. A loan cannot exceed the previous compiler allowance.
         for &i in pending {
@@ -287,11 +250,12 @@ impl Pool<'_> {
         if width > target.max.min(cpus).min(limit) {
             return None;
         }
-        let mut cost = self.cost(i);
-        cost.tasks += (width - 1) as u64 * self.plan.steps[i].tasks_per_slot();
-        let [_, _, minimum] = target.extra_mib(width);
-        cost.memory_mib += minimum;
-        if !cost.fits(self.initial) {
+        let step = &self.plan.steps[i];
+        if !target.options(width, step.tasks_per_slot()).any(|needed| {
+            let mut cost = self.cost(i);
+            cost.add(needed);
+            cost.fits(self.initial)
+        }) {
             return None;
         }
         let first = remaining.iter().position(|v| v == at)?;
@@ -336,9 +300,11 @@ impl Pool<'_> {
     }
 
     pub fn allocation(&self, i: usize) -> Allocation {
+        let cost = self.cost(i);
         Allocation {
             threads: self.threads(i),
-            memory_mib: self.cost(i).memory_mib,
+            memory_mib: cost.memory_mib,
+            tasks: cost.tasks,
             overlap_cpu_percent: None,
             pair_millicores: self
                 .initial

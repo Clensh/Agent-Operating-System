@@ -129,7 +129,7 @@ impl Runner<'_> {
             if pool.is_some() { 1 } else { threads },
             |cmd| {
                 if let Some(workers) = pool {
-                    workers.apply(cmd, threads);
+                    workers.apply(cmd, allocation);
                 }
                 if let Some(dir) = &cache {
                     cmd.env("NODE_COMPILE_CACHE", dir);
@@ -172,7 +172,7 @@ impl Runner<'_> {
             page["node_compile_cache"] = json!(true);
         }
         if let Some(workers) = pool {
-            page["worker_pool"] = workers.report(threads);
+            page["worker_pool"] = workers.report(allocation);
             if let Some(share) = spec.worker_share {
                 page["worker_pool"]["learned_worker_millicores"] = json!(share);
             }

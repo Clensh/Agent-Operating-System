@@ -1,6 +1,54 @@
 use super::*;
 
 #[test]
+fn live_and_finished_steps_keep_worker_range_without_variable_names() {
+    let dir = tempfile::tempdir().unwrap();
+    let paths = Paths {
+        run: dir.path().to_owned(),
+        ..Paths::from_env()
+    };
+    let root = dir.path();
+    std::fs::create_dir(root.join(".aos")).unwrap();
+    let spec = serde_json::json!({"version":1,"steps":[{
+        "id":"check","memory_mib":260,"argv":["true"],
+        "worker_pool":{"max":4,"worker_mib":200,"env":[
+            {"name":"PRIVATE_SERVER_WORKERS","max":3},
+            {"name":"PRIVATE_UNIT_WORKERS","max":4,"worker_mib":40}
+        ]}
+    }]});
+    std::fs::write(root.join(".aos/ci.json"), spec.to_string()).unwrap();
+    let p = Pipeline::load(root, false).unwrap();
+    let live = Progress::new(&paths, "id");
+    let allocation = Allocation {
+        threads: 4,
+        memory_mib: 260,
+        tasks: 4,
+        pair_millicores: None,
+        overlap_cpu_percent: None,
+    };
+    live.start(0, allocation);
+    live.observe(&p, &[Value::Null]);
+    let snapshot = serde_json::to_value(live.latest.borrow().as_ref().unwrap()).unwrap();
+    let workers = p.recipes[0]
+        .worker_pool
+        .as_ref()
+        .unwrap()
+        .report(allocation);
+    assert_eq!(
+        workers["memory_limited_phases"],
+        serde_json::json!(["PRIVATE_SERVER_WORKERS"])
+    );
+    let report = serde_json::json!({"steps":[{"id":"check","ok":true,"worker_pool":workers}]});
+    let view = Progress::finished(&report).unwrap();
+    for row in [&snapshot["steps"][0], &view[0]] {
+        assert_eq!(row["workers"], 4);
+        assert_eq!(row["min_workers"], 1);
+        assert!(!row.to_string().contains("PRIVATE"));
+    }
+    assert!(crate::run::ci::summary(&report).contains("1–4 workers"));
+}
+
+#[test]
 fn the_slowest_group_keeps_peak_memory_when_detailed_rows_are_removed() {
     let report = serde_json::json!({"steps":[{"id":"test","ok":true,"elapsed_ms":10,"suite":{
         "groups":2,"finished":2,"passed":2,"peak_group_mib":90,
@@ -19,6 +67,7 @@ fn the_slowest_group_keeps_peak_memory_when_detailed_rows_are_removed() {
 fn the_queue_distinguishes_a_measured_zero_from_an_ordinary_launch() {
     let launch = Allocation {
         threads: 1,
+        tasks: 1,
         memory_mib: 128,
         pair_millicores: None,
         overlap_cpu_percent: Some(0),
@@ -139,6 +188,7 @@ fn live_file_counts_survive_snapshots_without_exposing_test_names() {
     let stream = Progress::new(&paths, "job");
     let allocation = Allocation {
         threads: 2,
+        tasks: 2,
         memory_mib: 128,
         pair_millicores: None,
         overlap_cpu_percent: None,

@@ -74,6 +74,12 @@ fn phases_share_only_peak_capacity_and_respect_their_own_limits() {
     assert_eq!(pool["max"], 3);
     assert_eq!(pool["env"][0]["max"], 1);
     assert_eq!(pool["env"][1]["max"], 3);
+    let width = plan["thread_plan"]["quality"].as_u64().unwrap();
+    assert_eq!(plan["task_plan"]["quality"], 6 + 4 * width);
+    assert_eq!(
+        pool["phase_workers"],
+        json!({"BUILD_WORKERS":1,"TEST_WORKERS":width})
+    );
     let step = &run(&["run", "--fresh"])["steps"][0];
     let n = step["threads"].as_u64().unwrap();
     assert!((1..=3).contains(&n));
@@ -93,6 +99,12 @@ fn phases_share_only_peak_capacity_and_respect_their_own_limits() {
         json!([{"name":"A_WORKERS","max":0}]),
         json!([{"name":"A_WORKERS","max":7}]),
         json!([{"name":"A_WORKERS","max":2,"threads":3}]),
+        json!([{"name":"A_WORKERS","max":2,"worker_mib":0}]),
+        json!([{"name":"A_WORKERS","max":2,"worker_mib":41}]),
+        json!([{"name":"A_WORKERS","max":2,"worker_mib":null}]),
+        json!([{"name":"A_WORKERS","max":2,"worker_tasks":0}]),
+        json!([{"name":"A_WORKERS","max":2,"worker_tasks":5}]),
+        json!([{"name":"A_WORKERS","max":2,"worker_tasks":null}]),
         json!([{"name":"PATH","max":2}]),
     ] {
         recipe["steps"][0]["worker_pool"]["env"] = bad;

@@ -149,6 +149,12 @@ fn refuse_unavailable_capacity_invalid_options_and_disabled_ci_before_launch() {
             "--worker-pool",
             r#"{"max":2,"worker_mib":16}"#,
         ],
+        &[
+            "--memory-mib",
+            "64",
+            "--worker-pool",
+            r#"{"env":[{"name":"TEST_WORKERS","max":2,"worker_tasks":1}],"max":2,"worker_mib":16}"#,
+        ],
         &["--memory-mib", "64", "--memory-mib", "65"],
         &["--plan", "--plan"],
         &["--toolchain", "invalid"],
@@ -211,4 +217,31 @@ test "$GOMAXPROCS" = 1; printf "%s" "$AOS_THREADS""#,
         .output()
         .unwrap();
     assert!(!invalid.status.success() && !dir.path().join("bad").exists());
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn macos_reports_memory_and_rejects_an_impossible_first_worker() {
+    let dir = tempfile::tempdir().unwrap();
+    let preview = exec(dir.path())
+        .args(["--plan", "--", "true"])
+        .output()
+        .unwrap();
+    assert!(preview.status.success(), "{preview:?}");
+    let result: Value = serde_json::from_slice(&preview.stdout).unwrap();
+    let free = result["budget"]["memory_available_bytes"]
+        .as_u64()
+        .expect("Mach VM counters should yield a host estimate");
+    let mib = result["budget"]["command_memory_mib"].as_u64().unwrap();
+    assert!(mib <= free / (1024 * 1024));
+    let refused = exec(dir.path())
+        .args(["--memory-mib", "16777216", "--", "touch", "excess"])
+        .output()
+        .unwrap();
+    assert!(!refused.status.success());
+    assert!(
+        String::from_utf8_lossy(&refused.stderr).contains("exceeds current capacity"),
+        "{refused:?}"
+    );
+    assert!(!dir.path().join("excess").exists());
 }

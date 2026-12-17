@@ -54,7 +54,14 @@ pub(crate) fn summary(page: &Value) -> String {
             let _ = write!(log, "  artifact {cache}");
         }
         if let Some(n) = step["worker_pool"]["workers"].as_u64() {
-            let _ = write!(log, "  {n} worker{}", if n == 1 { "" } else { "s" });
+            if let Some(min) = step["worker_pool"]["min_workers"]
+                .as_u64()
+                .filter(|&m| m > 0 && m < n)
+            {
+                let _ = write!(log, "  {min}–{n} workers");
+            } else {
+                let _ = write!(log, "  {n} worker{}", if n == 1 { "" } else { "s" });
+            }
             if let Some(limit) = step["worker_pool"]["limited_by"].as_str() {
                 let _ = write!(log, " (limited by {})", limit.replace('_', " "));
             }

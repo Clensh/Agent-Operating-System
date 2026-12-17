@@ -135,7 +135,7 @@ pub(crate) fn preview(root: &Path, base: Option<&str>, worker: bool) -> Result<V
         .iter()
         .zip(&request.pipeline.recipes)
         .map(|(step, recipe)| {
-            json!({
+            let mut description = json!({
                 "id": step.id,
                 "runner": recipe.runner.map(|t|t.name().trim_start_matches("test_")),
                 "estimate_ms": recipe.estimate_ms,
@@ -153,7 +153,18 @@ pub(crate) fn preview(root: &Path, base: Option<&str>, worker: bool) -> Result<V
                 "scratch_mib": recipe.scratch_mib,
                 "auto_threads": recipe.elastic,
                 "inputs": recipe.inputs.len()
-            })
+            });
+            if let Some(pool) = &recipe.worker_pool
+                && let Some(n) = result["thread_plan"][&step.id].as_u64()
+                && let Some(mib) = result["memory_plan_mib"][&step.id].as_u64()
+            {
+                let tasks = result
+                    .get("task_plan")
+                    .and_then(|v| v[&step.id].as_u64())
+                    .unwrap_or(n);
+                pool.describe_phases(&mut description["worker_pool"], n as usize, mib, tasks);
+            }
+            description
         })
         .collect();
     Ok(request.describe(result))
