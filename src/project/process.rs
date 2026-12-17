@@ -36,7 +36,7 @@ fn read(
 ) -> Result<ExitStatus> {
     let mut pipe = child.stdout.take().context("missing output pipe")?;
 
-    let mut buf = [0; 16384];
+    let mut buf = [0; 65536];
     loop {
         ready(&pipe, deadline)?;
         let count = pipe.read(&mut buf)?;
@@ -90,7 +90,7 @@ pub(super) fn capture_input(
     max: usize,
     limit: Duration,
 ) -> Result<(ExitStatus, Vec<u8>)> {
-    let mut data = Vec::new();
+    let mut data = Vec::with_capacity(max.min(64 * 1024));
     let status = stream(command, input, max, limit, |chunk| {
         data.extend_from_slice(chunk);
         Ok(())

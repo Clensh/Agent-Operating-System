@@ -3,8 +3,9 @@
 use super::{Git, git};
 use crate::project::delta;
 use anyhow::{Context, Result, ensure};
+use foldhash::HashSet;
 use serde_json::{Value, json};
-use std::path::Path;
+use std::{path::Path, thread};
 
 fn oid(id: &str) -> bool {
     matches!(id.len(), 40 | 64) && id.bytes().all(|b| b.is_ascii_hexdigit())
@@ -20,46 +21,64 @@ fn revision(root: &Path, name: &str) -> Result<String> {
             && !name.chars().any(|c| c.is_control() || c.is_whitespace()),
         "expected a local ref or full commit ID"
     );
-    let full;
-    let reference = if name == "HEAD" || oid(name) {
-        name
+    if name == "HEAD" || oid(name) {
+        let bytes = git(
+            root,
+            &[
+                "rev-parse",
+                "--verify",
+                "--end-of-options",
+                &format!("{name}^{{commit}}"),
+            ],
+            128,
+        )?;
+        let id = std::str::from_utf8(&bytes)?.trim();
+        ensure!(oid(id), "expected a commit");
+        return Ok(id.into());
+    }
+    // Disambiguate short names and peel to a commit OID in a single Git call.
+    let candidates = if name.starts_with("refs/") {
+        vec![name.to_owned()]
     } else {
-        // Disambiguate short names explicitly, including branch/tag collisions.
-        let candidates = if name.starts_with("refs/") {
-            vec![name.to_owned()]
-        } else {
-            ["heads", "remotes", "tags"]
-                .map(|group| format!("refs/{group}/{name}"))
-                .to_vec()
-        };
-        let mut args = vec!["for-each-ref", "--format=%(refname)", "--"];
-        args.extend(candidates.iter().map(String::as_str));
-        full = git(root, &args, 256 * 1024)?;
-        let mut found = std::str::from_utf8(&full)?
-            .lines()
-            .filter(|s| candidates.iter().any(|candidate| candidate == s));
-        let id = found
-            .next()
-            .context("unknown local ref, check your branch or fetch separately")?;
-        ensure!(
-            found.next().is_none(),
-            "ambiguous ref, use its full refs/ name"
-        );
-        id
+        ["heads", "remotes", "tags"]
+            .map(|group| format!("refs/{group}/{name}"))
+            .to_vec()
     };
-    let bytes = git(
-        root,
-        &[
-            "rev-parse",
-            "--verify",
-            "--end-of-options",
-            &format!("{reference}^{{commit}}"),
-        ],
-        128,
-    )?;
-    let id = std::str::from_utf8(&bytes)?.trim();
-    ensure!(oid(id), "expected a commit");
-    Ok(id.into())
+    let mut args = vec![
+        "for-each-ref",
+        "--format=%(refname)%00%(objecttype)%00%(objectname)%00%(*objecttype)%00%(*objectname)",
+        "--",
+    ];
+    args.extend(candidates.iter().map(String::as_str));
+    let full = git(root, &args, 256 * 1024)?;
+    let mut found = std::str::from_utf8(&full)?.lines().filter_map(|line| {
+        let mut fields = line.split('\0');
+        let refname = fields.next()?;
+        if !candidates.iter().any(|candidate| candidate == refname) {
+            return None;
+        }
+        let kind = fields.next()?;
+        let object = fields.next()?;
+        let peeled_kind = fields.next().unwrap_or("");
+        let peeled_object = fields.next().unwrap_or("");
+        Some((kind, object, peeled_kind, peeled_object))
+    });
+    let (kind, object, peeled_kind, peeled_object) = found
+        .next()
+        .context("unknown local ref, check your branch or fetch separately")?;
+    ensure!(
+        found.next().is_none(),
+        "ambiguous ref, use its full refs/ name"
+    );
+    let commit = if kind == "commit" {
+        object
+    } else if peeled_kind == "commit" {
+        peeled_object
+    } else {
+        anyhow::bail!("expected a commit");
+    };
+    ensure!(oid(commit), "expected a commit");
+    Ok(commit.into())
 }
 
 impl Git {
@@ -68,7 +87,6 @@ impl Git {
     pub(crate) fn ci_changes(root: &Path, base: &str) -> Result<(String, Vec<String>)> {
         ensure!(root.join(".git").exists(), "run at the checkout root");
         let id = revision(root, base)?;
-        let mut paths = std::collections::BTreeSet::new();
         let diff = [
             "diff",
             "--name-only",
@@ -82,12 +100,19 @@ impl Git {
         work.extend([id.as_str(), "--"]);
         let mut staged = diff.to_vec();
         staged.extend(["--cached", id.as_str(), "--"]);
-        for args in [
-            work,
-            staged,
-            vec!["ls-files", "--others", "--exclude-standard", "-z"],
-        ] {
-            let raw = git(root, &args, 1024 * 1024)?;
+        let untracked = vec!["ls-files", "--others", "--exclude-standard", "-z"];
+        let (r1, r2, r3) = thread::scope(|scope| {
+            let h1 = scope.spawn(|| git(root, &work, 1024 * 1024));
+            let h2 = scope.spawn(|| git(root, &staged, 1024 * 1024));
+            let r3 = git(root, &untracked, 1024 * 1024);
+            (
+                h1.join().expect("git diff work thread"),
+                h2.join().expect("git diff staged thread"),
+                r3,
+            )
+        });
+        let mut paths = std::collections::BTreeSet::new();
+        for raw in [r1?, r2?, r3?] {
             for item in std::str::from_utf8(&raw)?.split_terminator('\0') {
                 ensure!(crate::project::visible_path(item), "unclassified change");
                 paths.insert(item.to_owned());
@@ -99,8 +124,12 @@ impl Git {
 
     pub(crate) fn compare(root: &Path, base: &str, tip: &str, limit: usize) -> Result<Value> {
         ensure!(root.join(".git").exists(), "run at the checkout root");
-        let base = revision(root, base)?;
-        let tip = revision(root, tip)?;
+        let (base, tip) = thread::scope(|scope| {
+            let h = scope.spawn(|| revision(root, base));
+            let tip = revision(root, tip);
+            (h.join().expect("git base revision thread"), tip)
+        });
+        let (base, tip) = (base?, tip?);
         if tip == base {
             return Ok(
                 json!({"base":base,"tip":tip,"merge_base":base,"ahead":0,"behind":0,
@@ -108,37 +137,48 @@ impl Git {
                 "shared_paths":[],"partial":false,"includes_working_tree":false}),
             );
         }
-        let raw = git(root, &["merge-base", "--all", &base, &tip], 4096)
-            .context("no common ancestor in local history")?;
+        let range = format!("{base}...{tip}");
+        let (raw, counts) = thread::scope(|scope| {
+            let h = scope.spawn(|| {
+                git(root, &["merge-base", "--all", &base, &tip], 4096)
+                    .context("no common ancestor in local history")
+            });
+            let counts = git(
+                root,
+                &["rev-list", "--count", "--left-right", &range, "--"],
+                128,
+            );
+            (h.join().expect("git merge-base thread"), counts)
+        });
+        let raw = raw?;
         let common = std::str::from_utf8(&raw)?.trim();
         ensure!(oid(common), "expected exactly one common ancestor");
-        let counts = git(
-            root,
-            &[
-                "rev-list",
-                "--count",
-                "--left-right",
-                &format!("{base}...{tip}"),
-                "--",
-            ],
-            128,
-        )?;
+        let counts = counts?;
         let mut fields = std::str::from_utf8(&counts)?.split_ascii_whitespace();
         let behind = fields
             .next()
             .context("missing base count")?
             .parse::<u64>()?;
         let ahead = fields.next().context("missing tip count")?.parse::<u64>()?;
-        let changes = delta::stats(root, &[common, &tip], limit)?;
-        let upstream = if behind == 0 {
-            delta::Scope::default()
+        let (changes, upstream) = if behind == 0 {
+            (
+                delta::stats(root, &[common, &tip], limit)?,
+                delta::Scope::default(),
+            )
         } else {
-            delta::stats(root, &[common, &base], limit)?
+            let (changes, upstream) = thread::scope(|scope| {
+                let h = scope.spawn(|| delta::stats(root, &[common, &tip], limit));
+                let upstream = delta::stats(root, &[common, &base], limit);
+                (h.join().expect("git diff tip thread"), upstream)
+            });
+            (changes?, upstream?)
         };
+        let upstream_paths: HashSet<&str> =
+            upstream.files.iter().map(|y| y.path.as_str()).collect();
         let overlap: Vec<_> = changes
             .files
             .iter()
-            .filter(|x| upstream.files.iter().any(|y| x.path == y.path))
+            .filter(|x| upstream_paths.contains(x.path.as_str()))
             .map(|x| &x.path)
             .collect();
         Ok(

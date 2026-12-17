@@ -14,7 +14,10 @@ use anyhow::{Result, bail, ensure};
 use reply::{Page, finish};
 use serde::Deserialize;
 use serde_json::{Value, json};
-use std::thread;
+use std::{
+    sync::atomic::{AtomicUsize, Ordering},
+    thread,
+};
 
 pub(super) const MAX_CALLS: usize = 16;
 
@@ -43,7 +46,7 @@ fn work(tool: &str) -> Work {
 
 impl Toolset {
     pub(super) fn batch<R: Destination>(&mut self, args: &Value) -> Result<R> {
-        let Batch { calls, refresh } = serde_json::from_value(args.clone())?;
+        let Batch { calls, refresh } = Batch::deserialize(args)?;
         ensure!(
             (1..=MAX_CALLS).contains(&calls.len()),
             "expected 1–{MAX_CALLS} calls"
@@ -110,38 +113,57 @@ impl Toolset {
         };
         let remaining: Vec<_> = (0..pages.len()).filter(|&i| pages[i].is_none()).collect();
         let simple = |&i: &usize| work(&unique[i].tool) == Work::Inline;
-        // Large scans parallelize their own file reads. Never multiply
-        // their reader pools by the number of simultaneous tool calls.
+        // Large scans parallelize their own file reads. Keep scans sequential
+        // so reader pools never multiply, while running non-scan calls in parallel.
         let scan = |&i: &usize| work(&unique[i].tool) == Work::Scan;
-        let parallel =
-            if remaining.len() <= 1 || remaining.iter().all(simple) || remaining.iter().any(scan) {
-                1
-            } else {
-                crate::system::Budget::local().read_parallelism
-            };
-        for group in remaining.chunks(parallel) {
-            if group.len() == 1 || group.iter().all(simple) {
-                for &i in group {
-                    pages[i] = read(unique[i]);
-                }
-                continue;
+        let (scans, others): (Vec<usize>, Vec<usize>) = remaining.into_iter().partition(scan);
+        for i in scans {
+            pages[i] = read(unique[i]);
+        }
+        let parallel = if others.len() <= 1 || others.iter().all(simple) {
+            1
+        } else {
+            crate::system::Budget::local()
+                .read_parallelism
+                .min(others.len())
+                .max(1)
+        };
+        if parallel == 1 {
+            for i in others {
+                pages[i] = read(unique[i]);
             }
-            thread::scope(|scope| {
-                let mut tasks = Vec::new();
-                for &i in &group[1..] {
-                    let call = unique[i];
-                    tasks.push(thread::Builder::new().spawn_scoped(scope, move || read(call)));
+        } else {
+            let next = AtomicUsize::new(0);
+            let slots: Vec<std::sync::Mutex<Option<Page<R>>>> = (0..others.len())
+                .map(|_| std::sync::Mutex::new(None))
+                .collect();
+            let run_worker = || {
+                loop {
+                    let pos = next.fetch_add(1, Ordering::Relaxed);
+                    let Some(&idx) = others.get(pos) else { break };
+                    let page = read(unique[idx]);
+                    if let Ok(mut slot) = slots[pos].lock() {
+                        *slot = page;
+                    }
                 }
-                pages[group[0]] = read(unique[group[0]]);
-                for (task, &i) in tasks.into_iter().zip(&group[1..]) {
-                    pages[i] = match task {
-                        Ok(handle) => handle
-                            .join()
-                            .unwrap_or_else(|_| Some(Page::error("Read interrupted"))),
-                        Err(_) => read(unique[i]),
-                    };
+            };
+            thread::scope(|scope| {
+                let mut handles = Vec::with_capacity(parallel - 1);
+                for _ in 1..parallel {
+                    handles.push(thread::Builder::new().spawn_scoped(scope, run_worker));
+                }
+                run_worker();
+                for handle in handles.into_iter().flatten() {
+                    let _ = handle.join();
                 }
             });
+            for (pos, &idx) in others.iter().enumerate() {
+                pages[idx] = slots[pos]
+                    .lock()
+                    .ok()
+                    .and_then(|mut s| s.take())
+                    .or_else(|| Some(Page::error("Read interrupted")));
+            }
         }
         finish(&pages, &order, shared)
     }

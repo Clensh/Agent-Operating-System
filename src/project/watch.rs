@@ -85,6 +85,30 @@ fn observe(index: &Index) -> anyhow::Result<Watches> {
         openat,
     };
     use std::{collections::BTreeSet, os::fd::AsRawFd};
+    // Count unique directories before creating the inotify descriptor or
+    // opening any directory handles so >1,024-dir repos fail fast in memory.
+    let mut seen = BTreeSet::new();
+    let mut last = "";
+    for path in &index.paths {
+        let Some((parent, _)) = path.rsplit_once('/') else {
+            continue;
+        };
+        if parent == last {
+            continue;
+        }
+        last = parent;
+        let mut directory = parent;
+        loop {
+            if !seen.insert(directory) {
+                break;
+            }
+            anyhow::ensure!(seen.len() <= 1024, "watch budget exhausted");
+            let Some((next, _)) = directory.rsplit_once('/') else {
+                break;
+            };
+            directory = next;
+        }
+    }
     let descriptor = inotify::init(CreateFlags::CLOEXEC | CreateFlags::NONBLOCK)?;
     let register = |fd| {
         inotify::add_watch(
@@ -128,33 +152,13 @@ fn observe(index: &Index) -> anyhow::Result<Watches> {
         Err(rustix::io::Errno::NOENT) => {}
         Err(e) => return Err(e.into()),
     }
-    let mut seen = BTreeSet::new();
-    let mut last = "";
-    for path in &index.paths {
-        let Some((parent, _)) = path.rsplit_once('/') else {
-            continue;
-        };
-        if parent == last {
-            continue;
-        }
-        last = parent;
-        let mut directory = parent;
-        loop {
-            if !seen.insert(directory) {
-                break;
-            }
-            anyhow::ensure!(seen.len() <= 1024, "watch budget exhausted");
-            let file = super::files::open_relative(&index.root, directory, true)?;
-            let wd = register(file.as_raw_fd())?;
-            anyhow::ensure!(
-                directories.insert(wd, Some(directory.into())).is_none(),
-                "aliased directory watch"
-            );
-            let Some((next, _)) = directory.rsplit_once('/') else {
-                break;
-            };
-            directory = next;
-        }
+    for directory in seen {
+        let file = super::files::open_relative(&index.root, directory, true)?;
+        let wd = register(file.as_raw_fd())?;
+        anyhow::ensure!(
+            directories.insert(wd, Some(directory.into())).is_none(),
+            "aliased directory watch"
+        );
     }
     Ok(Watches {
         descriptor,

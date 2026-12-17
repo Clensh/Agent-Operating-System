@@ -29,9 +29,14 @@ pub struct Review {
 
 impl Git {
     pub fn review(&self, root: &Path, limit: usize) -> Result<Review> {
+        let (staged, unstaged) = std::thread::scope(|scope| {
+            let h = scope.spawn(|| stats(root, &["--cached"], limit));
+            let unstaged = stats(root, &[], limit);
+            (h.join().expect("git diff staged thread"), unstaged)
+        });
         Ok(Review {
-            staged: stats(root, &["--cached"], limit)?,
-            unstaged: stats(root, &[], limit)?,
+            staged: staged?,
+            unstaged: unstaged?,
             includes_untracked: false,
         })
     }
