@@ -4,6 +4,7 @@ import hashlib
 import json
 import os
 import stat
+import struct
 from contextlib import contextmanager
 from pathlib import Path
 
@@ -46,7 +47,41 @@ def _hash(path: str, info: os.stat_result, buffer: memoryview) -> str:
     return digest.hexdigest()
 
 
-def fingerprint(root: Path, *, internal_links: bool = False) -> str:
+def _nodes(root: Path):
+    # Pre-order, byte-for-byte identical to the release fingerprint order.
+    def walk(path, relative, info):
+        yield path, relative, info
+        if stat.S_ISDIR(info.st_mode):
+            with os.scandir(path) as entries:
+                children = sorted(entries, key=lambda e: e.name)
+            prefix = relative + "/" if relative else ""
+            for child in children:
+                yield from walk(child.path, prefix + child.name, child.stat(follow_symlinks=False))
+
+    return walk(os.fspath(root), "", root.lstat())
+
+
+class TreeStamp:
+    """Bind the metadata observed during a full hash to the brief switch window."""
+
+    def __init__(self) -> None:
+        self._digest = hashlib.sha256()
+
+    def add(self, name: str, info: os.stat_result) -> None:
+        self._digest.update(os.fsencode(name))
+        self._digest.update(struct.pack("!x7Q2q", *_identity(info)))
+
+    def check(self, root: Path) -> None:
+        current = TreeStamp()
+        for _, name, info in _nodes(root):
+            current.add(name, info)
+        if current._digest.digest() != self._digest.digest():
+            raise ValueError("tool installation changed since verification")
+
+
+def fingerprint(
+    root: Path, *, internal_links: bool = False, stamp: TreeStamp | None = None
+) -> str:
     """Bind the whole tree including executable bits and empty directories.
 
     Never skip unreadable subtrees. An empty tree must differ from a failed
@@ -59,7 +94,9 @@ def fingerprint(root: Path, *, internal_links: bool = False) -> str:
     window = memoryview(bytearray(256 * 1024))
     resolved_root = root.resolve() if internal_links else None
 
-    def visit(path: str, relative: str, info: os.stat_result) -> None:
+    for path, relative, info in _nodes(root):
+        if stamp is not None:
+            stamp.add(relative, info)
         mode = info.st_mode
         if info.st_uid != owner:
             raise ValueError("unexpected owner or unsafe release permissions")
@@ -69,7 +106,7 @@ def fingerprint(root: Path, *, internal_links: bool = False) -> str:
             if target.is_absolute() or not link.resolve(strict=True).is_relative_to(resolved_root):
                 raise ValueError("external tool link")
             digest.update(encode([relative, "link", str(target)]).encode())
-            return
+            continue
         if mode & 0o7022:
             raise ValueError("unexpected owner or unsafe release permissions")
         directory = stat.S_ISDIR(mode)
@@ -81,12 +118,4 @@ def fingerprint(root: Path, *, internal_links: bool = False) -> str:
             raise ValueError("unexpected release file type or link")
         if relative:
             digest.update(encode([relative, stat.S_IMODE(mode), content]).encode())
-        if directory:
-            with os.scandir(path) as entries:
-                children = sorted(entries, key=lambda e: e.name)
-            prefix = relative + "/" if relative else ""
-            for child in children:
-                visit(child.path, prefix + child.name, child.stat(follow_symlinks=False))
-
-    visit(os.fspath(root), "", root.lstat())
     return digest.hexdigest()

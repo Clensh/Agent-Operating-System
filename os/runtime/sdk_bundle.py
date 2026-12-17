@@ -10,7 +10,7 @@ import tarfile
 from pathlib import Path
 
 from artifact import fetch
-from integrity import fingerprint
+from integrity import TreeStamp, fingerprint
 
 PROVIDERS = {"codex", "claude", "t3"}
 NODES = {"node", "node24"}
@@ -24,8 +24,8 @@ MAX_EXPANDED = 950 * 1024 * 1024
 XZ = NODES | {"zig"}
 
 
-def tree_digest(name: str, root: Path) -> str:
-    return fingerprint(root, internal_links=name in {"swift", "node24"})
+def tree_digest(name: str, root: Path, stamp: TreeStamp | None = None) -> str:
+    return fingerprint(root, internal_links=name in {"swift", "node24"}, stamp=stamp)
 
 
 def verify(file: Path, spec: dict) -> None:

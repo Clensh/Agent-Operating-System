@@ -226,3 +226,75 @@ class WorkspaceTools(unittest.TestCase):
         self.assertEqual(
             (self.root / "etc/agent-os/providers.json").read_bytes(), self.manifest.read_bytes()
         )
+
+    def verified(self):
+        import toolguard
+
+        return toolguard.verified(OS / "runtime/providers.py", self.manifest, self.root)
+
+    def test_approval_is_required_after_offline_verification(self):
+        providers.prepare(self.manifest, self.root, self.cache)
+        entry = self.sdk / "bin/uv"
+        with self.verified():
+            self.assertFalse(entry.is_symlink())
+        self.assertFalse(entry.is_symlink())
+        self.assertFalse((self.root / "etc/agent-os/providers.json").exists())
+        with self.verified() as install:
+            self.assertFalse(entry.is_symlink())
+            install()
+            self.assertTrue(entry.is_symlink())
+            with self.assertRaises(RuntimeError):
+                install()
+        self.assertEqual(entry.readlink(), Path("/opt/agent-os/tools/uv-1.0.0/uv"))
+
+    def test_changed_tool_aborts_before_linking_even_with_the_original_size_and_mtime(self):
+        import os
+
+        providers.prepare(self.manifest, self.root, self.cache)
+        tool = self.root / "opt/agent-os/tools/uv-1.0.0/uv"
+        old = tool.stat()
+        with self.verified() as install:
+            different = tool.with_suffix(".tmp")
+            different.write_bytes(b"x" * old.st_size)
+            different.chmod(old.st_mode)
+            os.utime(different, ns=(old.st_atime_ns, old.st_mtime_ns))
+            different.replace(tool)
+            with self.assertRaisesRegex(RuntimeError, "activation"):
+                install()
+        self.assertFalse((self.sdk / "bin/uv").is_symlink())
+        with self.assertRaisesRegex(RuntimeError, "verification"):
+            with self.verified():
+                self.fail("corruption must fail before closing the gate")
+
+    def test_a_new_file_in_a_verified_directory_cancels_the_switch(self):
+        providers.prepare(self.manifest, self.root, self.cache)
+        with self.verified() as install:
+            (self.root / "opt/agent-os/tools/uv-1.0.0/unexpected").touch()
+            with self.assertRaisesRegex(RuntimeError, "activation"):
+                install()
+        self.assertFalse((self.sdk / "bin/uv").is_symlink())
+
+    def test_manifest_and_permissions_must_still_match_at_approval(self):
+        providers.prepare(self.manifest, self.root, self.cache)
+        entry = self.root / "opt/agent-os/tools/uv-1.0.0/uv"
+        original = self.trees.read_bytes()
+        for event in ("manifest", "permissions", "missing"):
+            with self.subTest(event=event):
+                with self.verified() as install:
+                    if event == "manifest":
+                        trees = json.loads(original)
+                        trees["uv"]["tree_sha256"] = "0" * 64
+                        self.trees.write_text(json.dumps(trees))
+                    elif event == "permissions":
+                        mode = entry.stat().st_mode
+                        entry.chmod(mode | 0o002)
+                    else:
+                        entry.unlink()
+                    with self.assertRaisesRegex(RuntimeError, "activation"):
+                        install()
+                self.assertFalse((self.sdk / "bin/uv").is_symlink())
+                self.assertFalse((self.root / "etc/agent-os/providers.json").exists())
+                if event == "manifest":
+                    self.trees.write_bytes(original)
+                elif event == "permissions":
+                    entry.chmod(mode)

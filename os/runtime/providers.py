@@ -8,6 +8,7 @@ import json
 import os
 import re
 import shutil
+import socket
 import sys
 import tempfile
 from pathlib import Path
@@ -17,15 +18,23 @@ HERE = Path(__file__).resolve().parent
 sys.path[:0] = [str(HERE), str(HERE.parent / "update")]
 import sdk_bundle
 import toolchain
+from integrity import TreeStamp
 from sdk_bundle import COMPANIONS, PROVIDERS, SUPPORT
 
 
-def stage(name: str, spec: dict, tools: Path, cache: Path | None, offline: bool) -> Path:
+def stage(
+    name: str,
+    spec: dict,
+    tools: Path,
+    cache: Path | None,
+    offline: bool,
+    stamp: TreeStamp | None = None,
+) -> Path:
     entry = sdk_bundle.validate(name, spec)
     target = tools / f"{name}-{spec['version']}"
     expected = spec["tree_sha256"]
     if target.exists() or target.is_symlink():
-        if sdk_bundle.tree_digest(name, target) != expected:
+        if sdk_bundle.tree_digest(name, target, stamp) != expected:
             raise ValueError(f"{name} installed files differ from the signed release")
     else:
         if offline:
@@ -71,9 +80,19 @@ def tools_for(manifest: Path) -> dict[str, dict]:
 def prepare(
     manifest: Path, root: Path, cache: Path | None = None, *, offline=False
 ) -> dict[str, Path]:
-    specs = tools_for(manifest)
+    return _prepare(tools_for(manifest), root, cache, offline)
+
+
+def _prepare(
+    specs: dict[str, dict],
+    root: Path,
+    cache: Path | None,
+    offline: bool,
+    stamps: dict[str, TreeStamp] | None = None,
+) -> dict[str, Path]:
     tools = root / "opt/agent-os/tools"
-    tools.mkdir(mode=0o755, parents=True, exist_ok=True)
+    if not offline:
+        tools.mkdir(mode=0o755, parents=True, exist_ok=True)
     if root == Path("/") and not offline:
         # Leave room for the archive, expanded tree, and the system reserve.
         required = sum(
@@ -91,12 +110,46 @@ def prepare(
         reverse=True,
     )
     with concurrent.futures.ThreadPoolExecutor(2) as pool:
-        tasks = {n: pool.submit(stage, n, spec, tools, cache, offline) for n, spec in ordered}
+        tasks = {
+            n: pool.submit(stage, n, spec, tools, cache, offline, stamps[n] if stamps else None)
+            for n, spec in ordered
+        }
         return {name: tasks[name].result() for name in specs}
 
 
 def provision(manifest: Path, root: Path, cache: Path | None, *, offline=False) -> None:
     links = prepare(manifest, root, cache, offline=offline)
+    _publish(manifest, root, links)
+
+
+def guarded(manifest: Path, root: Path, fd: int, native: bool) -> None:
+    # Each complete content digest is checked in this same isolated process
+    # before READY. No previous verification or external receipt is accepted.
+    from toolguard import DONE, INSTALL, READY
+
+    with socket.socket(fileno=fd) as peer:
+        peer.settimeout(240)
+        specs = tools_for(manifest)
+        stamps = {name: TreeStamp() for name in specs}
+        links = _prepare(specs, root, None, offline=True, stamps=stamps)
+        peer.sendall(READY)
+        if peer.recv(1) != INSTALL:
+            return
+        if specs != tools_for(manifest):
+            raise ValueError("tool manifest changed since verification")
+        tools = root / "opt/agent-os/tools"
+        for name, spec in specs.items():
+            stamps[name].check(tools / f"{name}-{spec['version']}")
+        if native:
+            slot = manifest.parent.parent
+            if toolchain.needs_provisioning(slot):
+                raise ValueError("tool activation cannot install packages")
+            toolchain.provision(slot, prepare=False)
+        _publish(manifest, root, links)
+        peer.sendall(DONE)
+
+
+def _publish(manifest: Path, root: Path, links: dict[str, Path]) -> None:
     sdk = root / "opt/agent-os/sdk"
     (sdk / "bin").mkdir(mode=0o755, parents=True, exist_ok=True)
     for name, commands in COMPANIONS.items():
@@ -140,13 +193,18 @@ if __name__ == "__main__":
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--prepare-only", action="store_true")
     mode.add_argument("--activate-only", action="store_true")
+    parser.add_argument("--ready-fd", type=int, help=argparse.SUPPRESS)
     args = parser.parse_args()
     os.umask(0o022)
     slot = args.manifest.resolve().parent.parent
     native = (
         args.root == Path("/") and not args.cache and slot.parent == Path("/opt/agent-os/releases")
     )
-    if args.prepare_only:
+    if args.ready_fd is not None:
+        if not args.activate_only or args.cache is not None:
+            parser.error("an activation handshake requires offline mode")
+        guarded(args.manifest.resolve(), args.root, args.ready_fd, native)
+    elif args.prepare_only:
         prepare(args.manifest, args.root, args.cache)
         if native:
             toolchain.provision(slot, prepare=True)

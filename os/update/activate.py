@@ -5,6 +5,8 @@ from __future__ import annotations
 import os
 import subprocess
 import time
+from collections.abc import Callable
+from contextlib import nullcontext
 from pathlib import Path
 
 import gate
@@ -14,6 +16,7 @@ import roles
 import slots
 import stage
 import toolchain
+import toolguard
 from common import (
     BASE,
     BOOT,
@@ -48,8 +51,11 @@ def select(slot: Path) -> None:
     sync_dir(BASE)
 
 
-def configure(root: Path) -> None:
-    stage.components(root, prepare=False)
+def configure(root: Path, install: Callable[[], None] | None = None) -> None:
+    if install is None:
+        stage.components(root, prepare=False)
+    else:
+        install()
     if (CONFIG / "owner").is_file() and (root / "os/native/policy").exists():
         for script in ("policy", "resources"):
             subprocess.run([root / "os/native" / script], check=True, timeout=30)
@@ -66,11 +72,11 @@ def profile(tx: dict, action: str) -> None:
             os.sync()
 
 
-def start(root: Path, kind: str) -> None:
+def start(root: Path, kind: str, install: Callable[[], None] | None = None) -> None:
     # A bad service may have exhausted its restart budget. Clear the failure
     # counter before testing a different binary, including on rollback.
     if kind == "runtime":
-        configure(root)
+        configure(root, install)
     units = [CONSOLE, "agent-console.socket"]
     if kind != "live":
         units.append(WORKER)
@@ -146,18 +152,7 @@ def finish(tx: dict) -> None:
         print(f"Release cleanup deferred ({type(error).__name__})")
 
 
-def apply(*, initial: bool = False) -> None:
-    pending = load(PENDING)
-    if not pending:
-        return
-    ledger = load(stage.LEDGER)
-    target = RELEASES / str(pending["sequence"])
-    if (
-        not ledger
-        or load(target / "metadata.json") != ledger
-        or any(pending.get(k) != v for k, v in ledger.items())
-    ):
-        raise ValueError("uncommitted staging record")
+def _paused(pending: dict, *, initial: bool) -> bool:
     if pending["expires"] <= time.time():
         if initial:
             raise ValueError("release expired before installation")
@@ -172,18 +167,65 @@ def apply(*, initial: bool = False) -> None:
         report(
             "Expired", "The staged release expired. Waiting for a newer signed release."
         )
-        return
+        return True
     if not initial and (CONFIG / "hold").exists():
         idle.reset()
         report("On hold", "Release activation paused by the operator.")
+        return True
+    return False
+
+
+def _still_ready(target: Path, pending: dict, ledger: dict) -> bool:
+    # Slow tool IO can outlast the remaining validity window. Redo every
+    # mutable admission check before writing the journal or closing the gate.
+    if (
+        load(PENDING) != pending
+        or load(stage.LEDGER) != ledger
+        or load(target / "metadata.json") != ledger
+        or not _valid_target(target, pending)
+        or toolchain.needs_provisioning(target)
+    ):
+        raise ValueError("the staged release has changed during verification")
+    return not _paused(pending, initial=False) and not _resumed(pending)
+
+
+def _resumed(pending: dict, *, closed: bool = False) -> bool:
+    if not idle.reason(pending["reboot"]):
+        return False
+    if closed:
+        gate.reopen()
+    idle.reset()
+    if closed:
+        clear(TRANSACTION)
+    report("Waiting for idle", "Work resumed during the final check.")
+    return True
+
+
+def _valid_target(target: Path, pending: dict) -> bool:
+    return (
+        pending["fingerprint"] == slots.fingerprint(target)
+        and stage.kind(target) == pending["activation"]
+    )
+
+
+def apply(*, initial: bool = False) -> None:
+    pending = load(PENDING)
+    if not pending:
+        return
+    ledger = load(stage.LEDGER)
+    target = RELEASES / str(pending["sequence"])
+    if (
+        not ledger
+        or load(target / "metadata.json") != ledger
+        or any(pending.get(k) != v for k, v in ledger.items())
+    ):
+        raise ValueError("uncommitted staging record")
+    if _paused(pending, initial=initial):
         return
     kind = pending["activation"]
     if not initial and kind != "live" and not idle.permitted(pending["reboot"]):
         return
-    if (
-        pending["fingerprint"] != slots.fingerprint(target)
-        or stage.kind(target) != kind
-    ):
+    if not _valid_target(target, pending):
         raise ValueError("the staged release has changed")
     if initial:
         if CURRENT.exists() or kind != "runtime":
@@ -198,6 +240,27 @@ def apply(*, initial: bool = False) -> None:
             }
         )
         return
+    # Only signed candidates supporting the one-shot offline protocol can
+    # prepare a switch ahead of the gate. Keep the synchronous path for
+    # package changes, bootstrap, older versions and all rollback attempts.
+    early = (
+        kind == "runtime"
+        and (target / "os/update/toolguard.py").is_file()
+        and not toolchain.needs_provisioning(target)
+    )
+    verification = (
+        toolguard.verified(target / "os/runtime/providers.py", target / "os/providers.json")
+        if early
+        else nullcontext()
+    )
+    with verification as install:
+        if install is not None and not _still_ready(target, pending, ledger):
+            return
+        _switch(target, pending, install)
+
+
+def _switch(target: Path, pending: dict, install: Callable[[], None] | None) -> None:
+    kind = pending["activation"]
     previous = load(CURRENT / "metadata.json")
     tx = {
         "new": pending["sequence"],
@@ -215,11 +278,7 @@ def apply(*, initial: bool = False) -> None:
     try:
         if kind != "live":
             gate.close()
-            if idle.reason(pending["reboot"]):
-                gate.reopen()
-                idle.reset()
-                clear(TRANSACTION)
-                report("Waiting for idle", "Work resumed during the final check.")
+            if _resumed(pending, closed=True):
                 return
             report(
                 "Activating",
@@ -237,7 +296,7 @@ def apply(*, initial: bool = False) -> None:
         select(target)
         if kind == "worker":
             gate.reopen()
-        start(target, kind)
+        start(target, kind, install)
         tx["phase"] = "verified"
         save(TRANSACTION, tx)
         finish(tx)
