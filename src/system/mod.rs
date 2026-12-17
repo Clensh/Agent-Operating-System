@@ -2,12 +2,15 @@ mod budget;
 mod capabilities;
 mod capacity;
 mod counters;
+#[cfg(target_os = "macos")]
+mod darwin;
 mod file_lock;
 pub(crate) use budget::Budget;
 pub use capabilities::capabilities;
 pub(crate) use capacity::stalls::{IoWindow, QuietIo};
 pub(crate) use file_lock::FileLock;
 pub mod github;
+mod memory;
 mod metrics;
 mod mode;
 pub use mode::Mode;

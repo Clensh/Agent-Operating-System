@@ -1,6 +1,8 @@
 use super::capacity::{Limits, MIB, wake};
 use serde::Serialize;
-use std::{path::Path, time::Instant};
+use std::path::Path;
+#[cfg(not(target_os = "macos"))]
+use std::time::Instant;
 
 pub(super) const BUILD_MEMORY: u64 = 640 * MIB;
 pub(super) const MIN_TASKS: u64 = 12;
@@ -78,6 +80,7 @@ impl Metrics {
     }
 }
 
+#[cfg(not(target_os = "macos"))]
 fn read(path: &str) -> String {
     super::counters::report(path).unwrap_or_default()
 }
@@ -92,6 +95,7 @@ pub(crate) fn disk(path: &Path) -> rustix::io::Result<(u64, u64)> {
 #[derive(Default)]
 pub struct Sampler {
     cpu: Option<(u64, u64)>,
+    #[cfg(not(target_os = "macos"))]
     previous: Option<(u64, u64, Instant)>,
 }
 
@@ -105,17 +109,19 @@ impl Sampler {
     // The idle console retains a real one-second CPU and memory trace.
     // Avoid service, disk, network and pressure queries until a consumer asks.
     pub(crate) fn vitals(&mut self) -> Metrics {
-        let mem = read("/proc/meminfo");
-        let bytes = |key| {
-            mem.lines()
-                .find(|l| l.starts_with(key))
-                .and_then(|l| l.split_whitespace().nth(1)?.parse::<u64>().ok())
-                .unwrap_or(0)
-                * 1024
-        };
+        let mem = super::memory::sample();
+        #[cfg(target_os = "macos")]
+        let busy = super::darwin::ticks().and_then(|(total, idle)| self.cpu_delta(total, idle));
+        #[cfg(not(target_os = "macos"))]
         let cpu = read("/proc/stat");
         Metrics {
+            #[cfg(target_os = "macos")]
+            cpu: busy,
+            #[cfg(not(target_os = "macos"))]
             cpu: self.cpu_sample(&cpu),
+            #[cfg(target_os = "macos")]
+            cores: super::budget::affinity(),
+            #[cfg(not(target_os = "macos"))]
             cores: cpu
                 .lines()
                 .filter(|l| {
@@ -123,8 +129,8 @@ impl Sampler {
                 })
                 .count()
                 .max(1),
-            mem_total: bytes("MemTotal:"),
-            mem_free: bytes("MemAvailable:"),
+            mem_total: mem.total.unwrap_or_default(),
+            mem_free: mem.available.unwrap_or_default(),
             ..Default::default()
         }
     }
@@ -146,6 +152,16 @@ impl Sampler {
         }
     }
 
+    #[cfg(target_os = "macos")]
+    pub fn measure(&mut self, workspace: &Path) -> Metrics {
+        Metrics {
+            load: super::darwin::load().unwrap_or_default(),
+            uptime: super::darwin::uptime().unwrap_or_default(),
+            ..self.admission(workspace, Limits::worker(false))
+        }
+    }
+
+    #[cfg(not(target_os = "macos"))]
     pub fn measure(&mut self, workspace: &Path) -> Metrics {
         let mut m = Metrics {
             load: read("/proc/loadavg")
@@ -184,24 +200,31 @@ impl Sampler {
         m
     }
 
+    #[cfg(any(test, not(target_os = "macos")))]
     fn cpu_sample(&mut self, stat: &str) -> Option<f64> {
         // guest and guest_nice duplicate time already included in user/nice.
-        let values: Vec<u64> = stat
-            .lines()
-            .next()?
-            .split_whitespace()
-            .skip(1)
-            .take(8)
-            .map(str::parse)
-            .collect::<Result<_, _>>()
-            .ok()?;
-        let idle = values.get(3)? + values.get(4)?;
-        let total: u64 = values.iter().sum();
+        let mut fields = stat.lines().next()?.split_ascii_whitespace();
+        if fields.next()? != "cpu" {
+            return None;
+        }
+        let mut ticks = [0u64; 8];
+        let mut count = 0;
+        for (out, value) in ticks.iter_mut().zip(fields) {
+            *out = value.parse().ok()?;
+            count += 1;
+        }
+        if count < 5 {
+            return None;
+        }
+        let total = ticks.into_iter().try_fold(0u64, u64::checked_add)?;
+        self.cpu_delta(total, ticks[3] + ticks[4])
+    }
+
+    fn cpu_delta(&mut self, total: u64, idle: u64) -> Option<f64> {
         let (old_total, old_idle) = self.cpu.replace((total, idle))?;
         let elapsed = total.checked_sub(old_total)?;
-        (elapsed > 0).then(|| {
-            100. * elapsed.saturating_sub(idle.saturating_sub(old_idle)) as f64 / elapsed as f64
-        })
+        let idle = idle.checked_sub(old_idle)?;
+        (elapsed > 0).then(|| 100. * elapsed.saturating_sub(idle) as f64 / elapsed as f64)
     }
 }
 
@@ -214,6 +237,12 @@ mod tests {
         assert_eq!(s.cpu_sample("cpu  1 0 0 7 0 0 0 0 0 0"), None);
         assert_eq!(s.cpu_sample("cpu  3 0 0 12 3 0 0 0 2 0"), Some(20.));
         assert_eq!(s.cpu_sample("cpu  0 0 0 1 0 0 0 0"), None);
+        // Missing or overflowing counters do not poison the next baseline.
+        assert_eq!(s.cpu_sample("cpu0 2 0 0 3 0"), None);
+        assert_eq!(s.cpu_sample("cpu 2 0 0 3"), None);
+        assert_eq!(s.cpu_sample("cpu 0 0 0 18446744073709551615 1"), None);
+        assert_eq!(s.cpu_sample("cpu 2 0 0 3 0"), Some(50.));
+        assert_eq!(s.cpu_sample("cpu 8 0 0 1 0"), None);
     }
     #[test]
     fn admission_reserves_space_for_the_host_and_interactive_work() {

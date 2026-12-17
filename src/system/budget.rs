@@ -2,7 +2,7 @@
 //! have entirely different limits. Never size a local build from host RAM alone.
 use super::capacity::stalls::{IoWindow, QuietIo};
 use super::capacity::{Limits, MIB};
-use super::counters;
+use super::memory;
 use serde::Serialize;
 
 #[derive(Debug, Clone, Copy, Serialize)]
@@ -173,28 +173,17 @@ impl Budget {
             } else {
                 Limits::maximum()
             },
-            Self::host_memory("MemTotal:"),
+            memory::sample().total,
             affinity(),
             64,
             true,
         )
     }
 
-    fn host_memory(key: &str) -> Option<u64> {
-        counters::report("/proc/meminfo").ok().and_then(|s| {
-            let line = s.lines().find(|line| line.starts_with(key))?;
-            line.split_whitespace()
-                .nth(1)?
-                .parse::<u64>()
-                .ok()?
-                .checked_mul(1024)
-        })
-    }
-
     fn sample(ceiling: usize, limits: Limits, share: bool) -> Self {
         Self::with_ceiling(
             limits,
-            Self::host_memory("MemAvailable:"),
+            memory::sample().available,
             affinity(),
             ceiling,
             share,

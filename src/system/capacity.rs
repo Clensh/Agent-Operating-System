@@ -213,6 +213,9 @@ impl Limits {
     }
 
     fn for_process(mode: Measure, watch: Option<&mut wake::Sample>) -> Self {
+        if cfg!(target_os = "macos") {
+            return Self::default();
+        }
         let mut limits = Self::base(mode);
         if let Some(relative) = current_group() {
             limits.hierarchy(Path::new(CGROUP_ROOT), &relative, mode, watch);
