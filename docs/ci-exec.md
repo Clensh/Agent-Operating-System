@@ -9,6 +9,8 @@ aos ci exec -- npm test
 
 The first command estimates capacity without starting the program. It can succeed with a missing executable. Only the second command runs the tests. Each launch samples the current limits again.
 
+On Linux the memory estimate combines host `MemAvailable` with visible cgroup headroom. On a Mac the CLI uses the [Mach VM counters](https://github.com/apple-oss-distributions/xnu/blob/main/osfmk/mach/vm_statistics.h) and physical memory. It counts free pages plus the smaller of inactive pages and file-backed pages excluding speculative pages. [The kernel already includes speculative pages in the free count](https://github.com/apple-oss-distributions/xnu/blob/main/osfmk/kern/host.c). It adds no swap or compressed memory. This is an estimate of potential headroom. Other processes can consume it and some cached pages may remain in use.
+
 ## Use the same entry point everywhere
 
 | Task | Example |
@@ -51,6 +53,8 @@ pool='{"env":[{"name":"BUILD_WORKERS","max":2},{"name":"TEST_WORKERS","max":6}],
 aos ci exec --memory-mib 512 --worker-pool "$pool" -- npm run test:ci
 ```
 
+For phases that run one after another, [size each phase's memory and task budget](worker-pools.md#when-phases-need-different-resources). Use the same pool settings with `--plan` to see exactly which counts the runner would receive.
+
 Use positive integers for inherited worker limits. An empty variable is an invalid limit. Omit an unset override. With no `env` in a pool the executable must take a worker count argument.
 
 ```sh
@@ -63,7 +67,7 @@ aos ci exec --memory-mib 384 --worker-pool '{"max":4,"worker_mib":128}' -- \
 For an existing workflow, set up the CLI once per job and use the [step output](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-commands#setting-an-output-parameter) for its absolute path. Install the project's toolchain and dependencies as usual. Put the CLI path in an environment variable and quote it at the point of use.
 
 ```yaml
-- uses: Clensh/Agent-Operating-System@v0.9.22
+- uses: Clensh/Agent-Operating-System@v0.9.23
   id: aos
   with:
     setup-only: 'true'
@@ -80,7 +84,7 @@ Pin the reviewed 40-character release commit in a production workflow. A full co
 Use a trusted checkout of the desired **released** Agent OS tag, with a matching signing key list. On Linux x86-64 or ARM64, Python 3.12+, curl and OpenSSH are required. The installer refuses an existing destination, including a symlink. A failed verification produces no executable path.
 
 ```sh
-AOS=$(python3 -IB scripts/runner_setup.py "$HOME/agent-os-0.9.22" --commit "$(git rev-parse HEAD)") &&
+AOS=$(python3 -IB scripts/runner_setup.py "$HOME/agent-os-0.9.23" --commit "$(git rev-parse HEAD)") &&
   "$AOS" --version && printf '%s\n' "$AOS"
 ```
 

@@ -1,0 +1,136 @@
+#!/usr/bin/env python3
+"""Measure a real two-phase command once per private Linux cgroup.
+
+Use an unprivileged, offline test environment with CPython 3.12's testsuite,
+Node 24, playwright-core and the matching Chromium build. Use a fresh cgroup
+per invocation so memory.peak and pids.peak cover only this fixture and job.
+Compare the same binary with and without --separate, or pass an older binary
+as a control. No warmup, retries, result reuse or website checkout.
+"""
+
+import argparse
+import json
+import os
+import re
+import runpy
+import subprocess as sp
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+HERE = Path(__file__).resolve()
+PYTHON = [sys.executable, "-IB"]
+# CPython's test_int changes its skip set when conversion takes less than
+# 1/64 s. Use a fixed set of modules without this timer-dependent outcome.
+MODULES = (
+    "test_pickle test_sqlite3 test_heapq test_statistics test_sort test_array "
+    "test_bisect test_math test_decimal test_binascii test_csv test_float test_difflib "
+    "test_fractions test_struct test_unicodedata"
+).split()
+UNIT, BROWSER = "UNIT_TEST_WORKERS", "BROWSER_TEST_WORKERS"
+
+
+def execute(argv, log):
+    start = time.monotonic_ns()
+    child = sp.run(argv, stdout=sp.PIPE, stderr=sp.STDOUT, timeout=180)
+    elapsed = (time.monotonic_ns() - start) // 1000
+    Path(log).write_bytes(child.stdout)
+    if child.returncode:
+        raise SystemExit(Path(log).read_text()[-1800:])
+    return elapsed
+
+
+def job():
+    unit, browser = (os.environ[name] for name in (UNIT, BROWSER))
+    python = PYTHON + ["-m", "test", "-j", unit, "--randseed", "177", "--junit-xml", "unit.xml"]
+    node = ["node", "--test", "--test-reporter=tap", "--test-concurrency=" + browser]
+    data = {
+        "width": {UNIT: int(unit), BROWSER: int(browser)},
+        "unit_us": execute(python + MODULES, "unit.log"),
+        "browser_us": execute(node + [HERE.parent / "qa/console_phases.cjs"], "browser.tap"),
+    }
+    Path("timing.json").write_text(json.dumps(data))
+
+
+def verify(folder, helpers):
+    data = json.loads((folder / "timing.json").read_text())
+    out = (folder / "unit.log").read_text()
+    n = len(MODULES)
+    assert "Result: SUCCESS" in out and "Using random seed: 177" in out, out[-400:]
+    assert f"Total test files: run={n}/{n}" in out, out[-400:]
+    assert f"using {data['width'][UNIT]} worker" in out, out[:400]
+    seen = re.findall(rf"\[ *\d+/{n}\] (test[_a-zA-Z0-9.]+) passed\b", out)
+    assert sorted(seen) == sorted(MODULES), seen
+    unit = helpers["scores"](folder / "unit.xml")
+    tap = (folder / "browser.tap").read_text()
+    names = re.findall(r"^ok \d+ - (.+)$", tap, re.M)
+    assert len(set(names)) == len(names) == 4 and data["width"][BROWSER] == 1
+    for key in ("tests", "pass", "fail", "skipped", "cancelled", "todo"):
+        assert re.findall(rf"^# {key} (\d+)$", tap, re.M) == [
+            "4" if key in ("tests", "pass") else "0"
+        ], tap[-250:]
+    data.update(
+        inventory=helpers["digest"]([[x[:2] for x in unit], sorted(names)]),
+        listed=len(unit) + len(names),
+        skipped=sum(s for k, s, t in unit),
+        sequence=seen,
+        test_body_us=sum(t for k, s, t in unit if not s),
+        unit_cases=unit,
+        browser_cases=names,
+    )
+    return data
+
+
+def measure(binary, separate):
+    helpers = runpy.run_path(str(HERE.with_name("benchmark-pools")))
+    pool = {
+        "max": 4,
+        "worker_mib": 268,
+        "worker_tasks": 148,
+        "coordinator_tasks": 28,
+        "env": [{"name": UNIT, "max": 4}, {"name": BROWSER, "max": 1}],
+    }
+    if separate:
+        pool["env"][0].update(worker_mib=96, worker_tasks=16)
+    if not os.geteuid() or not __debug__ or {UNIT, BROWSER, "AOS_THREADS"}.intersection(os.environ):
+        raise SystemExit("Use unprivileged Python with assertions and no inherited worker settings")
+    assert Path("/proc/self/cgroup").read_text().strip() == "0::/"
+    assert os.environ.get("PLAYWRIGHT_BROWSERS_PATH"), "Use a preinstalled Chromium build"
+    cgroup = Path("/sys/fs/cgroup")
+    cmd = ["--memory-mib", "352", "--worker-pool", json.dumps(pool), "--", *PYTHON, HERE, "--job"]
+    base = [binary, "ci", "exec"]
+    with tempfile.TemporaryDirectory() as temp:
+        plan = json.loads(sp.check_output(base + ["--plan", *cmd], cwd=temp))
+        before = helpers["counters"]()
+        start = time.monotonic_ns()
+        sp.run(base + cmd, cwd=temp, check=True, stdout=sp.PIPE, timeout=390)
+        wall = (time.monotonic_ns() - start) // 1000
+        after = helpers["counters"]()
+        assert before["faults"] == after["faults"] == 0 and before["caps"] == after["caps"]
+        data = verify(Path(temp), helpers)
+    assert data["width"] == plan["worker_pool"]["phase_workers"], (data["width"], plan)
+    data.update(
+        separate=separate,
+        binary_sha256=helpers["sha"](binary.read_bytes()),
+        wall_us=wall,
+        plan=plan,
+        caps=after["caps"],
+        cpu_us=after["cpu"] - before["cpu"],
+        throttled_us=after["throttled"] - before["throttled"],
+        stalls_us=after["stalls"] - before["stalls"],
+        memory_bytes=int((cgroup / "memory.peak").read_text()),
+        tasks=int((cgroup / "pids.peak").read_text()),
+    )
+    print(json.dumps(data, separators=(",", ":")))
+
+
+if __name__ == "__main__":
+    if sys.argv[1:] == ["--job"]:
+        job()
+    else:
+        parser = argparse.ArgumentParser(description=__doc__)
+        parser.add_argument("binary", type=Path)
+        parser.add_argument("--separate", action="store_true")
+        args = parser.parse_args()
+        measure(args.binary.resolve(strict=True), args.separate)

@@ -82,8 +82,10 @@ cost can cause a return to fewer workers.
 Use --fresh to compare ordinary sizing without changing history.
 Only sequential phases can share a pool. An env list of names shares one
 count. Use a list of {"name":"BUILD_WORKERS","max":2} objects for separate
-limits. Budget for the most expensive phase, leave adaptive off and check
-worker_pool.phase_workers.
+limits. Budget the largest worker_mib and worker_tasks at the pool level.
+Lighter phases may set smaller positive values on their objects. Leave
+adaptive off. Check worker_pool.phase_workers and the memory and task
+reservations. Include persistent child processes in the fixed costs.
 For pytest use report pytest, a plain terminal summary and --color=no.
 For Vitest use report vitest with one default terminal summary.
 Both count passes only. For JUnit XML use report junit with exactly one

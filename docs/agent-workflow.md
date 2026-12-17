@@ -4,6 +4,8 @@ Run these commands in the Agent OS terminal under the workstation account. For q
 
 For existing test scripts, [preview the resource budget](ci-exec.md) with `aos ci exec --plan -- npm test`. Run the same command with `aos ci exec -- npm test`. Substitute the project’s actual test command and preserve its arguments and checks.
 
+For a script with sequential phases, check which worker variables the project actually reads. Use [separate phase estimates](worker-pools.md#when-phases-need-different-resources) only after confirming the phases never overlap. Preserve lower user limits. Compare wall time, CPU time, memory, test identities and skips. A faster run with changed coverage needs investigation.
+
 ## Discover the available tools
 
 ```sh

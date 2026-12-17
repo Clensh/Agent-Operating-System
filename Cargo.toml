@@ -1,6 +1,6 @@
 [package]
 name = "agent-os"
-version = "0.9.22"
+version = "0.9.23"
 edition = "2024"
 rust-version = "1.91"
 default-run = "aos"
@@ -40,8 +40,8 @@ sha2 = { version = "0.10", features = ["asm"] }
 [target.'cfg(target_arch = "x86_64")'.dependencies]
 cpufeatures = "0.2.17"
 
-# Raw, non-reaping waitid CPU measurement on these Linux LP64 ABIs.
-[target.'cfg(all(target_os = "linux", any(target_arch = "x86_64", target_arch = "aarch64"), target_pointer_width = "64"))'.dependencies]
+# Mach host counters on macOS and non-reaping waitid CPU timing on Linux.
+[target.'cfg(any(target_os = "macos", all(target_os = "linux", any(target_arch = "x86_64", target_arch = "aarch64"), target_pointer_width = "64")))'.dependencies]
 libc = "0.2.191"
 
 [dev-dependencies]

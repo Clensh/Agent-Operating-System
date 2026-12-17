@@ -41,6 +41,33 @@ One command may run a memory-intensive build and then a larger parallel test gro
 
 Place this object in `worker_pool`. Set `memory_mib` to cover the parent and the most expensive first worker. If four workers fit, the two phases receive two and four. The scheduler reserves four workers, 108 tasks and an additional 768 MiB. An inherited `BUILD_WORKERS=1` reduces only the first phase. Check `worker_pool.phase_workers` after the run. Keep `adaptive` off. If phases overlap, use separate budgeted steps.
 
+### When phases need different resources
+
+A browser might need many more threads than a unit worker. Charging that much for every unit worker can leave CPUs idle. If a single command **finishes one phase before starting the next**, give the lighter phase its own estimates. This example uses a command that reads both variables. It keeps one browser worker and allows up to four unit workers.
+
+```sh
+pool='{"max":4,"worker_mib":268,"worker_tasks":148,"coordinator_tasks":28,"env":[{"name":"UNIT_TEST_WORKERS","max":4,"worker_mib":96,"worker_tasks":16},{"name":"BROWSER_TEST_WORKERS","max":1}]}'
+aos ci exec --plan --memory-mib 352 --worker-pool "$pool" -- ./run-tests
+aos ci exec --memory-mib 352 --worker-pool "$pool" -- ./run-tests
+```
+
+The pool supplies the largest cost in **each** dimension. Each phase inherits both costs unless it specifies smaller positive integers. A task is a process or thread. A phase can set `worker_tasks` only when the pool has a task estimate. CPU cost remains common to the whole command. Start with measured high-water marks and include a margin. The numbers here describe a small test fixture.
+
+The example pays 84 MiB of fixed costs plus the largest first worker. The coordinator uses 28 task slots. With four CPUs and at least 468 MiB and 176 task slots available for this command, the scheduler can fit four unit workers and one browser worker at different times.
+
+| Reservation | Unit phase | Browser phase | Peak used for admission |
+| --- | ---: | ---: | ---: |
+| Memory including coordinator | 84 + 4 × 96 MiB | 84 + 268 MiB | 468 MiB |
+| Tasks including coordinator | 28 + 4 × 16 | 28 + 148 | 176 |
+| CPUs | 4 | 1 | 4 |
+
+For the next CPU slot, at least one phase must have room for **both** its memory and its tasks. A phase with spare memory and a different phase with spare tasks cannot qualify together. Once the CPU slots are allocated, the scheduler can still add memory and tasks for heavier phases. It shares spare capacity across pending commands one worker at a time. Running commands retain their reservations until they finish.
+
+- Inspect `phase_workers` in the planned or completed `worker_pool`. It lists the values supplied to the program. `workers` and `AOS_THREADS` give the peak count. When the counts differ, the live view shows the range. The preview names the phases.
+- `memory_limited_phases` and `task_limited_phases` identify which part of the reservation would need to grow for one more worker, up to each phase's own maximum and the pool's current width. Both can apply. A command can reach its peak worker count while one phase is constrained.
+- Check `memory_plan_mib` and `task_plan` in `aos ci plan`. Foreground plans and completed steps include `reserved_mib` and, if requested, `worker_pool.reserved_tasks`. The host can get busier before launch. A preview never holds capacity.
+- A runner that ignores a variable receives no benefit. If a phase keeps browsers, services or threads alive across the boundary, count those in the fixed costs or use separate steps. These estimates guide scheduling. They do not enforce a limit on the child or change how the runner isolates tests.
+
 ## Why a worker count changes
 
 The scheduler checks actual room again as steps complete. A stall during setup can limit the first command. Once a later sample is clear, another pool can use the available slots. It keeps both the original resource envelope and the current limits. A command that has already started keeps its worker count.
