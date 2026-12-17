@@ -3,6 +3,7 @@
 use super::{
     Budget, Plan, Pool,
     admission::{Allocation, ThreadPlan},
+    recovery::Holds,
 };
 use anyhow::{Result, ensure};
 use futures_util::{StreamExt, stream::FuturesUnordered};
@@ -70,12 +71,14 @@ impl<'a> Scheduler<'a> {
         self,
         start: impl Fn(usize, Instant, Allocation) -> F,
     ) -> Result<Value> {
-        self.run_observed(None, start, |_, _| {}, || None).await
+        self.run_observed(None, &Holds::default(), start, |_, _| {}, || None)
+            .await
     }
 
     pub async fn run_observed<F: Future<Output = Result<Value>>>(
         self,
         waiting_since: Option<Instant>,
+        holds: &Holds,
         start: impl Fn(usize, Instant, Allocation) -> F,
         mut observe: impl FnMut(&[Value], usize),
         mut released: impl FnMut() -> Option<(usize, usize)>,
@@ -98,9 +101,11 @@ impl<'a> Scheduler<'a> {
         let mut grant = None;
         let mut evidence = idle::Evidence::default();
         let mut pending = Vec::with_capacity(pool.limit);
+        let mut recovery = holds.recovery();
         loop {
             let mut quiet = false;
-            if grant.is_some()
+            if recovery.resample()
+                || grant.is_some()
                 || (last_sample.elapsed() >= Duration::from_millis(100) && started.contains(&false))
             {
                 let (now, cleared) = sample.read();
@@ -108,6 +113,7 @@ impl<'a> Scheduler<'a> {
                 quiet = cleared;
                 last_sample = Instant::now();
             }
+            let mut deferred = false;
             let mut remaining = order.as_slice();
             while let Some((&i, rest)) = remaining.split_first() {
                 remaining = rest;
@@ -133,10 +139,18 @@ impl<'a> Scheduler<'a> {
                     }
                     pool.active.push(i);
                     pending.push(i);
-                } else if pool.active.is_empty() {
-                    out[i] = json!({"id":step.id,"ok":false,"skipped":true,"reason":"Available resources fell below the requested budget"});
-                } else {
+                } else if !pool.active.is_empty() {
                     continue;
+                } else if peak > 0 && recovery.available() {
+                    // Pool::new already checked that every step fits alone.
+                    // Give cheaper independent work a chance before waiting.
+                    deferred = true;
+                    continue;
+                } else {
+                    out[i] = json!({
+                        "id":step.id,"ok":false,"skipped":true,
+                        "reason":format!("Available resources fell below the requested budget ({})",pool.headroom())
+                    });
                 }
                 started[i] = true;
             }
@@ -187,8 +201,16 @@ impl<'a> Scheduler<'a> {
             }
             peak = peak.max(running.len());
             if running.is_empty() {
-                break;
+                if !deferred {
+                    break;
+                }
+                if !recovery.resample() {
+                    observe(&out, 0);
+                }
+                recovery.pause(deadline).await;
+                continue;
             }
+            recovery.resumed();
             observe(&out, running.len());
             let watch = waiting.watch(&pool, &started);
             let retry = watch.is_none()
@@ -232,9 +254,14 @@ impl<'a> Scheduler<'a> {
             out.iter().all(|v| !v.is_null()),
             "incomplete dependency order"
         );
-        Ok(
-            json!({"ok":out.iter().all(|item|item["ok"]==true), "steps":out,
-        "parallelism":pool.limit.max(peak),"peak_parallelism":peak,"elapsed_ms":begin.elapsed().as_millis()}),
-        )
+        let mut page = json!({
+            "ok":out.iter().all(|item|item["ok"]==true), "steps":out,
+            "parallelism":pool.limit.max(peak),"peak_parallelism":peak,"elapsed_ms":begin.elapsed().as_millis()
+        });
+        let waited = holds.elapsed();
+        if !waited.is_zero() {
+            page["recovery_wait_ms"] = json!(waited.as_millis());
+        }
+        Ok(page)
     }
 }

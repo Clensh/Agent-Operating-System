@@ -258,6 +258,7 @@ pub(crate) async fn run(root: &Path, paths: &Paths, options: Options<'_>) -> Res
         ),
         history: request.history.as_ref(),
         case_count: std::cell::Cell::new(0),
+        holds: Default::default(),
         returned_slots: Default::default(),
         sole_step: tokio::sync::watch::Sender::new(false),
     };
@@ -265,6 +266,7 @@ pub(crate) async fn run(root: &Path, paths: &Paths, options: Options<'_>) -> Res
     let mut result = schedule
         .run_observed(
             waiting_since,
+            &runner.holds,
             |index, deadline, allocation| {
                 if let Some(live) = observer {
                     live.start(index, allocation);

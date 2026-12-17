@@ -19,6 +19,7 @@ pub(super) struct Outcomes {
     clipped: bool,
     pub peak: usize,
     pub cpu_hints: usize,
+    pub unavailable_mib: Option<u64>,
 }
 
 fn append(log: &mut String, text: &str) -> bool {
@@ -46,6 +47,7 @@ impl Outcomes {
             clipped: false,
             peak: 0,
             cpu_hints: 0,
+            unavailable_mib: None,
         }
     }
 
@@ -130,11 +132,15 @@ impl Outcomes {
         increases: usize,
         learned: bool,
     ) -> Value {
+        let message = self.unavailable_mib.map(|free| {
+            format!("Not enough memory for any remaining test group ({free} MiB available)")
+        });
+        let incomplete = message.as_deref().unwrap_or("Suite deadline reached");
         let mut missed = 0;
         for (row, case) in self.results.iter_mut().zip(cases) {
             if row.is_null() {
                 missed += 1;
-                *row = json!({"id":case.id,"ok":false,"skipped":true,"reason":"Suite deadline reached"});
+                *row = json!({"id":case.id,"ok":false,"skipped":true,"reason":incomplete});
             }
         }
         let slowest = self
@@ -145,7 +151,7 @@ impl Outcomes {
             .map(|(_, row)| row);
         let failure = self.failure(cases);
         let reason = if missed > 0 {
-            "Suite deadline reached"
+            incomplete
         } else if self.passed != cases.len() {
             "One or more test groups failed"
         } else if self.reported == Some(0) {
@@ -166,4 +172,26 @@ impl Outcomes {
             }
         })
     }
+}
+
+#[test]
+fn an_exhausted_suite_keeps_completed_results_and_marks_only_the_missing_groups() {
+    let cases: Vec<Case> = serde_json::from_value(json!([
+        {"id":"large","argv":["build"]},{"id":"ok","argv":["test"]}
+    ]))
+    .unwrap();
+    let mut results = Outcomes::new(2);
+    results.results[1] = json!({"id":"ok","ok":true,"elapsed_us":302});
+    results.passed = 1;
+    results.unavailable_mib = Some(34);
+    let doc = results.finish(&cases, Duration::ZERO, Duration::from_secs(2), 0, false);
+    assert_eq!(doc["ok"], false);
+    assert!(doc["reason"].as_str().unwrap().contains("34 MiB"));
+    let suite = &doc["suite"];
+    assert_eq!(suite["finished"], 1);
+    assert_eq!(suite["passed"], 1);
+    assert_eq!(suite["skipped"], 1);
+    assert_eq!(suite["results"][0]["reason"], doc["reason"]);
+    assert_eq!(suite["results"][1]["ok"], true);
+    assert_eq!(suite["slowest"]["id"], "ok");
 }

@@ -2,6 +2,7 @@
 //! never a remote shell endpoint or a read-only model tool.
 mod admission;
 pub mod ci;
+mod recovery;
 mod schedule;
 use crate::{command, system::Budget};
 use admission::Pool;

@@ -223,7 +223,7 @@ impl Execution<'_, '_> {
             seed.as_ref()
                 .map_or(count, |seed| seed.capacity(count))
                 .min(limit),
-        )?;
+        );
         let width = lanes.pairing_width();
         let copy_slots = seed.as_ref().and_then(Seed::slots);
         let mut ready = Ready::new(
@@ -300,6 +300,7 @@ impl Execution<'_, '_> {
         let mut active = FuturesUnordered::new();
         let mut slots = slots::Slots::new(&self.runner.commands, self.runner.sole_step.subscribe());
         let mut results = Outcomes::new(cases.len());
+        let mut recovery = self.runner.holds.recovery();
         // A CPU-bound command interrupted by the quota can look like
         // a long I/O wait. Check only runs that can publish timing hints.
         let guard = lanes.fractional && self.runner.history.is_some() && cases.len() > 1;
@@ -346,7 +347,7 @@ impl Execution<'_, '_> {
                     slots.solo(),
                     tail,
                     ready.only_waits(active.len()),
-                )?;
+                );
                 while let Some(ticket) = ready.claim(active.len(), lanes.live_mib, |pairs| {
                     if active.len() >= lanes.allowed(pairs) {
                         return false;
@@ -369,9 +370,18 @@ impl Execution<'_, '_> {
             running = active.len();
             results.peak = results.peak.max(running);
             if active.is_empty() {
-                ensure!(!waiting, "not enough memory for any remaining test group");
-                break;
+                if !waiting {
+                    break;
+                }
+                if !recovery.available() {
+                    results.unavailable_mib = Some(lanes.live_mib);
+                    break;
+                }
+                recovery.pause(self.deadline).await;
+                lanes.recheck_idle();
+                continue;
             }
+            recovery.resumed();
             // Drop a newly reserved slot if a pressure sample lowered the cap.
             slots.release(running);
             let queued = waiting && ready.eligible() > 0;

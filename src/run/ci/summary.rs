@@ -14,6 +14,10 @@ pub(crate) fn summary(page: &Value) -> String {
     if wait > 0 {
         let _ = writeln!(log, "Waited {wait} ms for capacity");
     }
+    let recovery = get(page, "recovery_wait_ms");
+    if recovery > 0 {
+        let _ = writeln!(log, "Waited {recovery} ms for resources during execution");
+    }
     if let Some(scope) = page["scope"]["reason"].as_str() {
         let _ = writeln!(log, "Coverage · {scope}");
         if let Some(omitted) = page["scope"]["omitted"]

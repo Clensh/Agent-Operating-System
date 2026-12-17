@@ -66,7 +66,8 @@ async fn a_suite_can_return_a_slot_without_finishing_or_releasing_its_lock() {
             Ok(json!({"ok": i != 0}))
         }
     };
-    let run = scheduler.run_observed(None, step, |_, _| {}, || returned.take());
+    let holds = Default::default();
+    let run = scheduler.run_observed(None, &holds, step, |_, _| {}, || returned.take());
     let result = tokio::time::timeout(Duration::from_secs(2), run)
         .await
         .expect("independent peer was never admitted")
@@ -134,7 +135,8 @@ async fn independent_checks_overlap_without_taking_a_thread_from_the_next_build(
             Ok(json!({"ok":true}))
         }
     };
-    let run = scheduler.run_observed(None, step, |_, _| {}, || returned.take());
+    let holds = Default::default();
+    let run = scheduler.run_observed(None, &holds, step, |_, _| {}, || returned.take());
     let result = tokio::time::timeout(Duration::from_secs(2), run)
         .await
         .unwrap()
@@ -185,4 +187,99 @@ async fn ready_step_launches_when_transient_live_pressure_clears() {
     .unwrap();
     assert_eq!(result["ok"], true);
     assert_eq!(result["peak_parallelism"], 2);
+}
+
+fn constrained() -> Budget {
+    Budget {
+        command_memory_mib: Some(16),
+        ..two_slots()
+    }
+}
+
+#[tokio::test]
+async fn idle_pressure_keeps_the_heavy_step_ready_while_a_smaller_check_runs() {
+    let plan: Plan = serde_json::from_value(json!({"steps":[
+        {"id":"gate","argv":["gate"],"memory_mib":16},
+        {"id":"compile","argv":["compile"],"after":["gate"],"memory_mib":96},
+        {"id":"lint","argv":["lint"],"after":["gate"],"memory_mib":16},
+        {"id":"pack","argv":["pack"],"after":["compile"],"memory_mib":16}
+    ]}))
+    .unwrap();
+    let mut scheduler =
+        Scheduler::new(&plan, vec![vec![], vec![0], vec![0], vec![1]], two_slots).unwrap();
+    scheduler.pool.refresh(constrained());
+    let launches = std::cell::RefCell::new(Vec::new());
+    let page = scheduler
+        .run(|i, _, _| {
+            launches.borrow_mut().push(i);
+            async move { Ok(json!({"ok": i != 1})) }
+        })
+        .await
+        .unwrap();
+    assert_eq!(*launches.borrow(), [0, 2, 1]);
+    assert_eq!(page["steps"][3]["blocked_by"], "compile");
+    assert_eq!(page["steps"][1]["ok"], false);
+    assert_eq!(page["steps"][2]["ok"], true);
+    assert!(page["steps"][1].get("skipped").is_none());
+}
+
+#[tokio::test]
+async fn idle_pressure_samples_again_without_restarting_a_completed_step() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    static CHECKS: AtomicUsize = AtomicUsize::new(0);
+    CHECKS.store(0, Ordering::Relaxed);
+    let plan: Plan = serde_json::from_value(json!({"steps":[
+        {"id":"gate","argv":["gate"],"memory_mib":16},
+        {"id":"check","argv":["check"],"memory_mib":96,"after":["gate"]}
+    ]}))
+    .unwrap();
+    let mut scheduler = Scheduler::new(&plan, vec![vec![], vec![0]], two_slots).unwrap();
+    scheduler.pool.refresh(constrained());
+    scheduler.sample = super::Samples::Read(|| {
+        if CHECKS.fetch_add(1, Ordering::Relaxed) == 0 {
+            constrained()
+        } else {
+            two_slots()
+        }
+    });
+    let launched = Cell::new(0);
+    let page = scheduler
+        .run(|i, _, _| {
+            assert_eq!(i, launched.get());
+            if i == 1 {
+                assert!(CHECKS.load(Ordering::Relaxed) >= 2);
+            }
+            launched.set(i + 1);
+            async { Ok(json!({"ok":true})) }
+        })
+        .await
+        .unwrap();
+    assert_eq!(page["ok"], true);
+    assert_eq!(launched.get(), 2);
+    assert!(page["recovery_wait_ms"].as_u64().unwrap() > 0);
+}
+
+#[tokio::test]
+async fn idle_pressure_obeys_the_deadline_and_preserves_dependency_failures() {
+    let plan: Plan = serde_json::from_value(json!({"timeout_ms":25,"steps":[
+        {"id":"gate","argv":["gate"],"memory_mib":16},
+        {"id":"heavy","argv":["heavy"],"memory_mib":96,"after":["gate"]},
+        {"id":"pack","argv":["pack"],"after":["heavy"],"memory_mib":16}
+    ]}))
+    .unwrap();
+    let mut scheduler = Scheduler::new(&plan, vec![vec![], vec![0], vec![1]], two_slots).unwrap();
+    scheduler.pool.refresh(constrained());
+    scheduler.sample = super::Samples::Read(constrained);
+    let run = scheduler.run(|i, _, _| async move {
+        assert_eq!(i, 0);
+        Ok(json!({"ok":true}))
+    });
+    let page = tokio::time::timeout(Duration::from_secs(1), run)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(page["ok"], false);
+    assert_eq!(page["steps"][0]["ok"], true);
+    assert_eq!(page["steps"][1]["reason"], "Plan deadline reached");
+    assert_eq!(page["steps"][2]["blocked_by"], "heavy");
 }

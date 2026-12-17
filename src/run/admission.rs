@@ -163,18 +163,22 @@ impl<'a> Pool<'a> {
         for s in &plan.steps {
             ensure!(
                 pool.fits(s),
-                "step {} exceeds current capacity ({} millicores, {} MiB for commands, {} spare task slots)",
+                "step {} exceeds current capacity ({})",
                 s.id,
-                initial.cpu_millicores,
-                initial
-                    .command_memory_mib
-                    .map_or("unknown".into(), |n| n.to_string()),
-                initial
-                    .task_slots
-                    .map_or("unknown".into(), |n| n.to_string())
+                pool.headroom()
             );
         }
         Ok(pool)
+    }
+
+    pub fn headroom(&self) -> String {
+        let amount = |value: Option<u64>| value.map_or_else(|| "unknown".into(), |n| n.to_string());
+        format!(
+            "{} millicores, {} MiB for commands, {} spare task slots",
+            self.current.cpu_millicores,
+            amount(self.current.command_memory_mib),
+            amount(self.current.task_slots)
+        )
     }
 
     pub fn refresh(&mut self, budget: Budget) {

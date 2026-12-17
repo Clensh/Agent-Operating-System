@@ -4,7 +4,6 @@ mod sample;
 mod window;
 use super::spec::{Reservation, Suite};
 use crate::system::{Budget, IoWindow};
-use anyhow::{Result, ensure};
 use sample::Sample;
 use std::time::{Duration, Instant};
 use window::Window;
@@ -71,7 +70,7 @@ impl Lanes {
         early: Option<Launch>,
         reservation: &Reservation,
         count: usize,
-    ) -> Result<Self> {
+    ) -> Self {
         let Launch { budget, stalls, .. } = early
             .and_then(|sample| sample.current(Instant::now()))
             .unwrap_or_else(Launch::sample);
@@ -111,8 +110,8 @@ impl Lanes {
             recoveries: 0,
             increases: 0,
         };
-        this.cap(budget, 0, 0, true)?;
-        Ok(this)
+        this.cap(budget, 0, 0, true);
+        this
     }
 
     pub fn pairing_width(&self) -> usize {
@@ -131,7 +130,7 @@ impl Lanes {
         solo: bool,
         mixed_remaining: Option<usize>,
         waiting_only: bool,
-    ) -> Result<()> {
+    ) {
         if self.fractional && waiting_only != self.waiting_only {
             self.waiting_only = waiting_only;
             if waiting_only && self.window.enabled() {
@@ -215,7 +214,7 @@ impl Lanes {
             };
             self.window.schedule(interval);
             let old = self.allowed;
-            self.cap(budget, active, active_mib, load.can_pair)?;
+            self.cap(budget, active, active_mib, load.can_pair);
             // Count a transition out of a pressure cap only once. More
             // loans under the same quiet window are ordinary increases.
             if self.io_constrained && recovered && self.allowed > old {
@@ -225,7 +224,16 @@ impl Lanes {
         }
         self.window
             .after_exit(running_before_wake, active, self.allowed, self.base);
-        Ok(())
+    }
+
+    // A pressure wait is not evidence that a command is I/O-bound.
+    // Force a new sample without lending CPU based on our own sleep.
+    pub fn recheck_idle(&mut self) {
+        self.allowed = 0;
+        self.requested = self.base;
+        if self.window.enabled() {
+            self.window.restart();
+        }
     }
 
     // Only poll between completions if a new sample could add a process.
@@ -234,7 +242,7 @@ impl Lanes {
             .then(|| self.window.delay())
     }
 
-    fn cap(&mut self, b: Budget, active: usize, active_mib: u64, reliable: bool) -> Result<()> {
+    fn cap(&mut self, b: Budget, active: usize, active_mib: u64, reliable: bool) {
         // Live headroom excludes work already in progress. Keep both
         // the command count cap and a byte budget until the next sample.
         self.live_mib = active_mib.saturating_add(b.command_memory_mib.unwrap_or(u64::MAX));
@@ -259,11 +267,6 @@ impl Lanes {
             } else {
                 0
             };
-        ensure!(
-            active > 0 || self.allowed > 0,
-            "not enough memory for a test process"
-        );
-        Ok(())
     }
 }
 
