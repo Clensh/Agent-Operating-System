@@ -4,13 +4,25 @@ Use this when a test spends time scanning **initialized, private byte buffers**.
 
 | Situation | Entry point |
 | --- | --- |
-| JavaScript or TypeScript running directly in Node | Enable `native_bytes` for that step |
+| JavaScript or TypeScript running directly in Node | Pass `--native-bytes` to `aos ci exec` or enable `native_bytes` for that step |
 | Python | Import individual functions from `aos_bytes` in the test module |
 | Several answers for each input | [Compile a list once](#several-checks-on-one-buffer) or send it to the stream command |
 | Programs that can call a C function | Link `aos_bytes.o` or open `libaos_bytes.so.1` |
 | Other runners and systems without a foreign function interface | Keep one `aos ci reduce` process open for a batch |
 
 **Never use a sum, count or XOR to prove two documents are equal.** Reordering bytes preserves all seven reductions. A matching position also says nothing about the remaining bytes. Use [exact output checking](test-execution.md#check-binary-output-directly), [JSON assertions](json-assertions.md) or [record comparison](record-assertions.md) for equality.
+
+## Opt in for one command
+
+Use the [foreground launcher](ci-exec.md#accelerate-byte-calculations-in-a-test) from a trusted checkout. All Agent OS flags go before the first `--`.
+
+```sh
+aos ci exec --plan --native-bytes -- node --test packets.test.mts
+aos ci exec --native-bytes -- node --test packets.test.mts
+aos ci exec --native-bytes -- python3 -m pytest -q
+```
+
+Python tests opt in to particular calculations with [an explicit import](#python). A command that uses none of the SDK functions gets no benefit from adding the flag. Keep the existing command for coverage and profiling. With a matching SDK, the launcher supplies `AOS_BYTES_SDK` even when automatic Node loading is disabled.
 
 ## Opt in for one step
 
@@ -35,13 +47,15 @@ The step result includes `native_bytes.sdk` and `native_bytes.node_preloads`. Th
 
 ## Measure your runner
 
-With a Linux runner bundle and Node 24, run `python3 scripts/benchmark-adapters /path/to/bin/aos --rounds 6 > adapters.jsonl`. Use a private results path. The driver creates fresh JavaScript and TypeScript processes and rotates all orders of the standard, WebAssembly and Node-API paths. It uses the same [test cases](../scripts/qa/adapter_latency.mts), checks the expected answers, verifies actual backend use and requires matching JUnit inventories. It includes a callback with side effects that must run for every byte.
+With a Linux runner bundle and Node 24, run `python3 scripts/benchmark-adapters /path/to/bin/aos --rounds 6 > adapters.jsonl`. Add `--foreground` to run the same cases through `ci exec` with one thread. In that mode the driver checks Node’s JUnit output itself, including names and timing fields. Use a private results path. The driver creates fresh JavaScript and TypeScript processes and rotates all orders of the standard, WebAssembly and Node-API paths. It uses the same [test cases](../scripts/qa/adapter_latency.mts), checks the expected answers, verifies actual backend use and requires matching JUnit inventories. It includes a callback with side effects that must run for every byte.
 
 Compare `wall_us` and `cpu_us` for full commands. Compare each `cases[].ns` with the same name and repetition count. The first cycle has `seq=-1`. Record it separately. The cases include full scans and immediate decisions. A speedup for sums does not predict the performance of a search that usually stops after its first byte.
 
+See [command, CPU and individual case times on two architectures](benchmarks/0.9.24.md#byte-operations-in-node) for an example that includes the slower cases.
+
 ## JavaScript and TypeScript
 
-For a standalone Node test outside a manifest, run the following in a trusted checkout.
+For a direct Node invocation without the Agent OS launcher, request the adapter explicitly in a trusted checkout.
 
 ```sh
 node --require "$(aos ci sdk --node-preload)" --test packets.test.mts

@@ -41,6 +41,7 @@ The caller handles retries, cancellation and time limits. No learning, test disc
 All Agent OS options come before the first `--`. The command and its arguments follow it. The CLI never reads `.aos/ci.json` in this mode.
 
 - `--plan` prints a JSON preview with the budget, thread count, memory reservation and any pool settings. It omits the command arguments. It makes no reservation for a future launch.
+- `--native-bytes` exposes the [Linux SDK](native-bytes.md) to one command. Eligible direct Node invocations also get the adapter. Keep this option off for coverage, instrumentation and shared or mutable input.
 - `--max-threads N` caps automatic sizing at a number from 1 to 64.
 - `--memory-mib N` estimates memory for the first worker, coordinator and their temporary data. The scheduler accounts for additional workers separately.
 - `--toolchain node24` selects the pinned Node 24 installation on a provisioned workstation. A portable command uses the runner's installed toolchain by default.
@@ -62,12 +63,25 @@ aos ci exec --memory-mib 384 --worker-pool '{"max":4,"worker_mib":128}' -- \
   node --test --test-concurrency=@workers
 ```
 
+## Accelerate byte calculations in a test
+
+A direct command can opt in without a manifest. Check the preview first.
+
+```sh
+aos ci exec --plan --native-bytes -- node --test packets.test.mts
+aos ci exec --native-bytes -- node --test packets.test.mts
+```
+
+With an installed Linux bundle the preview shows `native_bytes.sdk` and `native_bytes.node_preloads`. A value of `1` means the launcher would request a preload. [Inspect the counters](native-bytes.md#javascript-and-typescript) to verify which operations actually ran in the adapter. Direct `node` and `nodejs` are eligible. Package managers, shells and absolute paths keep their argument lists. The launcher leaves `NODE_OPTIONS` alone.
+
+Only use the opt-in on trusted, uninstrumented tests over initialized, private byte buffers without concurrent writers. If the matching SDK is absent, Agent OS launches the original command. Other languages can explicitly use the bindings in `AOS_BYTES_SDK` or the [stream interface](json-assertions.md). Commands that rely on the SDK should check availability first.
+
 ## Use a signed Linux command in GitHub Actions
 
 For an existing workflow, set up the CLI once per job and use the [step output](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-commands#setting-an-output-parameter) for its absolute path. Install the project's toolchain and dependencies as usual. Put the CLI path in an environment variable and quote it at the point of use.
 
 ```yaml
-- uses: Clensh/Agent-Operating-System@v0.9.23
+- uses: Clensh/Agent-Operating-System@v0.9.24
   id: aos
   with:
     setup-only: 'true'
@@ -84,7 +98,7 @@ Pin the reviewed 40-character release commit in a production workflow. A full co
 Use a trusted checkout of the desired **released** Agent OS tag, with a matching signing key list. On Linux x86-64 or ARM64, Python 3.12+, curl and OpenSSH are required. The installer refuses an existing destination, including a symlink. A failed verification produces no executable path.
 
 ```sh
-AOS=$(python3 -IB scripts/runner_setup.py "$HOME/agent-os-0.9.23" --commit "$(git rev-parse HEAD)") &&
+AOS=$(python3 -IB scripts/runner_setup.py "$HOME/agent-os-0.9.24" --commit "$(git rev-parse HEAD)") &&
   "$AOS" --version && printf '%s\n' "$AOS"
 ```
 

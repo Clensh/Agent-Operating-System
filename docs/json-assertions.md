@@ -19,6 +19,25 @@ In the [eight-language measurements](benchmarks/0.9.5.md), checking a package in
 - Arrays keep their order and multiplicity. Types must match. **Number spelling matters**. `1`, `1.0`, `1e0` and `true` are distinct. So are `0` and `-0`. Large numbers never pass through floating point.
 - Both the reference and each result must fit the declared limit of 1–16 MiB. Allow at most 64 nested containers, 1,048,576 values including containers, 1 MiB between a string's quotes before decoding, and 65,536 pending keys across the objects open during reference indexing. An object with more than 32 names sharing one internal hash is rejected. In these cases use a smaller independent fixture or an application-specific check.
 
+## What a check does
+
+Agent OS validates UTF-8, JSON syntax, duplicate names and limits while building the reference index. Repeated comparisons reuse only the reference. Every outcome still depends on the bytes supplied by that test.
+
+For large arrays, a verified common byte prefix can cover many complete values. The matcher jumps to the last complete value, verifies the next delimiter and checks the changed section normally. A longer number, an extra comma, a duplicate escaped name or a truncated last value must still fail. Nested arrays use four bytes per block of 64 children in the existing index budget. Flat arrays need no extra offsets. These paths are shared by `expect_json`, the framed command and the language bindings.
+
+## Measure your own export
+
+Choose two verified Linux bundles with different JSON libraries. This driver runs each bundle’s `aos` command and imports its Python binding, so both bundles must be trusted. Give it a reference and an actual result that should match. Each file can be up to 16 MiB.
+
+```sh
+python3 -IB scripts/benchmark-json /path/to/old/bin/aos /path/to/new/bin/aos \
+  expected.json actual.json --rounds 8 --repeats 32 > local-checks.jsonl
+```
+
+The [driver](../scripts/benchmark-json) prepares one reference per round, rejects a truncated control and checks the supplied result before starting the timer. A mismatch fails the run. `prepare_ns` measures preparation. `checks_ns` and `checks_cpu_ns` cover all repetitions with Python binding overhead and exclude file reads. Divide those two by `repeats` for the cost per check. Compare matching cycles, exclude warm-up cycle −1 and keep the library digests. The driver alternates which build runs first.
+
+See [seven input layouts in 12 languages](benchmarks/0.9.24.md#serialized-json) for separate timings inside the checks and across whole processes.
+
 ## One document per command
 
 This complete `.aos/ci.json` compares two implementations to one reviewed reference. Both programs must exit successfully. They can write diagnostics to stderr.
