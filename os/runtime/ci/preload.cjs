@@ -38,6 +38,7 @@ let backend = 'none'
 function enable() {
     if (!eligible()) return 'options'
     const octet = Function.prototype.call.bind(String.prototype.charCodeAt)
+    const call = Function.prototype.call.bind(Function.prototype.call)
     const View = Uint8Array
     const proto = Object.getPrototypeOf(View.prototype)
     // The intrinsic reads the internal typed-array name. It never consults
@@ -45,6 +46,7 @@ function enable() {
     const typeOf = Function.prototype.call.bind(descriptor(proto, Symbol.toStringTag).get)
     const names = ['reduce', 'reduceRight', ...queries]
     for (const name of names) {
+        if (descriptor(View.prototype, name) !== undefined) return 'modified'
         const d = descriptor(proto, name)
         if (!d?.configurable || !d.writable || typeof d.value !== 'function' ||
             apply(Function.prototype.toString, d.value, []) !== 'function ' + name + '() { [native code] }') return 'modified'
@@ -119,11 +121,13 @@ function enable() {
 
         const target = proto[name]
         const wrapper = {
-            [name](callback) {
+            [name](callback, initial) {
                 const count = arguments.length
-                const value = evaluate(this, callback, count, count === 2 ? arguments[1] : undefined)
+                const value = evaluate(this, callback, count, count === 2 ? initial : undefined)
                 if (value === undefined) {
                     fallback++
+                    if (count === 1) return call(target, this, callback)
+                    if (count === 2) return call(target, this, callback, initial)
                     return apply(target, this, arguments)
                 }
                 switch (name) {
@@ -139,7 +143,7 @@ function enable() {
     }
 
     for (const name of names) {
-        defineProperty(proto, name, {value: handler(name)})
+        defineProperty(View.prototype, name, {value: handler(name), writable: true, configurable: true})
     }
     return 'enabled'
 }
