@@ -2,6 +2,10 @@
 
 Agent OS runs on Ubuntu 24.04 LTS. The useful comparison is how quickly a specific job finishes on the same machine. Agent OS can schedule independent work, shorten a dependency chain's idle time, share file reads and move a build into review time. It cannot change a provider's response time or the CPU's peak throughput.
 
+## Agent OS 0.9.26 for navigation and unordered outputs
+
+On a two-CPU VPS, revisiting eight files in one session took **0.147 ms per excerpt** at the median, down from 2.614 ms. Mapping a 98,304-directory Git inventory fell from **112.8 to 56.4 ms**. A mix of 16 different agent requests took 2.6% longer. Eight languages spent **15.7% less time inside unordered record checks** than in 0.9.25. Whole client processes saved 7.6% and separate command suites saved 3.0%. The [paired measurements](benchmarks/0.9.26.md) include slower inputs and the cost of checking tool updates before disconnecting clients.
+
 ## Agent OS 0.9.25 for agents and test output
 
 On a two-CPU VPS with 3,072 generated TypeScript files, one batch of six impact queries fell from **200 to 26 ms** at the median. A forced file map refresh took 0.47 ms longer. In a separate single-CPU comparison with 0.9.24, eight clients spent **54.3% less time checking unordered records** and **31.7% less time across complete processes**. Full shuffles saved only 3.0% inside checks. See [the paired results and slower cases](benchmarks/0.9.25.md) before applying these results to another workload.
