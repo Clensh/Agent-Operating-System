@@ -84,7 +84,10 @@ pub(crate) fn summary(page: &Value) -> String {
                 get(suite, "discovery_ms"),
                 get(suite, "execution_ms")
             );
-            if let Some(us) = suite["lower_bound_us"].as_u64() {
+            if let Some(us) = suite["lower_bound_us"].as_u64()
+                && us >= 1000
+                && us / 1000 <= get(suite, "execution_ms")
+            {
                 let _ = write!(log, "  {} ms scheduling floor", us / 1000);
             }
             let fixture = &suite["fixture"];
@@ -119,8 +122,13 @@ pub(crate) fn summary(page: &Value) -> String {
             } else if let Some(name) = slow["id"].as_str()
                 && count > 1
             {
-                let ms = get(slow, "elapsed_us").div_ceil(1000);
-                let _ = write!(log, "  slowest {name} {ms} ms");
+                let us = get(slow, "elapsed_us");
+                let (time, unit) = if us < 1000 {
+                    (us, "µs")
+                } else {
+                    (us / 1000, "ms")
+                };
+                let _ = write!(log, "  slowest {name} {time} {unit}");
                 if let Some(cpu) = slow["cpu_ms"].as_u64()
                     && cpu > 0
                 {

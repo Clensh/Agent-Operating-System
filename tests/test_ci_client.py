@@ -54,6 +54,18 @@ class Progress(unittest.TestCase):
         self.assertEqual(stream.getvalue().count("scheduling floor"), 1)
         self.assertIn("405 ms execution · 305 ms scheduling floor", stream.getvalue())
 
+    def test_short_groups_keep_submillisecond_detail_without_rounding_up(self):
+        show = ci.__globals__["report_steps"]
+        for us, expected in ((0, "0 µs"), (999, "999 µs"), (1000, "1 ms"), (2874, "2 ms")):
+            stream = io.StringIO()
+            with contextlib.redirect_stdout(stream):
+                show([{"id": "unit", "state": "passed", "suite": {
+                    "groups": 2, "execution_ms": 2, "lower_bound_us": us,
+                    "slowest": {"id": "one", "elapsed_us": us},
+                }}], {})
+            self.assertIn(f"slowest one {expected}", stream.getvalue())
+            self.assertEqual("scheduling floor" in stream.getvalue(), us >= 1000)
+
     def test_partial_reports_show_first_failure_without_repeating_every_file(self):
         show = ci.__globals__["report_steps"]
         seen = {}

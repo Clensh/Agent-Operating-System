@@ -51,7 +51,7 @@ fn live_and_finished_steps_keep_worker_range_without_variable_names() {
 #[test]
 fn the_slowest_group_keeps_peak_memory_when_detailed_rows_are_removed() {
     let report = serde_json::json!({"steps":[{"id":"test","ok":true,"elapsed_ms":10,"suite":{
-        "groups":2,"finished":2,"passed":2,"peak_group_mib":90,"lower_bound_us":7250,
+        "groups":2,"finished":2,"passed":2,"peak_group_mib":90,"lower_bound_us":7250,"execution_ms":8,
         "slowest":{"id":"compile","elapsed_us":6200,"cpu_us":5130,"peak_rss_kib":2049},
         "results":[{"id":"compile","stdout":"private"}]
     }}]});
@@ -63,6 +63,22 @@ fn the_slowest_group_keeps_peak_memory_when_detailed_rows_are_removed() {
     assert!(crate::run::ci::summary(&report).contains("7 ms scheduling floor"));
     assert!(suite.get("results").is_none());
     assert!(crate::run::ci::summary(&report).contains("3 MiB peak RSS"));
+}
+
+#[test]
+fn short_group_times_never_round_past_the_execution_interval() {
+    for (us, display) in [(0, "0 µs"), (999, "999 µs"), (1000, "1 ms"), (2874, "2 ms")] {
+        let report = serde_json::json!({"steps":[{"id":"test","ok":true,"elapsed_ms":3,"suite":{
+            "groups":2,"execution_ms":2,"lower_bound_us":us,
+            "slowest":{"id":"compile","elapsed_us":us}
+        }}]});
+        let text = crate::run::ci::summary(&report);
+        assert!(
+            text.contains(&format!("slowest compile {display}")),
+            "{text}"
+        );
+        assert_eq!(text.contains("scheduling floor"), us >= 1000);
+    }
 }
 
 #[test]

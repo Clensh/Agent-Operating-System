@@ -70,7 +70,7 @@ async function setup(page) {
       }}],
       waves:[['check']], thread_plan:{check:4}
     }));
-    window.draw = rows => showSteps(test.querySelector('section'), rows, () => '3s');
+    window.draw = (rows, elapsed = () => '3s') => showSteps(test.querySelector('section'), rows, elapsed);
   });
 }
 
@@ -100,6 +100,24 @@ test('completed groups expose their scheduling floor on a narrow screen', async 
   const rows = page.locator('.ci-steps li');
   assert.match(await rows.first().innerText(), /execution · 3s scheduling floor/);
   assert.equal(await rows.filter({ hasText:'scheduling floor' }).count(), 1);
+  assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+});
+
+test('short groups fit inside their execution interval', async t => {
+  const page = await pageFor(t, 320, 'light');
+  await setup(page);
+  await page.evaluate(() => {
+    window.draw([0,999,1000,2874].map((elapsed_us,i) => ({
+      id:'test-'+i, state:'passed', elapsed_ms:3,
+      suite:{ groups:2, finished:2, passed:2, execution_ms:2, lower_bound_us:elapsed_us,
+        slowest:{ id:'unit', elapsed_us } }
+    })), job => job.elapsed_ms+' ms');
+  });
+  const rows = page.locator('.ci-steps li');
+  for (const [i, expected] of ['0 µs','999 µs','1 ms','2 ms'].entries()) {
+    assert((await rows.nth(i).innerText()).includes('Slowest unit '+expected));
+  }
+  assert.equal(await rows.filter({ hasText:'scheduling floor' }).count(), 2);
   assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
 });
 
