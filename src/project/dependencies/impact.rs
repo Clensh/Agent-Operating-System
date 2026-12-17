@@ -6,6 +6,7 @@ use anyhow::{Result, ensure};
 use foldhash::{HashMap, HashMapExt, HashSet, HashSetExt};
 use serde_json::{Value, json};
 use std::{
+    borrow::Cow,
     collections::VecDeque,
     time::{Duration, Instant},
 };
@@ -34,13 +35,19 @@ pub(in crate::project) struct Importer<'a> {
 
 fn parse<'a>(
     index: &'a Index,
-    (path, lang): (&'a str, Language),
+    (path, lang, file): (&str, Language, usize),
     buf: &mut Vec<u8>,
-) -> (usize, Option<super::Links<'a>>) {
+) -> (usize, Option<Cow<'a, super::Links>>) {
     let links = files::read_into(&index.root, path, buf)
         .ok()
         .and_then(|()| std::str::from_utf8(buf).ok())
-        .map(|body| extract(index, path, body, lang));
+        .map(|body| {
+            let read = || extract(index, path, body, lang);
+            match &index.imports {
+                Some(cache) => cache.check(index.paths.len(), file, body, read),
+                None => Cow::Owned(read()),
+            }
+        });
     (buf.len(), links)
 }
 
@@ -53,9 +60,14 @@ impl<'a> Graph<'a> {
         let mut partial = false;
         // One lookahead detects a truncated graph without materializing
         // every supported path in a large workspace.
+        // Use the inventory ordinal even when a query starts below the root.
+        let base = paths
+            .first()
+            .map_or(0, |p| index.paths.partition_point(|s| s < p));
         let candidates: Vec<_> = paths
             .iter()
-            .filter_map(|p| Language::from_path(p).map(|lang| (p.as_str(), lang)))
+            .enumerate()
+            .filter_map(|(i, p)| Language::from_path(p).map(|lang| (p.as_str(), lang, base + i)))
             .take(MAX_FILES + 1)
             .collect();
         let workers = if candidates.len() >= 128 {
@@ -104,13 +116,13 @@ impl<'a> Graph<'a> {
                     };
                     partial |= links.truncated;
                     unresolved += links.unresolved;
-                    for link in links.found {
+                    for link in &links.found {
                         if edges == MAX_EDGES {
                             partial = true;
                             break;
                         }
                         reverse
-                            .entry(link.path)
+                            .entry(index.paths[link.file].as_str())
                             .or_default()
                             .push((item.0, link.line));
                         edges += 1;
@@ -171,7 +183,7 @@ impl<'a> Graph<'a> {
 }
 
 /// Keep each requested file and its original guard independent. A batch
-/// walks one graph per directory and never keeps it across requests.
+/// walks one fresh graph per directory, even when individual parses match.
 pub(crate) struct Impact<'p> {
     path: &'p str,
     depth: usize,

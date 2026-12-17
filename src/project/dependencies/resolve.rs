@@ -28,17 +28,17 @@ impl<'a> Resolver<'a> {
         Self { index, source }
     }
 
-    fn lookup(&self, path: &str) -> Option<&'a str> {
+    fn lookup(&self, path: &str) -> Option<usize> {
         let i = self
             .index
             .paths
             .binary_search_by(|s| s.as_str().cmp(path))
             .ok()?;
         let matched = self.index.paths[i].as_str();
-        (matched != self.source).then_some(matched)
+        (matched != self.source).then_some(i)
     }
 
-    fn extensions(&self, path: &str, suffixes: &[&str]) -> Option<&'a str> {
+    fn extensions(&self, path: &str, suffixes: &[&str]) -> Option<usize> {
         // Once the first candidate has been found, the remaining paths
         // sharing this prefix are contiguous, in suffix order.
         let paths = &self.index.paths;
@@ -47,21 +47,21 @@ impl<'a> Resolver<'a> {
         let first = tail.first()?.as_str();
         let extension = first.strip_prefix(path)?;
         if tail.get(1).is_none_or(|next| !next.starts_with(path)) {
-            return (first != self.source && suffixes.contains(&extension)).then_some(first);
+            return (first != self.source && suffixes.contains(&extension)).then_some(start);
         }
         let matches = &tail[..tail.partition_point(|s| s.starts_with(path))];
         for &suffix in suffixes {
             if let Ok(i) = matches.binary_search_by(|name| name[path.len()..].cmp(suffix)) {
                 let found = matches[i].as_str();
                 if found != self.source {
-                    return Some(found);
+                    return Some(start + i);
                 }
             }
         }
         None
     }
 
-    fn rust(&self, parent: &str, form: Form, name: &str) -> Option<&'a str> {
+    fn rust(&self, parent: &str, form: Form, name: &str) -> Option<usize> {
         let file = self.source.rsplit('/').next()?.strip_suffix(".rs")?;
         let mut base = PathBuf::from(parent);
         if !matches!(file, "lib" | "main" | "mod") && !parent.ends_with("src/bin") {
@@ -121,7 +121,7 @@ impl<'a> Resolver<'a> {
         None
     }
 
-    fn python(&self, parent: &str, name: &str) -> Option<&'a str> {
+    fn python(&self, parent: &str, name: &str) -> Option<usize> {
         let module = name.trim_start_matches('.');
         let dots = name.len() - module.len();
         if module.is_empty()
@@ -142,7 +142,7 @@ impl<'a> Resolver<'a> {
         }
     }
 
-    pub fn local(&self, form: Form, spec: &str) -> Option<&'a str> {
+    pub fn local(&self, form: Form, spec: &str) -> Option<usize> {
         if spec.is_empty() || spec.len() > 512 {
             return None;
         }
@@ -154,27 +154,32 @@ impl<'a> Resolver<'a> {
             _ => {}
         }
         let path = normalized(parent, spec)?;
-        if let Some(hit) = self.lookup(&path) {
-            return Some(hit);
-        }
+        // The exact name sorts first in the run of names with this prefix.
+        // Look up it and its suffixes with one lower bound. JavaScript
+        // rewrites .js or .jsx only after trying the literal spelling.
         match form {
             Form::Js => {
+                let exts = [
+                    "", ".ts", ".tsx", ".js", ".jsx", ".mts", ".cts", ".mjs", ".cjs", ".json",
+                ];
                 let base = path
                     .strip_suffix(".js")
-                    .or_else(|| path.strip_suffix(".jsx"))
-                    .unwrap_or(&path);
-                let exts = [
-                    ".ts", ".tsx", ".js", ".jsx", ".mts", ".cts", ".mjs", ".cjs", ".json",
-                ];
-                self.extensions(base, &exts)
-                    .or_else(|| self.extensions(&format!("{path}/index"), &exts))
+                    .or_else(|| path.strip_suffix(".jsx"));
+                let found = match base {
+                    Some(base) => self
+                        .lookup(&path)
+                        .or_else(|| self.extensions(base, &exts[1..])),
+                    None => self.extensions(&path, &exts),
+                };
+                found.or_else(|| self.extensions(&format!("{path}/index"), &exts[1..]))
             }
-            Form::Ruby => self.extensions(&path, &[".rb"]),
-            Form::Style => self.extensions(&path, &[".css", ".scss", ".less"]),
+            Form::Ruby => self.extensions(&path, &["", ".rb"]),
+            Form::Style => self.extensions(&path, &["", ".css", ".scss", ".less"]),
             Form::Header => self
-                .lookup(&normalized("", spec)?)
+                .lookup(&path)
+                .or_else(|| self.lookup(&normalized("", spec)?))
                 .or_else(|| self.lookup(&normalized("include", spec)?)),
-            _ => None,
+            _ => self.lookup(&path),
         }
     }
 }

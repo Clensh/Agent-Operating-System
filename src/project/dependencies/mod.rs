@@ -3,6 +3,8 @@
 mod impact;
 pub(super) use impact::Analysis;
 pub(crate) use impact::Impact;
+mod memo;
+pub(super) use memo::Memo;
 mod resolve;
 mod syntax;
 
@@ -27,21 +29,21 @@ enum Form {
     Style,
 }
 
-#[derive(Serialize)]
-struct Link<'a> {
-    path: &'a str,
+#[derive(Clone)]
+struct Link {
+    file: usize,
     line: usize,
     kind: Form,
 }
 
-#[derive(Default)]
-struct Links<'a> {
-    found: Vec<Link<'a>>,
+#[derive(Clone, Default)]
+struct Links {
+    found: Vec<Link>,
     unresolved: usize,
     truncated: bool,
 }
 
-fn extract<'a>(index: &'a Index, path: &'a str, body: &str, lang: Language) -> Links<'a> {
+fn extract(index: &Index, path: &str, body: &str, lang: Language) -> Links {
     let resolver = Resolver::new(index, path);
     let mut links = Links::default();
     let mut attempts = 0;
@@ -61,10 +63,10 @@ fn extract<'a>(index: &'a Index, path: &'a str, body: &str, lang: Language) -> L
                     .iter()
                     .rev()
                     .take_while(|l| l.line == n + 1)
-                    .any(|l| l.path == target)
+                    .any(|l| l.file == target)
                 {
                     links.found.push(Link {
-                        path: target,
+                        file: target,
                         line: n + 1,
                         kind,
                     });
@@ -99,15 +101,20 @@ impl Index {
         links.found.truncate(limit);
         let mut skipped = 0;
         links.found.retain(|link| {
-            let ok = files::open_relative(&self.root, link.path, false)
+            let ok = files::open_relative(&self.root, &self.paths[link.file], false)
                 .is_ok_and(|f| f.metadata().is_ok_and(|m| m.is_file()));
             if !ok {
                 skipped += 1;
             }
             ok
         });
+        let found: Vec<_> = links
+            .found
+            .into_iter()
+            .map(|link| json!({"path":self.paths[link.file],"line":link.line,"kind":link.kind}))
+            .collect();
         Ok(
-            json!({"path":path,"sha256":sha256,"links":links.found,"supported":language.is_some(),
+            json!({"path":path,"sha256":sha256,"links":found,"supported":language.is_some(),
             "unresolved":links.unresolved,"skipped":skipped,"omitted":omitted,
             "partial":language.is_none()||links.truncated||omitted>0||skipped>0||links.unresolved>0,"note":NOTE}),
         )

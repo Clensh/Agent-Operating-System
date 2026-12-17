@@ -276,3 +276,84 @@ fn batch_uses_the_planners_graph_only_after_the_git_observation_and_only_at_root
         assert_eq!(result["results"][2]["result"]["importers"], json!([]));
     }
 }
+
+#[test]
+fn explicit_modules_win_before_extension_fallbacks_and_index_files() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut t = repo(
+        dir.path(),
+        &[
+            (
+                "lib/main.ts",
+                "import './x';\nimport './y.js';\nimport './z.js';\nimport './folder';\nimport './main';\nimport './a/b/../item';\nimport '../lib/x';\nimport './x:unsafe';\nimport '../../escape';",
+            ),
+            ("lib/x", ""),
+            ("lib/x.ts", ""),
+            ("lib/y.js", ""),
+            ("lib/y.ts", ""),
+            ("lib/y0.js", ""),
+            ("lib/z.ts", ""),
+            ("lib/z.tsx", ""),
+            ("lib/z0.ts", ""),
+            ("lib/folder/index.tsx", ""),
+            ("lib/folder/index.js", ""),
+            ("lib/main.js", ""),
+            ("lib/a/item.ts", ""),
+            ("escape.ts", ""),
+        ],
+    );
+    assert_eq!(
+        deps(&mut t, "lib/main.ts"),
+        [
+            "lib/x",
+            "lib/y.js",
+            "lib/z.ts",
+            "lib/folder/index.tsx",
+            "lib/main.js",
+            "lib/a/item.ts",
+            "lib/x"
+        ]
+    );
+}
+
+#[test]
+fn repeated_impact_checks_reopen_importers_with_the_same_length_and_mtime() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let mut t = repo(
+        root,
+        &[
+            ("a.ts", ""),
+            ("b.ts", ""),
+            ("lib/watch.ts", "import '../a';"),
+            ("lib/same.ts", "import '../b';"),
+        ],
+    );
+    let ask = |t: &mut Toolset, sub: &str| {
+        let v = t
+            .call("change_impact", &json!({"path":"a.ts","directory":sub}))
+            .unwrap();
+        v["importers"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|row| row["path"].as_str().unwrap().to_string())
+            .collect::<Vec<_>>()
+    };
+    let path = root.join("lib/watch.ts");
+    let stamp = path.metadata().unwrap().modified().unwrap();
+    assert_eq!(ask(&mut t, ""), ["lib/watch.ts"]);
+    assert_eq!(ask(&mut t, "lib"), ["lib/watch.ts"]);
+    fs::write(&path, "import '../b';").unwrap();
+    fs::File::open(&path).unwrap().set_modified(stamp).unwrap();
+    assert!(ask(&mut t, "").is_empty());
+    assert!(ask(&mut t, "lib").is_empty());
+    fs::write(&path, "import '../a';").unwrap();
+    assert_eq!(ask(&mut t, ""), ["lib/watch.ts"]);
+    fs::write(&path, b"import '../a';\0").unwrap();
+    assert!(ask(&mut t, "").is_empty());
+    fs::remove_file(&path).unwrap();
+    fs::write(root.join("lib/plain.txt"), "import '../a';").unwrap();
+    symlink("plain.txt", &path).unwrap();
+    assert!(ask(&mut t, "").is_empty());
+}

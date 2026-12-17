@@ -89,8 +89,26 @@ pub fn visible_path(path: &str) -> bool {
         })
 }
 
-/// Keep the entire lookup relative to an open root. Linux resolves the path
-/// in one syscall. On older kernels, walk one no-follow descriptor at a time.
+// Use this flag only on Darwin 22 (macOS 13) or later, the same floor
+// as the launcher. Older standalone clients must not rely on an open flag
+// a kernel could ignore. Long paths retain the component walk.
+#[cfg(target_os = "macos")]
+fn nofollow_any() -> bool {
+    use std::sync::OnceLock;
+    static SUPPORTED: OnceLock<bool> = OnceLock::new();
+    *SUPPORTED.get_or_init(|| {
+        rustix::system::uname()
+            .release()
+            .to_str()
+            .ok()
+            .and_then(|v| v.split_once('.'))
+            .and_then(|(major, _)| major.parse::<u32>().ok())
+            .is_some_and(|major| major >= 22)
+    })
+}
+
+/// Keep the entire lookup relative to an open root. Where possible, check
+/// all components in one syscall. Otherwise open each without following links.
 /// Never retry a rejected path with different resolution rules.
 pub(crate) fn open_relative(root: &File, path: &str, directory: bool) -> Result<File> {
     ensure!(visible_path(path), "path excluded");
@@ -107,6 +125,12 @@ pub(crate) fn open_relative(root: &File, path: &str, directory: bool) -> Result<
             Err(rustix::io::Errno::NOSYS) => {}
             Err(e) => return Err(e.into()),
         }
+    }
+    #[cfg(target_os = "macos")]
+    if path.len() < libc::PATH_MAX as usize && nofollow_any() {
+        // XNU rejects the combination of NOFOLLOW and NOFOLLOW_ANY.
+        let flags = (flags - OFlags::NOFOLLOW) | OFlags::NOFOLLOW_ANY;
+        return Ok(File::from(openat(root, path, flags, Mode::empty())?));
     }
     let mut parent = None;
     let mut parts = path.split('/').peekable();
@@ -174,4 +198,42 @@ pub fn directory(root: &Path) -> Result<File> {
         OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC | OFlags::NOFOLLOW,
         Mode::empty(),
     )?))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::{fs, os::unix::fs::symlink};
+
+    #[test]
+    fn file_and_directory_lookups_stay_below_the_open_root_without_following_links() {
+        let temp = tempfile::tempdir().unwrap();
+        let base = temp.path();
+        let home = base.join("project");
+        fs::create_dir_all(home.join("dir/sub")).unwrap();
+        fs::write(home.join("dir/sub/path.txt"), "expected").unwrap();
+        fs::create_dir_all(base.join("outside/sub")).unwrap();
+        fs::write(base.join("outside/sub/path.txt"), "private").unwrap();
+        symlink("path.txt", home.join("dir/sub/final.txt")).unwrap();
+        symlink("sub", home.join("dir/inner")).unwrap();
+        let anchor = directory(&home).unwrap();
+        assert_eq!(read_text(&anchor, "dir/sub/path.txt").unwrap(), "expected");
+        assert!(
+            open_relative(&anchor, "dir/sub", true)
+                .unwrap()
+                .metadata()
+                .unwrap()
+                .is_dir()
+        );
+        assert!(read_text(&anchor, "dir/sub/final.txt").is_err());
+        assert!(read_text(&anchor, "dir/inner/path.txt").is_err());
+        assert!(open_relative(&anchor, "dir/inner", true).is_err());
+        assert!(read_text(&anchor, "../outside/sub/path.txt").is_err());
+        assert!(read_text(&anchor, "dir/../../outside/sub/path.txt").is_err());
+        assert!(read_text(&anchor, base.join("outside/sub/path.txt").to_str().unwrap()).is_err());
+        fs::rename(home.join("dir"), home.join("old")).unwrap();
+        symlink("../outside", home.join("dir")).unwrap();
+        assert!(read_text(&anchor, "dir/sub/path.txt").is_err());
+        assert!(open_relative(&anchor, "dir/sub", true).is_err());
+    }
 }

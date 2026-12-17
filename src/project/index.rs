@@ -65,6 +65,7 @@ pub struct ProjectMap {
 pub struct Index {
     pub(crate) root: File,
     pub(crate) paths: Vec<String>,
+    pub(super) imports: Option<super::dependencies::Memo>,
     names: OnceLock<super::names::Names>,
     map: OnceLock<ProjectMap>,
     signature: OnceLock<String>,
@@ -90,6 +91,10 @@ fn regular(root: &File, path: &str) -> bool {
 impl Index {
     pub(crate) fn matches_root(&self, path: &Path) -> bool {
         same_directory(&self.root, path)
+    }
+
+    pub(crate) fn retain_parsed_imports(&mut self) {
+        self.imports = Some(Default::default());
     }
 
     pub fn load(root: &Path) -> Result<Self> {
@@ -156,6 +161,7 @@ impl Index {
         Ok(Self {
             root: dir,
             paths,
+            imports: None,
             names: OnceLock::new(),
             map: OnceLock::new(),
             signature: OnceLock::new(),

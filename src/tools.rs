@@ -100,7 +100,7 @@ impl Toolset {
                     Vec::new()
                 }
             };
-            let index = match paths {
+            let mut index = match paths {
                 Some([one]) => Index::for_page(&self.root, one, &companions),
                 Some(names) => Index::for_files(&self.root, names),
                 None => Index::load(&self.root),
@@ -108,6 +108,9 @@ impl Toolset {
             .inspect_err(|_| self.recent.clear())?;
             if self.persistent {
                 self.monitor = Monitor::start(&index);
+                if paths.is_none() {
+                    index.retain_parsed_imports();
+                }
             }
             self.files_only = paths.is_some();
             self.index = Some(index);
