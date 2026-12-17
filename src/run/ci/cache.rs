@@ -9,7 +9,7 @@ use sha2::{Digest, Sha256};
 use std::{
     env,
     fs::{self, File, OpenOptions, TryLockError},
-    io::{self, Read},
+    io::{Read, Write},
     os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt},
     path::{Path, PathBuf},
     time::{Duration, Instant, SystemTime},
@@ -163,9 +163,7 @@ impl Cache {
                     let _ = fs::remove_dir_all(path);
                 }
             } else if hex(name) {
-                let size = stored(&path).map_or(LIMIT, |(_, file)| {
-                    file.metadata().map_or(LIMIT, |m| m.len())
-                });
+                let size = stored_size(&path).unwrap_or(LIMIT);
                 items.push((modified, path, size));
             }
         }
@@ -185,6 +183,20 @@ impl Cache {
 fn hex(name: &str) -> bool {
     name.len() == 64 && name.bytes().all(|c| c.is_ascii_hexdigit())
 }
+fn stored_size(path: &Path) -> Result<u64> {
+    let mut list = path.read_dir()?;
+    let item = list.next().context("missing artifact")??;
+    let name = item.file_name();
+    let name = name.to_str().context("non-utf8 artifact")?;
+    ensure!(
+        list.next().is_none() && hex(name),
+        "invalid artifact directory"
+    );
+    let meta = item.metadata()?;
+    ensure!(meta.is_file(), "invalid artifact file");
+    Ok(meta.len())
+}
+
 fn stored(path: &Path) -> Result<(String, File)> {
     let dir = files::directory(path)?;
     let mut list = path.read_dir()?;
@@ -225,19 +237,45 @@ impl Artifact {
         let executable = meta.mode() & 0o111 != 0;
         let mut dest = File::create_new(to)?;
         let cloned = reflink(&from, &dest);
-        if !cloned {
-            io::copy(&mut (&mut from).take(LIMIT + 1), &mut dest)?;
-        }
-        let bytes = dest.metadata()?.len();
-        ensure!(bytes == meta.len(), "artifact changed while copying");
+        let mut digest = Sha256::new();
+        digest.update([executable as u8]);
+        let mut buf = vec![0u8; 128 * 1024];
+        let bytes = if cloned {
+            let bytes = dest.metadata()?.len();
+            ensure!(bytes == meta.len(), "artifact changed while copying");
+            let mut verify = File::open(to)?;
+            let mut hashed = 0u64;
+            loop {
+                let n = verify.read(&mut buf)?;
+                if n == 0 {
+                    break;
+                }
+                hashed += n as u64;
+                ensure!(hashed <= bytes, "artifact changed while copying");
+                digest.update(&buf[..n]);
+            }
+            ensure!(hashed == bytes, "artifact changed while copying");
+            bytes
+        } else {
+            let mut written = 0u64;
+            loop {
+                let n = from.read(&mut buf)?;
+                if n == 0 {
+                    break;
+                }
+                written += n as u64;
+                ensure!(written <= meta.len(), "artifact changed while copying");
+                digest.update(&buf[..n]);
+                dest.write_all(&buf[..n])?;
+            }
+            ensure!(written == meta.len(), "artifact changed while copying");
+            written
+        };
         dest.set_permissions(fs::Permissions::from_mode(if executable {
             0o700
         } else {
             0o600
         }))?;
-        let mut digest = Sha256::new();
-        digest.update([executable as u8]);
-        io::copy(&mut File::open(to)?, &mut digest)?;
         Ok(Self {
             bytes,
             hash: format!("{:x}", digest.finalize()),

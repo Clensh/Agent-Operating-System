@@ -169,3 +169,20 @@ fn surefire_schema_location_is_inert_metadata_only_on_the_root() {
     let nested = format!("<testsuites>{xml}</testsuites>");
     assert!(read(&nested).is_err());
 }
+
+#[test]
+fn large_system_out_logs_pass_density_and_reject_attribute_bombs() {
+    let log = "line of output without markup\n".repeat(400);
+    let ok = format!(
+        r#"<testsuite tests="1"><system-out>{log}</system-out><testcase name="a" time="0.005"/></testsuite>"#
+    );
+    assert_eq!(read(&ok).unwrap().passed(), 1);
+    let bomb = format!(
+        "<testsuite {}><testcase name='a'/></testsuite>",
+        (0..1025)
+            .map(|i| format!("a{i}='>'"))
+            .collect::<Vec<_>>()
+            .join(" ")
+    );
+    assert!(read(&bomb).is_err());
+}

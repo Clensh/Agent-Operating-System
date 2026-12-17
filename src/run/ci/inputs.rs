@@ -12,9 +12,10 @@ use std::{
     env,
     ffi::OsString,
     fs::{self, File},
-    io,
+    io::{self, Read},
     os::unix::fs::{MetadataExt, PermissionsExt},
     path::{Path, PathBuf},
+    sync::{Mutex, OnceLock},
 };
 use tokio::process::Command;
 
@@ -61,17 +62,47 @@ fn compiler(name: &str, path: &OsString) -> Result<Compiler> {
     ensure!(executable(&exe), "compiler must be an executable file");
     let id = identity(&exe)?;
     ensure!(id.2 <= 512 << 20, "compiler too large to fingerprint");
+    type CachedCompiler = (PathBuf, Identity, [u8; 32]);
+    static CACHE: OnceLock<Mutex<Vec<CachedCompiler>>> = OnceLock::new();
+    let cache = CACHE.get_or_init(|| Mutex::new(Vec::new()));
+    if let Ok(guard) = cache.lock()
+        && let Some((_, _, digest)) = guard
+            .iter()
+            .find(|(p, cached, _)| *p == exe && *cached == id)
+    {
+        return Ok(Compiler {
+            exe,
+            id,
+            digest: *digest,
+        });
+    }
     let mut sha = Sha256::new();
-    io::copy(&mut File::open(&exe)?, &mut sha)?;
+    let mut file = File::open(&exe)?;
+    let mut buf = vec![0u8; 128 * 1024];
+    loop {
+        let n = file.read(&mut buf)?;
+        if n == 0 {
+            break;
+        }
+        sha.update(&buf[..n]);
+    }
     ensure!(
         identity(&exe)? == id,
         "compiler changed during fingerprinting"
     );
-    Ok(Compiler {
-        exe,
-        id,
-        digest: sha.finalize().into(),
-    })
+    let digest: [u8; 32] = sha.finalize().into();
+    if let Ok(mut guard) = cache.lock() {
+        if let Some(slot) = guard.iter_mut().find(|(p, _, _)| *p == exe) {
+            slot.1 = id;
+            slot.2 = digest;
+        } else {
+            if guard.len() >= 32 {
+                guard.remove(0);
+            }
+            guard.push((exe.clone(), id, digest));
+        }
+    }
+    Ok(Compiler { exe, id, digest })
 }
 
 pub(super) struct Snapshot {
