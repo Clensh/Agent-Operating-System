@@ -23,6 +23,12 @@ For a prepared buffer, the library can prove that complete blocks have traded pl
 
 For a child process, the worker can retain a small output with interleaved duplicates when the bytes, counters and buffers fit the same 5 MiB allowance. It samples the prefix to decide whether to stream instead. An overflow still drains the pipe, counts all bytes and fails the check. The input format, exit status check and deadline stay the same.
 
+### When results arrive out of order
+
+For shuffled rows, the checker finds separators in blocks of 64 bytes and looks up several keys together. If the reference has interleaved duplicates of one width, the checker can instead step directly to each expected boundary. It verifies the separator and every byte of the key. A shorter record followed by a longer one still fails at the first incorrect row.
+
+Generated fixtures sometimes repeat a complete sequence and finish partway through the next copy. A short prefix can suggest a period. The index uses a single cycle only after verifying every byte of the repetition, including the tail. It counts the extra copies contributed by that tail separately. This changes neither the input limits nor the handling of duplicates.
+
 ## Use a pipe
 
 Run `aos ci assert-records COUNT MAX_MIB [--nul]` once for 1–1,048,576 assertions. Send a reference frame followed by exactly `COUNT` actual frames, then close stdin. Prefix each frame with its byte length as a four-byte unsigned big-endian integer. Send raw bytes immediately after the prefix.

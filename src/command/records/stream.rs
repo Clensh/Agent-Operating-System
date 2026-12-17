@@ -1,5 +1,6 @@
 mod advance;
 mod collect;
+mod fixed;
 mod sparse;
 use super::{Index, MAX_LENGTH, Summary};
 use crate::command::compare::Comparison;
@@ -61,6 +62,10 @@ impl Index {
     }
 }
 
+// Batch lookups hide latency on larger tables. Tiny sets are cheaper
+// to walk one record at a time.
+const MIN_BATCH_KEYS: usize = 192;
+
 impl<'a, N: Copy + PartialEq + From<u8> + std::ops::SubAssign> Cursor<'a, N>
 where
     Self: Advance,
@@ -109,20 +114,20 @@ where
 
     // For irregular input, overlap independent table reads. Resolve in
     // stream order so a rejection still has its exact byte offset.
-    #[inline]
+    #[inline(never)]
     fn batch(&mut self, data: &[u8]) -> Option<usize> {
-        let mut pending = [(&[] as &[u8], super::Probe::default()); 32];
+        let mut pending = [(0u32, super::Probe::default()); 32];
         let mut at = 0;
         let mut n = 0;
         for (next, end) in pending
             .iter_mut()
-            .zip(memchr::memchr_iter(self.index.separator.byte(), data))
+            .zip(super::ends::Ends::new(self.index.separator.byte(), data))
         {
             let record = &data[at..end];
             if record.len() > MAX_LENGTH {
                 break;
             }
-            *next = (record, self.index.lookup(record));
+            *next = (u32::try_from(end).ok()?, self.index.lookup(record));
             at = end + 1;
             n += 1;
         }
@@ -137,7 +142,10 @@ where
                 unsafe { _mm_prefetch(std::ptr::from_ref(byte).cast(), _MM_HINT_T0) };
             }
         }
-        for &(piece, probe) in &pending[..n] {
+        let mut from = 0;
+        for &(stop, probe) in &pending[..n] {
+            let piece = &data[from..stop as usize];
+            from = stop as usize + 1;
             let super::Slot::Match(id) = self.index.resolve(piece, probe) else {
                 return None;
             };
@@ -168,6 +176,25 @@ where
         used
     }
 
+    // With scattered copies the next distinct key is not a useful
+    // predictor. Process as many whole rows as possible, leaving an
+    // unfinished row for the same split-record logic as ordered runs.
+    fn interleaved(&mut self, data: &[u8]) -> Option<usize> {
+        let mut at = self.repeat_prefix(data)?;
+        if self.index.width > 1 {
+            at += self.uniform(&data[at..])?;
+        } else if self.index.unique.len() >= MIN_BATCH_KEYS {
+            while at < data.len() {
+                let n = self.batch(&data[at..])?;
+                if n == 0 {
+                    break;
+                }
+                at += n;
+            }
+        }
+        Some(at)
+    }
+
     fn consume(&mut self, block: &[u8], partial: &mut Vec<u8>) -> bool {
         let delimiter = self.index.separator.byte();
         let mut begin = 0;
@@ -192,7 +219,7 @@ where
         let runs = Self::DISTINCT || self.index.grouped;
         if runs {
             begin += self.advance(&block[begin..]);
-        } else if let Some(n) = self.repeat_prefix(&block[begin..]) {
+        } else if let Some(n) = self.interleaved(&block[begin..]) {
             begin += n;
         } else {
             return false;
@@ -213,7 +240,7 @@ where
             } else if Self::DISTINCT && self.next + 1 == predicted {
                 begin += self.descending(&block[begin..]);
                 misses = 0;
-            } else if self.index.unique.len() >= 192 {
+            } else if self.index.unique.len() >= MIN_BATCH_KEYS {
                 // Keep small, hot tables on the scalar path. Wait for
                 // three misses to avoid breaking apart reordered runs.
                 misses += 1;

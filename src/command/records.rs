@@ -1,5 +1,7 @@
 //! Match unordered, delimiter-terminated byte records. Only the reference
 //! and its index are shared. Every command consumes its own copy of counts.
+mod ends;
+mod repetition;
 mod stream;
 use anyhow::{Result, ensure};
 use memchr::memchr_iter;
@@ -58,6 +60,8 @@ pub(crate) struct Index {
     total: usize,
     // A repeated key outside its first span requires individual lookups.
     grouped: bool,
+    // Includes the separator. Zero when any reference record differs.
+    width: usize,
 }
 
 // Static Linux executables cannot assume that libc dispatches memcmp
@@ -112,7 +116,7 @@ fn groups(
     delimiter: u8,
     compact: bool,
 ) -> impl Iterator<Item = (usize, usize, u32)> + '_ {
-    let mut raw = memchr_iter(delimiter, text);
+    let mut raw = ends::Ends::new(delimiter, text);
     let mut at = 0;
     std::iter::from_fn(move || {
         if !compact {
@@ -161,13 +165,26 @@ impl Index {
             && groups(&text, delimiter, true)
                 .take(128)
                 .any(|(_, _, n)| n > 1);
-        let entries = if compact {
+        let cycle = if !compact && total >= 4096 {
+            repetition::period(&text, delimiter, deadline)
+        } else {
+            None
+        };
+        let span = cycle.unwrap_or(text.len());
+        let copies = (text.len() / span) as u32;
+        let extra = text.len() % span;
+        let entries = if cycle.is_some() {
+            memchr_iter(delimiter, &text[..span]).count()
+        } else if compact {
             groups(&text, delimiter, true).count()
         } else {
             total
         };
         ensure!(Instant::now() < deadline, "record setup timed out");
-        let capacity = (entries * 2).next_power_of_two();
+        // A proven period leaves room for fewer collisions even in a
+        // smaller table. Never exceed the normal full-reference budget.
+        let slots = if cycle.is_some() { 8 } else { 2 };
+        let capacity = (entries * slots).min(total * 2).next_power_of_two();
         let mut buckets = reserved(capacity)?;
         buckets.resize(
             capacity,
@@ -176,7 +193,10 @@ impl Index {
                 tagged_id: 0,
             },
         );
+        let width = text.len() / total;
+        let mut uniform = true;
         let mut index = Self {
+            width: 0,
             text,
             separator,
             hash: foldhash::fast::RandomState::default(),
@@ -184,9 +204,13 @@ impl Index {
             unique: reserved(entries)?,
             counts: reserved(entries)?,
             total,
-            grouped: true,
+            grouped: cycle.is_none(),
         };
-        for (i, (begin, end, count)) in groups(&index.text, delimiter, compact).enumerate() {
+        for (i, (begin, end, count)) in groups(&index.text[..span], delimiter, compact).enumerate()
+        {
+            // A partial final cycle ends on a record boundary. Cycle
+            // compression never coalesces adjacent copies into a group.
+            let count = count * copies + u32::from(begin < extra);
             if i % 4096 == 0 {
                 ensure!(Instant::now() < deadline, "record setup timed out");
             }
@@ -194,6 +218,7 @@ impl Index {
                 end - begin <= MAX_LENGTH,
                 "fixture record exceeds {MAX_LENGTH} bytes"
             );
+            uniform &= end - begin + 1 == width;
             let piece = &index.text[begin..end];
             match index.find(piece) {
                 Slot::Match(id) => {
@@ -210,6 +235,9 @@ impl Index {
                 }
                 Slot::Full => anyhow::bail!("fixture record index too crowded"),
             }
+        }
+        if uniform {
+            index.width = width;
         }
         if index.total == index.unique.len() {
             // Every stream can start with one byte per item. Once built, a
@@ -251,8 +279,7 @@ impl Index {
         let tag = (hash >> 32) as u32 & !ID_MASK;
         let slot = hash as usize & (self.buckets.len() - 1);
         Probe {
-            slot,
-            tag,
+            tagged_slot: slot as u32 | tag,
             entry: self.buckets[slot],
         }
     }
@@ -260,11 +287,9 @@ impl Index {
     #[inline]
     fn resolve(&self, piece: &[u8], probe: Probe) -> Slot {
         let mask = self.buckets.len() - 1;
-        let Probe {
-            mut slot,
-            tag,
-            mut entry,
-        } = probe;
+        let mut slot = (probe.tagged_slot & ID_MASK) as usize;
+        let mut entry = probe.entry;
+        let tag = probe.tagged_slot & !ID_MASK;
         for step in 1..=64 {
             if entry.tagged_id == 0 {
                 return Slot::Open(slot, tag);
@@ -281,8 +306,9 @@ impl Index {
 
 #[derive(Clone, Copy, Default)]
 struct Probe {
-    slot: usize,
-    tag: u32,
+    // At most 2 * MAX_COUNT buckets. Hash tag and slot together
+    // fit in a word even when the table is full size.
+    tagged_slot: u32,
     entry: Entry,
 }
 
