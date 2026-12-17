@@ -10,6 +10,7 @@ import resource
 import subprocess as sp
 import tempfile
 import time
+import xml.etree.ElementTree as ET
 from pathlib import Path
 
 HERE = Path(__file__).parent.resolve()
@@ -48,48 +49,74 @@ def clock():
     return round(1e6 * (usage.ru_utime + usage.ru_stime))
 
 
-def measure(binary, work, language, cases, mode, n):
+def command(binary, work, language, mode, count, foreground):
     args = ["node"] + (["--no-addons"] if mode == "wasm" else [])
-    args += ["--test", "--test-reporter=junit", "--test-reporter-destination=@junit",
-             "bytes.test." + language]
-    report = dict(format="junit", expected=len(cases), listed=len(cases))
+    args += ["--test", "--test-reporter=junit"]
+    if foreground:
+        options = ["--native-bytes"] if mode != "standard" else []
+        return [binary, "ci", "exec", "--max-threads", "1", *options,
+                "--", *args, "bytes.test." + language]
+    args += ["--test-reporter-destination=@junit", "bytes.test." + language]
     step = dict(id="scan", argv=args, native_bytes=mode != "standard", threads=1,
-                report=report, memory_mib=160)
+                report=dict(format="junit", expected=count, listed=count), memory_mib=160)
     (work / ".aos/ci.json").write_text(json.dumps(dict(version=1, steps=[step])))
-    path = work / "observations.json"
-    assert not path.exists()
-    env = dict(os.environ, HOME=str(work), XDG_CACHE_HOME=str(work / "cache"),
-               AOS_CONFIG=str(work / "config"))
-    cpu = clock()
-    start = time.monotonic_ns()
-    run = sp.run([binary, "ci", "run", "--fresh"], cwd=work, env=env, timeout=60,
-                 capture_output=True, stdin=sp.DEVNULL)
-    elapsed = (time.monotonic_ns() - start) // 1000
-    charge = clock() - cpu
+    return [binary, "ci", "run", "--fresh"]
+
+
+def report(run, foreground, cases, mode):
+    if foreground:
+        assert run.returncode == 0, (mode, run.stderr[-250:])
+        xml = ET.fromstring(run.stdout)
+        tests = list(xml.iter("testcase"))
+        names = [t.attrib["name"] for t in tests]
+        assert names == [name for name, _ in cases]
+        assert all(float(t.attrib["time"]) >= 0 for t in tests)
+        assert not any(list(xml.iter(s)) for s in ("failure", "error", "skipped"))
+        inventory = hashlib.sha256(json.dumps(names).encode()).hexdigest()
+        return dict(junit=dict(timed=len(names), inventory_sha256=inventory))
     data = json.loads(run.stdout)
     step, = data["steps"]
     assert run.returncode == 0 and data["ok"] and step["ok"] and not step.get("cached"), (
         step.get("reason"), step.get("stderr", "")[-250:], step.get("junit"))
+    assert step["reported_tests"] == step["junit"]["timed"] == len(cases)
+    if mode != "standard":
+        assert step["native_bytes"] == dict(sdk=True, node_preloads=1)
+    return dict(step_ms=step["elapsed_ms"], step_cpu_us=step.get("cpu_us"), junit=step["junit"])
+
+
+def measure(binary, work, language, cases, mode, n, foreground):
+    args = command(binary, work, language, mode, len(cases), foreground)
+    path = work / "observations.json"
+    assert not path.exists()
+    env = dict(os.environ, HOME=str(work), XDG_CACHE_HOME=str(work / "cache"),
+               AOS_CONFIG=str(work / "config"))
+    env.pop("AOS_BYTES_SDK", None)
+    cpu = clock()
+    start = time.monotonic_ns()
+    run = sp.run(args, cwd=work, env=env, timeout=60,
+                 capture_output=True, stdin=sp.DEVNULL)
+    elapsed = (time.monotonic_ns() - start) // 1000
+    charge = clock() - cpu
+    checked = report(run, foreground, cases, mode)
     observed = json.loads(path.read_bytes())
     path.unlink()
-    assert step["reported_tests"] == step["junit"]["timed"] == len(cases)
     assert [(row["name"], row["repeats"]) for row in observed["cases"]] == cases
     stats = observed["stats"]
     if mode == "standard":
         assert stats is None
     else:
-        assert step["native_bytes"] == dict(sdk=True, node_preloads=1)
         assert stats["enabled"] and stats["backend"] == ("node-api" if mode == "native" else mode)
     for row in observed["cases"]:
         count = row["repeats"] if mode != "standard" and not row["name"].endswith("/visits") else 0
         assert row["ns"] > 0 and row["calls"] == count, (mode, row, count)
     return dict(observed, seq=n, mode=mode, language=language, wall_us=elapsed, cpu_us=charge,
-                step_ms=step["elapsed_ms"], step_cpu_us=step.get("cpu_us"), junit=step["junit"])
+                foreground=foreground, **checked)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("binary", type=Path)
+    parser.add_argument("--foreground", action="store_true", help="use ci exec for all three modes")
     parser.add_argument("--rounds", default=6, type=int, choices=range(1, 13))
     args = parser.parse_args()
     binary = args.binary.resolve(strict=True)
@@ -107,7 +134,7 @@ def main():
             inventory = None
             for n in range(-1, args.rounds):
                 for mode in ORDERS[n % len(ORDERS)]:
-                    result = measure(binary, work, language, cases, mode, n)
+                    result = measure(binary, work, language, cases, mode, n, args.foreground)
                     key = result["junit"]["inventory_sha256"]
                     assert inventory in (None, key)
                     inventory = key

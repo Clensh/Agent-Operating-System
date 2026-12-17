@@ -245,3 +245,47 @@ fn macos_reports_memory_and_rejects_an_impossible_first_worker() {
     );
     assert!(!dir.path().join("excess").exists());
 }
+
+#[test]
+fn foreground_byte_tools_are_explicit_and_never_change_raw_arguments() {
+    let dir = tempfile::tempdir().unwrap();
+    let plan = |flags: &[&str]| {
+        let out = exec(dir.path())
+            .args(flags)
+            .args([
+                "--plan",
+                "--",
+                "node",
+                "--experimental_test_coverage",
+                "private.mts",
+            ])
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+        assert!(!String::from_utf8_lossy(&out.stdout).contains("private.mts"));
+        serde_json::from_slice::<Value>(&out.stdout).unwrap()
+    };
+    assert!(plan(&[]).get("native_bytes").is_none());
+    let opt_in = plan(&["--native-bytes"]);
+    assert!(opt_in["native_bytes"]["sdk"].is_boolean());
+    assert_eq!(opt_in["native_bytes"]["node_preloads"], 0);
+    let out = exec(dir.path())
+        .args([
+            "--native-bytes",
+            "--",
+            "sh",
+            "-c",
+            r#"printf '%s' "$1"; exit 19"#,
+            "test",
+        ])
+        .arg(OsStr::from_bytes(b"file-\xff"))
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(19));
+    assert_eq!(out.stdout, b"file-\xff");
+    let refused = exec(dir.path())
+        .args(["--native-bytes", "--native-bytes", "--", "touch", "marker"])
+        .output()
+        .unwrap();
+    assert!(!refused.status.success() && !dir.path().join("marker").exists());
+}

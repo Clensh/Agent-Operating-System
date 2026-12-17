@@ -1,6 +1,6 @@
 //! Launch one existing test entry point without a manifest, a pipe reader or
 //! a resident supervisor. The caller owns job cancellation, reports and timeouts.
-use super::{Budget, Paths, manifest::MAX_LANES, pools::Workers, toolchain::Toolchain};
+use super::{Budget, Paths, manifest::MAX_LANES, pools::Workers, sdk::Bytes, toolchain::Toolchain};
 use crate::run::{
     Plan, Step,
     admission::{Pool, Target},
@@ -8,13 +8,13 @@ use crate::run::{
 use anyhow::{Context, Result, bail, ensure};
 use serde_json::json;
 use std::{env, ffi::OsString, os::unix::process::CommandExt};
-use tokio::process::Command;
 
-const USAGE: &str = "usage: aos ci exec [--plan] [--max-threads N] [--memory-mib N] [--worker-pool JSON] [--toolchain node24] -- COMMAND [ARG ...]";
+const USAGE: &str = "usage: aos ci exec [--plan] [--native-bytes] [--max-threads N] [--memory-mib N] [--worker-pool JSON] [--toolchain node24] -- COMMAND [ARG ...]";
 
 #[derive(Default)]
 struct Options {
     preview: bool,
+    native_bytes: bool,
     max: Option<usize>,
     memory: Option<u64>,
     workers: Option<Workers>,
@@ -29,6 +29,7 @@ impl Options {
             let mut value = || args.next().context(USAGE)?;
             match key? {
                 "--plan" if !options.preview => options.preview = true,
+                "--native-bytes" if !options.native_bytes => options.native_bytes = true,
                 "--max-threads" if options.max.is_none() => {
                     let n = value()?.parse().context("invalid --max-threads")?;
                     ensure!((1..=MAX_LANES).contains(&n), "invalid --max-threads");
@@ -115,18 +116,23 @@ pub fn foreground(args: &[OsString]) -> Result<()> {
     pool.distribute(&[0], &targets);
     let allocation = pool.allocation(0);
     let n = allocation.threads;
+    // Plan the same command we would execute. No argument, executable
+    // path or inherited environment value is copied into the preview.
+    let bytes = Bytes::new(options.native_bytes);
+    let mut cmd = bytes.program(program, &argv[1..]);
     if options.preview {
-        let info = json!({
+        let mut info = json!({
             "preview":true, "budget":budget, "threads":n,
             "reserved_mib":allocation.memory_mib,
             "worker_pool":options.workers.as_ref().map(|w| w.report(allocation)),
             "limited_by":pool.worker_limit(0,&targets),
         });
+        bytes.report(&mut info);
         println!("{info}");
         return Ok(());
     }
 
-    let mut cmd = Command::new(program);
+    bytes.apply(&mut cmd);
     let workers = options.workers.as_ref();
     for (index, value) in argv.iter().enumerate().skip(1) {
         let bound = workers.and_then(|w| w.argument(index, &plan.steps[0].argv[index], n));

@@ -32,6 +32,7 @@ JSON
 CI in a trusted checkout. Inspect .aos/ci.json before executing project code.
 aos ci exec --plan -- npm test         Check admission without running the command
 aos ci exec -- npm test                Run the existing command and preserve its streams and exit
+aos ci exec --native-bytes -- node --test packets.test.mts   Opt in for a direct Node command on Linux
 aos ci init [RUNNER ...]                Create the manifest without replacing an existing one
 aos ci sdk [--include|--object|--library|--json-library|--records-library|--node-preload]  Locate the Linux test SDK
 aos ci reduce OP[,OP...] COUNT MAX_MIB   Print ID and up to 32 results per length-prefixed buffer
@@ -41,8 +42,9 @@ Combine bytes and ranges with + for any search or count-in and count-out.
 For example, count-in=9..13+32 counts ASCII whitespace once per matching byte.
 Positions start at 1. No match returns 0. Prefix each frame with its 4-byte
 big-endian size. These results cannot establish equality. For byte-heavy tests
-opt in per step with native_bytes. This sets AOS_BYTES_SDK and preloads an
-adapter for direct Node runs. Use only on stable buffers without instrumentation.
+opt in per step with native_bytes or pass --native-bytes to ci exec. This sets
+AOS_BYTES_SDK and preloads an adapter for eligible direct Node runs. Use only
+on private, initialized buffers without concurrent writes or instrumentation.
 For mixed checks see byte_program in aos ci sdk. Use batch in the Node or
 Python SDK, or call aos_check_many_v1 with up to 32 operations from a C client.
 Suite cases can set expect_bytes with length, ops and equals to check properties

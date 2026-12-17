@@ -38,7 +38,7 @@ fn preload(dir: &Path) -> Option<PathBuf> {
     .then(|| dir.join("preload.cjs"))
 }
 
-fn uninstrumented(args: &[String]) -> bool {
+fn uninstrumented(args: &[impl AsRef<OsStr>]) -> bool {
     ![
         "NODE_OPTIONS",
         "NODE_V8_COVERAGE",
@@ -48,7 +48,19 @@ fn uninstrumented(args: &[String]) -> bool {
     .iter()
     .any(|k| env::var_os(k).is_some_and(|s| !s.is_empty()))
         && !args.iter().any(|arg| {
+            // Unknown argument bytes go to the original runtime unchanged.
+            let Some(arg) = arg.as_ref().to_str() else {
+                return true;
+            };
             let option = arg.split('=').next().unwrap_or_default();
+            // Node also accepts underscores in long option names.
+            let normalized;
+            let option = if option.starts_with("--") && option.contains('_') {
+                normalized = option.replace('_', "-");
+                normalized.as_str()
+            } else {
+                option
+            };
             option.starts_with("-r")
                 || option.starts_with("--inspect")
                 || matches!(
@@ -96,7 +108,7 @@ impl Bytes {
         }
     }
 
-    pub fn program(&self, exe: impl AsRef<OsStr>, args: &[String]) -> Command {
+    pub fn program<A: AsRef<OsStr>>(&self, exe: impl AsRef<OsStr>, args: &[A]) -> Command {
         let exe = exe.as_ref();
         let mut cmd = Command::new(exe);
         if let Some(loader) = &self.node

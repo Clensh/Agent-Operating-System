@@ -313,7 +313,7 @@ def node_adapter(binary, sdk, home):
     source = Path(__file__).with_name("byte_cases.cjs")
     env = dict(os.environ, HOME=str(home), AOS_CONFIG=str(home / "config"),
                XDG_CACHE_HOME=str(home / "cache"))
-    for name in ("NODE_OPTIONS", "NODE_V8_COVERAGE", "NYC_CONFIG"):
+    for name in ("NODE_OPTIONS", "NODE_V8_COVERAGE", "NYC_CONFIG", "NODE_INSPECT_RESUME_ON_START"):
         env.pop(name, None)
     with tempfile.TemporaryDirectory(dir=home) as work:
         root = Path(work)
@@ -362,9 +362,36 @@ def node_adapter(binary, sdk, home):
             return result["ok"]
 
         assert run()
+        # Reuse the same TS body in the foreground. An eligible preview
+        # records intent, while the script checks actual invocation counts.
+        def foreground(*args, expected=0, **extra):
+            process = subprocess.run(
+                [binary, "ci", "exec", "--native-bytes", *args],
+                cwd=root, env={**env, **extra}, capture_output=True, timeout=12,
+            )
+            assert process.returncode == expected, process.stderr[-512:]
+            return process.stdout
+
+        def preview(*args, **extra):
+            page = json.loads(foreground("--plan", "--", *args, **extra))
+            assert page["native_bytes"]["sdk"] is True
+            return page["native_bytes"]["node_preloads"]
+
+        assert preview("node", script) == preview("nodejs", script) == 1
+        for argv in [("npm", "test"), ("sh", "-c", "node run"), ("node", b"raw-\xff"),
+                     ("node", "--require=local"), ("node", "--experimental-test-coverage"),
+                     ("node", "--experimental_test_coverage"), ("node", "--cpu_prof"),
+                     ("node", "--env_file=.env"), ("node", "--inspect")]:
+            assert preview(*argv) == 0, argv
+        assert preview("node", script, NODE_OPTIONS="--trace-warnings") == 0
+        assert preview("node", script, NODE_V8_COVERAGE="cov") == 0
+        foreground("--", "node", script)
+        foreground("--", "sh", "-ec", 'test -r "$AOS_BYTES_SDK/aos_json.h"')
+
         # Keep the preceding single calculation correct. Only the batch fails.
         script.write_text(script.read_text().replace("[327685,", "[327684,"))
         assert not run()
+        foreground("--", "node", script, expected=1)
         preload = sdk / "preload.cjs"
         subprocess.run(["node", "--no-addons", "--require", preload, root / "ops.test.cjs"],
                        env=dict(env, AOS_BYTES_SDK=str(sdk)), cwd=root,
@@ -373,6 +400,8 @@ def node_adapter(binary, sdk, home):
         subprocess.run(["node", "--require", preload, "-e", guard, preload],
                        env=dict(env, NODE_V8_COVERAGE=str(root / "coverage")), cwd=root,
                        check=True, timeout=10)
+        subprocess.run(["node", "--experimental_test_coverage", "--require", preload, "-e", guard, preload],
+                       env=env, cwd=root, check=True, timeout=10, stdout=subprocess.PIPE)
 
 
 if __name__ == "__main__":

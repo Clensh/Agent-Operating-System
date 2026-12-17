@@ -93,7 +93,7 @@ impl Runner<'_> {
         let reporter = pipeline.recipes[i].report;
         let capture = super::report::Capture::open(reporter)?;
         let commands = if let Some(task) = runner {
-            commands::plan(task, &dir, threads, |exe| bytes.program(exe, &[]))?
+            commands::plan(task, &dir, threads, |exe| bytes.program::<String>(exe, &[]))?
         } else {
             // Bind after admission. The available width may have changed
             // since planning. Only replacements need new strings.

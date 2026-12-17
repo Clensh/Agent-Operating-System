@@ -22,7 +22,7 @@ function eligible() {
         } else {
             // Node's test workers also pass default coverage thresholds, an
             // inactive inspector port and repeated copies of our own preload.
-            const option = arg.split('=', 1)[0]
+            const option = arg.split('=', 1)[0].replaceAll('_', '-')
             if (arg.startsWith('-r') || ['--import', '--loader', '--experimental-loader',
                 '--permission', '--experimental-permission', '--env-file', '--env-file-if-exists',
                 '--inspect', '--inspect-brk', '--inspect-wait', '--prof', '--cpu-prof', '--heap-prof',

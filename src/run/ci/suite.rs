@@ -95,7 +95,7 @@ impl Execution<'_, '_> {
         let dir = under(self.dir, case.cwd.as_deref())?;
         let capture = Capture::open(case.report)?;
         let commands = if let Some(task) = case.runner {
-            commands::plan(task, &dir, 1, |exe| self.bytes.program(exe, &[]))?
+            commands::plan(task, &dir, 1, |exe| self.bytes.program::<String>(exe, &[]))?
         } else {
             let argv = case.argv.as_deref().context("missing case command")?;
             let mut cmd = self.bytes.program(&argv[0], &argv[1..]);
