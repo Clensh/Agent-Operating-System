@@ -47,6 +47,14 @@ function elapsed(job) {
   return seconds < 0 ? 'Unavailable' : seconds ? 'About '+duration(seconds) : 'Under 1 s';
 }
 
+function syncSelection() {
+  const list = $('#job-list');
+  if (!list) return;
+  for (const row of list.querySelectorAll('[data-job]')) {
+    row.setAttribute('aria-pressed', row.dataset.job === selected);
+  }
+}
+
 export function renderJobs(full=false) {
   const list = $('#job-list');
   if (!list) return;
@@ -60,9 +68,10 @@ export function renderJobs(full=false) {
       <small>${esc(date(job.created))}</small></span>
     </button>`).join('') || `<div class="blank">${icon('jobs')}<p>No jobs yet</p><a href="#projects">Choose a project to run a check</a></div>`);
   if (full) {
-    for (const row of list.querySelectorAll('[data-job]')) {
-      row.setAttribute('aria-pressed', row.dataset.job === selected);
-      if (row.dataset.job === focused) row.focus({preventScroll:true});
+    syncSelection();
+    if (focused) {
+      const row = list.querySelector('[data-job="'+CSS.escape(focused)+'"]');
+      row?.focus({preventScroll:true});
     }
   }
 }
@@ -115,7 +124,7 @@ export async function openJob(id) {
   const item = await api('jobs/'+encodeURIComponent(id));
   if (!$('#job-detail') || id!==selected || version!==detailLoad) return;
   detail = item;
-  renderJobs(true);
+  syncSelection();
   const node = $('#job-detail');
   const chain=item.task==='ci';
   const heading=`<div class="section-title" data-result="${esc(item.id)}"><h2 id="job-title">${esc(label(item))}</h2>

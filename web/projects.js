@@ -22,14 +22,16 @@ export async function overviewList() {
       <span class="datum"><b>${esc(name)}</b><small id="branch-${i}">Reading Git status…</small></span>
       ${icon('arrow')}
     </button>`).join('') || empty;
-  for (const [i,name] of projects.entries()) {
-    if (!box.isConnected) return;
+  await Promise.all(projects.map(async (name, i) => {
     const label = $('#branch-'+i,box);
     try {
       const git = await tool(name,'git_state');
+      if (!box.isConnected) return;
       label.innerHTML = `${icon('branch')}${esc(branch(git))} <span>·</span> ${changeCount(git) ? 'Local changes' : 'Clean'}`;
-    } catch { label.textContent = 'Git status unavailable'; }
-  }
+    } catch {
+      if (box.isConnected) label.textContent = 'Git status unavailable';
+    }
+  }));
 }
 
 function list(entries) {
