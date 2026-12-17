@@ -1,3 +1,5 @@
+mod cold;
+mod constraints;
 use super::{Limits, Priority};
 use std::cmp::Reverse;
 
@@ -79,7 +81,7 @@ fn count_indivisible_memory_groups_separately_from_writers() {
     let spans = [90, 70, 50, 80, 40];
     // Three >half-size groups have to run one at a time. The two
     // writers also run serially but they may overlap the large groups.
-    assert_eq!(space.floor(3, spans.into_iter()).bound(), 210);
+    assert_eq!(space.floor(3, &spans).bound(), 210);
     assert_eq!(space.finish_ms(&[0, 1, 2, 3, 4], &spans, 3), Some(210));
     let area = Limits {
         base: 3,
@@ -87,8 +89,8 @@ fn count_indivisible_memory_groups_separately_from_writers() {
         costs: &[80, 80, 80, 80, 80],
         ..two()
     };
-    assert_eq!(area.floor(3, [5, 5, 5, 5, 5].into_iter()).bound(), 13);
-    assert_eq!(area.floor(1, [5, 5, 5, 5, 5].into_iter()).bound(), 25);
+    assert_eq!(area.floor(3, &[5, 5, 5, 5, 5]).bound(), 15);
+    assert_eq!(area.floor(1, &[5, 5, 5, 5, 5]).bound(), 25);
 }
 
 #[test]
@@ -119,7 +121,7 @@ fn estimated_schedules_obey_both_caps_at_every_width() {
         }
         for width in 1..=4 {
             let time = space.finish_ms(&order, &times, width).unwrap();
-            assert!(time >= space.floor(width, times.iter().copied()).bound());
+            assert!(time >= space.floor(width, &times).bound());
             assert!(time <= space.finish_ms(&original, &times, width).unwrap());
         }
         order.sort_unstable();
@@ -172,4 +174,60 @@ fn a_possible_extra_worker_can_reverse_the_forecast() {
         }),
         Priority::Longest
     );
+}
+
+#[test]
+fn reserve_the_only_compatible_partner_for_a_constrained_group() {
+    // Four independent groups share two slots. The 120 MiB group can only
+    // overlap the 40 MiB one. Sorting by floor(memory/cost) misses this.
+    let limits = Limits {
+        costs: &[88, 120, 40, 72],
+        ..two()
+    };
+    let times = [205, 200, 215, 210];
+    let mut order = vec![2, 3, 0, 1];
+    let before = limits.finish_ms(&order, &times, 2).unwrap();
+    assert_eq!(before, 615);
+    let proposed = limits.improve(&mut order, &times);
+    assert_eq!(limits.finish_ms(&order, &times, 2), Some(420));
+    assert_eq!(
+        proposed,
+        Some(Priority::Conflicts {
+            original_ms: 615,
+            chosen_ms: 420,
+            before: 3,
+            after: 2
+        })
+    );
+    assert_eq!(limits.floor(2, &times).bound(), 415);
+    // Incomplete or tiny estimates must not encourage speculative changes.
+    assert_eq!(
+        limits.plan(4, |i| (i != 0).then_some(times[i]), &[], 0).1,
+        Priority::Longest
+    );
+    assert_eq!(
+        limits.plan(4, |i| Some(times[i] / 100), &[], 0).1,
+        Priority::Longest
+    );
+}
+
+#[test]
+fn incompatible_groups_and_partial_waves_bound_the_best_possible_execution() {
+    let limits = Limits {
+        costs: &[35, 128, 100],
+        ..two()
+    };
+    // 128 MiB is incompatible with both smaller groups.
+    assert_eq!(limits.floor(2, &[290, 240, 100]).bound(), 530);
+    let mixed = Limits {
+        costs: &[101, 60, 61, 62, 20],
+        copies: 1,
+        writers: vec![false, true, true, true, false],
+        ..two()
+    };
+    // The three writers exclude each other and none can overlap the reader.
+    assert_eq!(mixed.floor(2, &[103, 70, 80, 90, 120]).bound(), 343);
+    // Four groups need three slots. At least one slot must hold two whole
+    // groups, even if the longest one always gets a slot of its own.
+    assert_eq!(two().floor(3, &[13, 12, 11, 10]).bound(), 21);
 }

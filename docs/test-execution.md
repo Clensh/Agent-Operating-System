@@ -254,14 +254,23 @@ After two or more groups finish with no skips, `suite.lower_bound_us` estimates 
 - `slot_floor_us` divides the total duration (`work_us`) by the maximum simultaneous groups (`ceiling`), rounding up. `base` gives the initial reservation. Live pressure or busy siblings may prevent a run from reaching the ceiling.
 - With different memory costs, `memory_floor_us` accounts for the time each group reserves RAM. It also checks groups too large to overlap. For example, each group needing more than half the budget has to run separately from every other group that large.
 - With a private-copy limit, `copy_floor_us` divides the time spent by groups holding those slots by their number of slots. Sharing a read-only fixture can change this limit.
+- `whole_group_floor_us` accounts for indivisible groups. Three 100 ms groups need at least 200 ms on two slots, even though their durations add up to only 150 ms per slot. The calculation also checks longer prefixes and respects memory and private-copy caps.
+- `conflict_floor_us` adds durations that cannot overlap. With 160 MiB available, a 120 MiB group cannot run alongside a 72 MiB group. In suites with different memory costs and at most 128 groups, the scheduler can combine such conflicts with a single writable-copy limit. Both additional fields appear only when they exceed `longest_us`.
 
 The lower bound excludes discovery and fixture creation. It includes a group's own setup and cleanup. It cannot establish the processor's maximum speed or how quickly a different implementation of the same test could finish.
 
 #### How the scheduler chooses an order
 
-With complete `estimate_ms` values or timing history, the scheduler can put groups with fewer opportunities to overlap first (`resource_first`). It simulates two orders with the same memory and private-copy checks. It switches only if the predicted saving is at least 5 ms and at least 5% at the initial width, with no predicted slowdown at any other width. `longest_first_ms` and `predicted_ms` are the two estimates at that width. The measured result can differ, especially on a shared host.
+By default the longest groups start first (`longest_first`) and ties keep their original order. Active wait predictions take priority (`wait_pairing`). With complete `estimate_ms` values or timing history, the scheduler can test two other orders.
 
-The fallback is `longest_first` with stable ties. Active wait predictions keep their own priority (`wait_pairing`). To bound planning costs, simulation applies only to 3–2,048 groups with at most 16,384 groups × slots. The executor checks live limits before every launch. The simulation runs no commands, drops no groups and leaves result rows in declaration order.
+- `resource_first` starts groups with the fewest slots available under memory and private-copy limits.
+- `conflict_first` favors groups with the fewest compatible partners. With two slots and 160 MiB available, starting the 40 and 72 MiB groups together can leave the 88 and 120 MiB groups to run one at a time. Pairing 120 with 40 leaves 88 and 72 free to overlap.
+
+A replacement must save at least 5 ms and 5% of the original prediction at the initial width and show no loss at any other possible fixed width. `longest_first_ms` and `predicted_ms` show the original and selected estimates. The second order must also save at least one round when all groups are assumed to take the same time. `prior_waves` and `predicted_waves` compare that round count with the best previous order.
+
+With no timings at all, `conflict_waves` requires at least 20% fewer rounds. It also checks each group in turn at zero, half, twice and four times the common duration, rejecting any loss at the initial width. This applies only to 3–16 groups with at most 128 groups × slots. Partial timing data keeps the default order. No millisecond forecast is reported for a first run without estimates.
+
+Simulation uses the actual admission queue, runs no commands and never changes the resource limits. It applies to 3–2,048 groups with up to 16,384 groups × slots. Pairwise checks stop at 128 groups. Live limits still apply before every launch and results stay in declaration order. Changing contention or a mix of unexpected durations can still make an order slower.
 
 ### Running numerical tests
 

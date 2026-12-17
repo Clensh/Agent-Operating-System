@@ -12,6 +12,8 @@ pub(super) struct Floor {
     slots: u64,
     copies: u64,
     memory: u64,
+    conflicts: u64,
+    whole: u64,
 }
 
 impl Floor {
@@ -20,15 +22,17 @@ impl Floor {
             .max(self.slots)
             .max(self.copies)
             .max(self.memory)
+            .max(self.conflicts)
+            .max(self.whole)
     }
 }
 
 impl Limits<'_> {
-    pub(super) fn floor(&self, width: usize, spans: impl Iterator<Item = u64>) -> Floor {
+    pub(super) fn floor(&self, width: usize, spans: &[u64]) -> Floor {
         let mut floor = Floor::default();
         let mut area = 0u128;
         let mut limited = [0u64; MAX_LANES];
-        for (i, time) in spans.enumerate() {
+        for (i, &time) in spans.iter().enumerate() {
             floor.longest = floor.longest.max(time);
             floor.work += time;
             if self.writer(i) {
@@ -54,6 +58,8 @@ impl Limits<'_> {
             work += used;
             floor.memory = floor.memory.max(work.div_ceil(n as u64));
         }
+        floor.conflicts = self.conflict_floor(spans);
+        floor.whole = self.whole_floor(width, spans);
         floor
     }
 
@@ -61,7 +67,7 @@ impl Limits<'_> {
         if spans.len() < 2 || suite["skipped"] != 0 {
             return;
         }
-        let floor = self.floor(self.ceiling, spans.iter().copied());
+        let floor = self.floor(self.ceiling, spans);
         let mut schedule = json!({
             "base":self.base,"ceiling":self.ceiling,
             "execution_us":elapsed.as_micros(),"work_us":floor.work,
@@ -73,7 +79,30 @@ impl Limits<'_> {
         if floor.copies > 0 {
             schedule["copy_floor_us"] = json!(floor.copies);
         }
+        if floor.conflicts > floor.longest {
+            schedule["conflict_floor_us"] = json!(floor.conflicts);
+        }
+        if floor.whole > floor.longest {
+            schedule["whole_group_floor_us"] = json!(floor.whole);
+        }
         let name = match priority {
+            Priority::Waves { before, after } => {
+                schedule["prior_waves"] = json!(before);
+                schedule["predicted_waves"] = json!(after);
+                "conflict_waves"
+            }
+            Priority::Conflicts {
+                original_ms,
+                chosen_ms,
+                before,
+                after,
+            } => {
+                schedule["longest_first_ms"] = json!(original_ms);
+                schedule["predicted_ms"] = json!(chosen_ms);
+                schedule["prior_waves"] = json!(before);
+                schedule["predicted_waves"] = json!(after);
+                "conflict_first"
+            }
             Priority::Longest => "longest_first",
             Priority::Paired => "wait_pairing",
             Priority::Constrained {
