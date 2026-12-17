@@ -8,7 +8,7 @@ mod schema;
 use crate::project::Index;
 use crate::project::watch::Monitor;
 use anyhow::{Context, Result};
-use query::{lines, query};
+use query::query;
 pub use schema::{definition, definitions};
 use serde_json::Value;
 use std::path::PathBuf;

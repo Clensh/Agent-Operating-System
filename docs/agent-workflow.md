@@ -44,7 +44,25 @@ aos batch <<'JSON'
 JSON
 ```
 
-The same JSON works with the MCP `batch` tool. Group up to 16 independent reads. Identical calls reuse their result. A batch that only requests known files checks the literal paths together. Compatible `search_code`, `find_symbols` and `find_references` requests share disk reads. The result includes `scans_saved`. Each query keeps its own limit and cursor. Check each result in input order for errors and continuation tokens. Files can change between reads. For multiple identifiers, prefer `aos trace first,second` to scan the text once.
+The same JSON works with the MCP `batch` tool. Group up to 16 independent reads. Identical calls reuse their result. A batch that only requests known files checks the literal paths together.
+
+To trace a call, inspect its declaration and look for copies of a block in one pass, send the searches together. Run this from the Agent OS checkout.
+
+```sh
+aos batch <<'JSON'
+{"calls":[
+  {"tool":"trace_symbols","arguments":{"directory":"src","symbols":["visible_path","open_relative"]}},
+  {"tool":"find_symbols","arguments":{"directory":"src","query":"visible_path"}},
+  {"tool":"find_references","arguments":{"directory":"src","query":"open_relative","limit":8}},
+  {"tool":"search_code","arguments":{"directory":"src","query":"path excluded"}},
+  {"tool":"find_duplicates","arguments":{"directory":"src","path":"src/project/files.rs","start":1,"end":3}}
+]}
+JSON
+```
+
+These five calls start at the same file in the same directory, so `scans_saved` is four. Each call keeps its own limit, hash checks and continuation. A missing or stale input fails its own request. A duplicate search also reads its selected source before and after the shared scan. For an edit, pass `expected_sha256` from the last read.
+
+Read results in input order. Continue truncated queries with their own `next` tokens. Different directories and pages beginning at different files need separate scans. Each traversal stops at its time or byte budget. Files can change during or between traversals. For related identifiers in one result, use `aos trace first,second`.
 
 When changing two modules together, ask which files import them and which checks cover the worktree in the same request. This example works from the root of the Agent OS repository.
 

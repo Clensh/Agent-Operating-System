@@ -85,12 +85,10 @@ impl Names {
             .collect();
         Ok(Hits {
             results,
-            file_hashes: Default::default(),
             scanned: paths.len(),
-            skipped: 0,
             truncated,
-            next: None,
             elapsed_ms: start.elapsed().as_secs_f64() * 1000.,
+            ..Hits::empty()
         })
     }
 }

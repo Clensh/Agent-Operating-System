@@ -74,7 +74,7 @@ pub(super) const TOOLS: &[Tool] = &[
         Normal,
         &[Calls],
         &[Refresh],
-        "Combine 1–16 independent Agent OS reads in one call. Supply calls with tool and optional arguments. Shares inventory, compatible text scans and import graphs for change_impact calls in the same directory and a root verification_plan. The local budget is shared by plan_commands, host_resources and workspace_capabilities for this batch only. Coalesces duplicates and returns one result or error per input in order. Files can change between reads. No nested batches, writes or shell commands.",
+        "Combine 1–16 independent Agent OS reads in one call. Supply calls with tool and optional arguments. Shares file reads across search_code, find_symbols, find_references, trace_symbols and find_duplicates when the directory and starting file match. Each request keeps its own limit and cursor. Shares the inventory and the import graph for change_impact calls in the same directory and a root verification_plan. The local budget is shared by plan_commands, host_resources and workspace_capabilities for this batch only. Coalesces duplicates and returns one result or error per input in order. Files can change between reads. No nested batches, writes or shell commands.",
     ),
     tool(
         "ci_plan",

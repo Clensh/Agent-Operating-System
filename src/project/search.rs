@@ -21,12 +21,29 @@ pub struct Hits<T> {
     pub results: Vec<T>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub file_hashes: BTreeMap<String, String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub source_sha256: Option<String>,
     pub scanned: usize,
     pub skipped: usize,
     pub truncated: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub next: Option<String>,
     pub elapsed_ms: f64,
+}
+
+impl<T> Hits<T> {
+    pub(super) fn empty() -> Self {
+        Self {
+            results: vec![],
+            file_hashes: BTreeMap::new(),
+            source_sha256: None,
+            scanned: 0,
+            skipped: 0,
+            truncated: false,
+            next: None,
+            elapsed_ms: 0.,
+        }
+    }
 }
 
 pub fn validate(q: &str) -> Result<()> {
@@ -75,7 +92,7 @@ pub(crate) struct LineQuery<'a> {
 }
 
 impl LineQuery<'_> {
-    fn target(&self) -> Result<Target<'_>> {
+    pub(super) fn target(&self) -> Result<Target<'_>> {
         validate(self.text)?;
         ensure!(
             self.kind != Search::Identifier || self.text.chars().all(word),
@@ -88,17 +105,17 @@ impl LineQuery<'_> {
         };
         Ok(Target {
             method,
-            query: self.text,
+            query: self.text.into(),
             cursor: self.cursor,
         })
     }
 
-    fn collect(
+    pub(super) fn collect<R: From<Line>>(
         &self,
         needle: &Finder,
         source: &Source<'_>,
         skip: usize,
-        page: &mut Hits<Line>,
+        page: &mut Hits<R>,
     ) -> Option<usize> {
         let mut recorded = false;
         let whole = self.kind == Search::Identifier;
@@ -114,11 +131,14 @@ impl LineQuery<'_> {
                 recorded = true;
             }
             let from = line.floor_char_boundary(position.saturating_sub(100));
-            page.results.push(Line {
-                path: source.path.into(),
-                line: n + 1,
-                text: line[from..].chars().take(300).collect(),
-            });
+            page.results.push(
+                Line {
+                    path: source.path.into(),
+                    line: n + 1,
+                    text: line[from..].chars().take(300).collect(),
+                }
+                .into(),
+            );
         }
         None
     }
@@ -145,33 +165,16 @@ impl Index {
         cursor: Option<&str>,
         limit: usize,
     ) -> Result<Hits<Line>> {
-        self.search_group(
-            directory,
-            &[LineQuery {
-                kind,
-                text: q,
-                cursor,
-                limit,
-            }],
-        )
-        .map(|mut pages| pages.pop().expect("single query"))
-    }
-
-    pub(crate) fn search_group(
-        &self,
-        directory: &str,
-        queries: &[LineQuery<'_>],
-    ) -> Result<Vec<Hits<Line>>> {
-        let targets = queries
-            .iter()
-            .map(LineQuery::target)
-            .collect::<Result<Vec<_>>>()?;
-        let needles: Vec<_> = queries
-            .iter()
-            .map(|q| Finder::new(q.text.as_bytes()))
-            .collect();
-        self.scan(directory, &targets, |i, source, skip, page| {
-            queries[i].collect(&needles[i], source, skip, page)
+        let query = LineQuery {
+            kind,
+            text: q,
+            cursor,
+            limit,
+        };
+        let target = query.target()?;
+        let needle = Finder::new(q.as_bytes());
+        self.scan_one(directory, target, |source, skip, page| {
+            query.collect(&needle, source, skip, page)
         })
     }
 }

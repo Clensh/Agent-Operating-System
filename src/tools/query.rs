@@ -1,6 +1,7 @@
 use super::output::Output;
-use crate::project::{Git, Index, Search, VersionControl};
+use crate::project::{Git, Index, ScanQuery, Search, VersionControl};
 use anyhow::{Context, Result, bail};
+use serde::Deserialize;
 use serde_json::Value;
 use std::path::Path;
 
@@ -59,26 +60,50 @@ pub(super) fn impact<'a>(
     ))
 }
 
-pub(super) fn lines<'a>(
-    tool: &str,
-    args: &'a Value,
-) -> Result<(&'a str, crate::project::LineQuery<'a>)> {
+pub(super) fn scan<'a>(tool: &str, args: &'a Value) -> Result<(&'a str, ScanQuery<'a>)> {
+    let optional = |key: &str| optional_str(args, key);
+    if tool == "find_duplicates" {
+        let selection =
+            crate::project::Selection::deserialize(args).context("expected path, start and end")?;
+        return Ok((
+            selection.directory.unwrap_or("."),
+            ScanQuery::Copies(selection, page_size(args, 25)),
+        ));
+    }
+    if tool == "trace_symbols" {
+        return Ok((
+            optional("directory")?.unwrap_or("."),
+            ScanQuery::Symbols {
+                names: symbols(args)?,
+                cursor: optional("cursor")?,
+                limit: page_size(args, 12),
+            },
+        ));
+    }
     let kind = match tool {
         "search_code" => Search::Literal,
         "find_symbols" => Search::Declaration,
         "find_references" => Search::Identifier,
         _ => bail!("not a text query"),
     };
-    let optional = |key: &str| optional_str(args, key);
     Ok((
         optional("directory")?.unwrap_or("."),
-        crate::project::LineQuery {
+        ScanQuery::Lines(crate::project::LineQuery {
             kind,
             text: args["query"].as_str().context("query is required")?,
             cursor: optional("cursor")?,
             limit: page_size(args, 25),
-        },
+        }),
     ))
+}
+
+fn symbols(args: &Value) -> Result<Vec<&str>> {
+    args["symbols"]
+        .as_array()
+        .context("expected symbols")?
+        .iter()
+        .map(|name| name.as_str().context("expected a symbol name"))
+        .collect()
 }
 
 /// A batch shares its inventory. Compatible searches also share a scan.
@@ -89,8 +114,7 @@ pub(super) fn query<'a, R: Output>(
     args: &Value,
     snapshot: impl FnOnce() -> Result<&'a Index>,
 ) -> Result<R> {
-    let default = if name == "trace_symbols" { 12 } else { 25 };
-    let limit = page_size(args, default);
+    let limit = page_size(args, 25);
     let query = || args["query"].as_str().context("query is required");
 
     let optional = |key: &str| optional_str(args, key);
@@ -138,28 +162,24 @@ pub(super) fn query<'a, R: Output>(
                 limit,
             )?);
         }
-        "find_duplicates" => snapshot()?.duplicates(
-            serde_json::from_value(args.clone()).context("expected path, start and end")?,
-            limit,
-        )?,
         "find_files" => return R::encode(snapshot()?.find(query()?, limit)?),
-        "search_code" | "find_symbols" | "find_references" => {
-            let (dir, q) = lines(name, args)?;
-            return R::encode(snapshot()?.search(q.kind, q.text, dir, q.cursor, q.limit)?);
-        }
-        "trace_symbols" => {
-            let names = args["symbols"]
-                .as_array()
-                .context("expected symbols")?
-                .iter()
-                .map(|name| name.as_str().context("expected a symbol name"))
-                .collect::<Result<Vec<_>>>()?;
-            return R::encode(snapshot()?.trace(
-                &names,
-                optional("directory")?.unwrap_or("."),
-                optional("cursor")?,
-                limit,
-            )?);
+        "search_code" | "find_symbols" | "find_references" | "trace_symbols"
+        | "find_duplicates" => {
+            let (dir, request) = scan(name, args)?;
+            let index = snapshot()?;
+            return match request {
+                ScanQuery::Lines(q) => {
+                    R::encode(index.search(q.kind, q.text, dir, q.cursor, q.limit)?)
+                }
+                ScanQuery::Symbols {
+                    names,
+                    cursor,
+                    limit,
+                } => R::encode(index.trace(&names, dir, cursor, limit)?),
+                ScanQuery::Copies(selection, limit) => {
+                    R::encode(index.duplicates(selection, limit)?)
+                }
+            };
         }
         "file_dependencies" => snapshot()?.dependencies(
             args["path"].as_str().context("path is required")?,

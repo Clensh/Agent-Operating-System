@@ -1,7 +1,7 @@
 //! Share file reads only when calls start in the same folder and at the
 //! same file. Each still validates its own cursor against the full query.
 use super::{Call, Destination, Page};
-use crate::project::{Index, LineQuery};
+use crate::project::{Index, ScanQuery};
 use crate::tools::output::Output;
 use std::collections::BTreeMap;
 
@@ -12,7 +12,7 @@ pub(super) fn combine<D: Destination>(
     pages: &mut [Option<Page<D>>],
 ) -> usize {
     let mut impacts = BTreeMap::<_, Vec<_>>::new();
-    let mut groups = BTreeMap::<_, Vec<(usize, LineQuery<'_>)>>::new();
+    let mut groups = BTreeMap::<_, Vec<(usize, ScanQuery<'_>)>>::new();
     for (i, c) in calls.iter().enumerate() {
         if c.tool == "change_impact" {
             match crate::tools::query::impact(index, &c.arguments) {
@@ -21,14 +21,13 @@ pub(super) fn combine<D: Destination>(
             }
             continue;
         }
-        let Ok((dir, query)) = crate::tools::lines(&c.tool, &c.arguments) else {
+        let Ok((dir, query)) = crate::tools::query::scan(&c.tool, &c.arguments) else {
             continue;
         };
-        let file = query
-            .cursor
-            .and_then(|s| s.split_once(':'))
-            .map_or("0", |(file, _)| file);
-        groups.entry((dir, file)).or_default().push((i, query));
+        groups
+            .entry((dir, query.first()))
+            .or_default()
+            .push((i, query));
     }
     let mut saved = 0;
     for ((dir, _), group) in groups {
@@ -36,14 +35,14 @@ pub(super) fn combine<D: Destination>(
             continue;
         }
         let (indices, queries): (Vec<_>, Vec<_>) = group.into_iter().unzip();
-        // Fall back to independent calls on invalid input. A malformed query
-        // or a stale digest must not invalidate another call's result.
+        // Each failed query keeps its place. Only a traversal-wide failure
+        // (for example an unavailable directory) needs the standalone path.
         let Ok(hits) = index.search_group(dir, &queries) else {
             continue;
         };
-        saved += hits.len() - 1;
+        saved += hits.iter().flatten().count().saturating_sub(1);
         for (i, hit) in indices.into_iter().zip(hits) {
-            pages[i] = Some(Page::encode(hit).unwrap_or_else(Page::error));
+            pages[i] = Some(hit.and_then(Page::encode).unwrap_or_else(Page::error));
         }
     }
     for (directory, requests) in impacts {

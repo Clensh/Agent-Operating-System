@@ -28,6 +28,7 @@ pub(crate) mod watch;
 
 pub use checkout::{pull_request, worktree};
 pub(crate) use dependencies::Impact;
+pub(crate) use duplicates::Selection;
 pub(crate) use edit::{MAX_EDITS, Overlay, proposed};
 pub use edit::{edit_file, patch};
 pub use excerpt::Excerpt;
@@ -37,6 +38,7 @@ pub use git::Git;
 pub(crate) use git::inspection;
 pub use index::{Index, ProjectMap};
 pub(crate) use prefetch::with_read_limit;
+pub(crate) use scan::Query as ScanQuery;
 pub(crate) use search::LineQuery;
 pub use search::{Hits, Line, Search};
 use std::path::{Path, PathBuf};

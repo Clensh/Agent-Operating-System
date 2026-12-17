@@ -1,36 +1,67 @@
 //! Find exact copies after trimming the two ends of each line. Keep interior
 //! whitespace, literals, comments and identifiers. Never rewrite a match.
-use super::{Index, files, scan::Target};
+use super::{
+    Hits, Index, files,
+    scan::{Source, Target},
+};
 use anyhow::{Result, ensure};
-use serde::Deserialize;
-use serde_json::{Value, json};
-use std::collections::VecDeque;
+use memchr::memmem::Finder;
+mod matching;
+use matching::{prefixes, starts};
+use serde::{Deserialize, Serialize};
 
-#[derive(Deserialize)]
-pub(crate) struct Selection {
+#[cfg(test)]
+mod starts_tests;
+
+const MAX_LINES: usize = 32;
+
+#[derive(Clone, Copy, Deserialize)]
+pub(crate) struct Selection<'a> {
+    path: &'a str,
+    start: usize,
+    end: usize,
+    pub directory: Option<&'a str>,
+    pub cursor: Option<&'a str>,
+    expected_sha256: Option<&'a str>,
+}
+
+#[derive(Serialize)]
+pub(crate) struct Block {
     path: String,
     start: usize,
     end: usize,
-    directory: Option<String>,
-    cursor: Option<String>,
-    expected_sha256: Option<String>,
 }
 
-impl Index {
-    pub(crate) fn duplicates(&self, selection: Selection, limit: usize) -> Result<Value> {
+pub(super) struct Pattern<'a> {
+    path: &'a str,
+    start: usize,
+    hash: String,
+    lines: Vec<String>,
+    prefix: [u8; MAX_LINES],
+    anchor_offset: usize,
+    prefilter: Finder<'static>,
+    limit: usize,
+}
+
+impl<'a> Pattern<'a> {
+    pub fn new(
+        index: &Index,
+        selection: Selection<'a>,
+        limit: usize,
+    ) -> Result<(Target<'a>, Self)> {
         let Selection {
             path,
             start,
             end,
-            directory,
             cursor,
             expected_sha256,
+            ..
         } = selection;
         ensure!(
-            start > 0 && end > start && end <= 1_000_000 && end - start < 32,
+            start > 0 && end > start && end <= 1_000_000 && end - start < MAX_LINES,
             "select 2–32 complete lines"
         );
-        let (body, hash) = self.verified_text(&path, expected_sha256.as_deref())?;
+        let (body, hash) = index.verified_text(path, expected_sha256)?;
         let length = end - start + 1;
         let lines: Vec<_> = body
             .lines()
@@ -49,67 +80,88 @@ impl Index {
             .enumerate()
             .max_by_key(|(_, s)| s.len())
             .expect("validated selection");
-        let prefilter = memchr::memmem::Finder::new(anchor.as_bytes());
-        let query = format!("{path}\0{hash}\0{start}\0{end}");
-        let mut pages = self.scan(
-            directory.as_deref().unwrap_or("."),
-            &[Target {
-                method: "copies",
-                query: &query,
-                cursor: cursor.as_deref(),
-            }],
-            |_, source, skip, page| {
-                let raw = source.body.as_bytes();
-                let start_byte = if skip == 0 {
-                    0
-                } else {
-                    memchr::memchr_iter(b'\n', raw)
-                        .nth(skip - 1)
-                        .map_or(raw.len(), |i| i + 1)
-                };
-                let hit = prefilter.find(&raw[start_byte..])?;
-                let hit_line =
-                    skip + memchr::memchr_iter(b'\n', &raw[start_byte..start_byte + hit]).count();
-                let begin_line = hit_line.saturating_sub(anchor_offset).max(skip);
-                let begin_byte = if begin_line == skip {
-                    start_byte
-                } else {
-                    memchr::memchr_iter(b'\n', &raw[start_byte..])
-                        .nth(begin_line - skip - 1)
-                        .map_or(raw.len(), |i| start_byte + i + 1)
-                };
-                let mut window = VecDeque::with_capacity(length);
-                for (offset, line) in source.body[begin_byte..].lines().enumerate() {
-                    let i = begin_line + offset;
-                    if window.len() == length {
-                        window.pop_front();
-                    }
-                    window.push_back(line.trim());
-                    if window.len() < length || !window.iter().eq(&lines) {
-                        continue;
-                    }
-                    let first = i + 2 - length;
-                    if source.path == path && first == start {
-                        continue;
-                    }
-                    if page.results.len() >= limit {
-                        return Some(first - 1);
-                    }
-                    page.file_hashes
-                        .entry(source.path.into())
-                        .or_insert_with(|| source.hash());
-                    page.results
-                        .push(json!({"path":source.path,"start":first,"end":i+1}));
-                }
-                None
+
+        let prefilter = Finder::new(anchor.as_bytes()).into_owned();
+        let target = Target {
+            method: "copies",
+            cursor,
+            query: format!("{path}\0{hash}\0{start}\0{end}").into(),
+        };
+        // Keep only the selected lines (16 KiB at most) while other requests
+        // use the same traversal. The full source digest is rechecked below.
+        Ok((
+            target,
+            Self {
+                path,
+                start,
+                hash,
+                prefix: prefixes(&lines),
+                lines: lines.into_iter().map(str::to_owned).collect(),
+                anchor_offset,
+                prefilter,
+                limit,
             },
-        )?;
+        ))
+    }
+
+    pub fn collect<R: From<Block>>(
+        &self,
+        source: &Source<'_>,
+        skip: usize,
+        page: &mut Hits<R>,
+    ) -> Option<usize> {
+        let length = self.lines.len();
+        let mut recorded = false;
+        for first in starts(
+            source.body,
+            &self.prefilter,
+            &self.lines,
+            &self.prefix,
+            self.anchor_offset,
+            skip,
+        ) {
+            if source.path == self.path && first == self.start {
+                continue;
+            }
+            if page.results.len() >= self.limit {
+                return Some(first - 1);
+            }
+            if !recorded {
+                page.file_hashes.insert(source.path.into(), source.hash());
+                recorded = true;
+            }
+            page.results.push(
+                Block {
+                    path: source.path.to_owned(),
+                    start: first,
+                    end: first + length - 1,
+                }
+                .into(),
+            );
+        }
+
+        None
+    }
+
+    pub fn finish<T>(self, index: &Index, page: &mut Hits<T>) -> Result<()> {
         ensure!(
-            files::read_text(&self.root, &path)? == body,
+            files::digest(&files::read_text(&index.root, self.path)?) == self.hash,
             "selection changed during search"
         );
-        let mut result = serde_json::to_value(pages.pop().expect("single query"))?;
-        result["source_sha256"] = json!(hash);
-        Ok(result)
+        page.source_sha256 = Some(self.hash);
+        Ok(())
+    }
+}
+
+impl Index {
+    pub(crate) fn duplicates(&self, selection: Selection<'_>, limit: usize) -> Result<Hits<Block>> {
+        let (target, pattern) = Pattern::new(self, selection, limit)?;
+        let mut page = self.scan_one(
+            selection.directory.unwrap_or("."),
+            target,
+            |source, skip, page| pattern.collect(source, skip, page),
+        )?;
+        pattern.finish(self, &mut page)?;
+        Ok(page)
     }
 }
