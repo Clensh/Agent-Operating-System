@@ -2,6 +2,8 @@
 
 Use the same `.aos/ci.json` in a terminal, on the private workstation and in GitHub Actions. A terminal run prints its result on completion. A queued job survives a disconnect and records the Git inputs it verified. **Run only trusted projects on the workstation.** A manifest can execute arbitrary programs with workspace access.
 
+Already have a test command? Use [`aos ci exec -- npm test`](ci-exec.md) in the existing job to preserve its arguments, output, coverage and exit status. For a reusable graph, start with the manifest below.
+
 ## First run
 
 From a trusted Git checkout on the workstation, create a starter pipeline once. Omit the first command if the project already has a manifest.
@@ -226,9 +228,11 @@ The private cache lives in `$XDG_CACHE_HOME/agent-os/ci-v1` or `~/.cache/agent-o
 
 ## GitHub Actions
 
-The [composite action](../action.yml) runs on the runner selected by the workflow. A minimal step after checkout is `uses: Clensh/Agent-Operating-System@v0.9.21`. Pin the reviewed release commit for a fixed production workflow. Install the project's toolchains and dependencies first. The action accepts an explicit `binary` path or uses `aos` on PATH. Either choice skips the download workspace and can run with an unavailable `RUNNER_TEMP`. With neither, Linux x86-64 and ARM64 runners need Python 3.12+, curl and OpenSSH. The action fetches a [signed command index](releasing.md#build-and-promote) from the release tag, then the compressed CLI and native test adapters for the runner’s architecture. It checks the pinned signer, version, expiry and full commit ref when supplied. It verifies the download size and SHA-256, bounds decompression, requires the complete file set and checks every native file’s architecture. It checks the CLI’s SHA-256 before granting execute permission. Temporary files disappear when the job ends.
+The [composite action](../action.yml) runs on the runner selected by the workflow. A minimal step after checkout is `uses: Clensh/Agent-Operating-System@v0.9.22`. Pin the reviewed release commit for a fixed production workflow. Install the project's toolchains and dependencies first. The action accepts an explicit `binary` path or uses `aos` on PATH. Either choice skips the download workspace and can run with an unavailable `RUNNER_TEMP`. With neither, Linux x86-64 and ARM64 runners need Python 3.12+, curl and OpenSSH. The action fetches a [signed command index](releasing.md#build-and-promote) from the release tag, then the compressed CLI and native test adapters for the runner’s architecture. It checks the pinned signer, version, expiry and full commit ref when supplied. It verifies the download size and SHA-256, bounds decompression, requires the complete file set and checks every native file’s architecture. It checks the CLI’s SHA-256 before granting execute permission. Temporary files disappear when the job ends.
 
 If the pin has expired, update it or supply a verified binary. On other platforms, supply an executable built for the runner. The standalone command runs the project tools already on the host. If you supply your own executable, keep its matching `os/runtime/ci` directory next to `bin` to use the native adapters.
+
+To use the verified CLI from later steps, [set `setup-only: 'true'`](ci-exec.md#use-a-signed-linux-command-in-github-actions) and read the `binary` output. That mode runs no tests by itself.
 
 The optional `base` input needs the relevant Git history. Leave it empty for a complete run. The [repository workflow](../.github/workflows/check.yml) builds this checkout's engine on a GitHub-hosted runner and exercises [its own pipeline](../.aos/ci.json) with read-only repository permissions. Keep untrusted contributions on disposable runners. See [GitHub's self-hosted runner guidance](https://docs.github.com/en/actions/reference/security/secure-use#hardening-for-self-hosted-runners). No public webhook or persistent GitHub Actions runner is required on the workstation.
 

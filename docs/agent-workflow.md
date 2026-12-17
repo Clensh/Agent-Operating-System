@@ -2,6 +2,8 @@
 
 Run these commands in the Agent OS terminal under the workstation account. For queued checks, use a Git working tree directly under `~/Projects`. Inspect unfamiliar code before running builds or a language server.
 
+For existing test scripts, [preview the resource budget](ci-exec.md) with `aos ci exec --plan -- npm test`. Run the same command with `aos ci exec -- npm test`. Substitute the project’s actual test command and preserve its arguments and checks.
+
 ## Discover the available tools
 
 ```sh
