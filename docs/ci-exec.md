@@ -81,7 +81,7 @@ Only use the opt-in on trusted, uninstrumented tests over initialized, private b
 For an existing workflow, set up the CLI once per job and use the [step output](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-commands#setting-an-output-parameter) for its absolute path. Install the project's toolchain and dependencies as usual. Put the CLI path in an environment variable and quote it at the point of use.
 
 ```yaml
-- uses: Clensh/Agent-Operating-System@v0.9.24
+- uses: Clensh/Agent-Operating-System@v0.9.25
   id: aos
   with:
     setup-only: 'true'
@@ -98,7 +98,7 @@ Pin the reviewed 40-character release commit in a production workflow. A full co
 Use a trusted checkout of the desired **released** Agent OS tag, with a matching signing key list. On Linux x86-64 or ARM64, Python 3.12+, curl and OpenSSH are required. The installer refuses an existing destination, including a symlink. A failed verification produces no executable path.
 
 ```sh
-AOS=$(python3 -IB scripts/runner_setup.py "$HOME/agent-os-0.9.24" --commit "$(git rev-parse HEAD)") &&
+AOS=$(python3 -IB scripts/runner_setup.py "$HOME/agent-os-0.9.25" --commit "$(git rev-parse HEAD)") &&
   "$AOS" --version && printf '%s\n' "$AOS"
 ```
 
