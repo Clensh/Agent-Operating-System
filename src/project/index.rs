@@ -1,15 +1,26 @@
+mod summary;
 use super::{Git, Inventory, VersionControl, files};
 use anyhow::{Result, ensure};
 use serde::Serialize;
 use std::{
-    collections::{BTreeMap, BinaryHeap},
     fs::File,
     path::Path,
     sync::OnceLock,
     time::{Duration, Instant},
 };
 
-pub(super) const MANIFESTS: &[&str] = &[
+// Context needs manifest names in priority order, while a scan checks
+// membership for every path. Keep both representations in sync.
+macro_rules! manifests {
+    ($($name:literal),+ $(,)?) => {
+        pub(super) const MANIFESTS: &[&str] = &[$($name),+];
+        pub(super) fn manifest(name: &str) -> bool {
+            matches!(name, $($name)|+)
+        }
+    }
+}
+
+manifests![
     "Cargo.toml",
     "package.json",
     "pyproject.toml",
@@ -40,15 +51,6 @@ pub(super) const MANIFESTS: &[&str] = &[
     "pnpm-workspace.yaml",
     "dune-project",
 ];
-const ENTRIES: &[&str] = &[
-    "README.md",
-    "main.rs",
-    "main.py",
-    "main.go",
-    "index.ts",
-    "index.html",
-];
-
 #[derive(Debug, Serialize)]
 pub struct ProjectMap {
     pub files: usize,
@@ -71,26 +73,18 @@ pub struct Index {
     pub built: Instant,
 }
 
-fn top(counts: BTreeMap<&str, usize>, cap: usize) -> Vec<(String, usize)> {
-    use std::cmp::Reverse;
-    let mut top = BinaryHeap::with_capacity(cap + 1);
-    for (name, count) in counts {
-        top.push((Reverse(count), name));
-        if top.len() > cap {
-            top.pop();
-        }
-    }
-    top.into_sorted_vec()
-        .into_iter()
-        .map(|(Reverse(n), k)| (k.to_owned(), n))
-        .collect()
-}
-
 // A path can be replaced while a cached descriptor still references the
 // renamed directory. Compare device and inode even without file watches.
 fn same_directory(dir: &File, root: &Path) -> bool {
     use std::os::unix::fs::MetadataExt;
     matches!((dir.metadata(),root.symlink_metadata()),(Ok(a),Ok(b)) if b.is_dir() && a.dev()==b.dev() && a.ino()==b.ino())
+}
+
+fn regular(root: &File, path: &str) -> bool {
+    path.len() <= 4096
+        && files::open_relative(root, path, false)
+            .and_then(|f| Ok(f.metadata()?))
+            .is_ok_and(|m| m.is_file())
 }
 
 impl Index {
@@ -102,32 +96,38 @@ impl Index {
         Self::from_backend(root, &Git)
     }
 
-    // Keep a scoped inventory local to a single-file operation. It must
-    // never populate the project cache or drive a search for related paths.
+    // A standalone call or an edit requests only the literal path.
     pub(crate) fn for_file(root: &Path, path: &str) -> Result<Self> {
+        Self::for_page(root, path, &[])
+    }
+
+    pub(crate) fn for_page(root: &Path, path: &str, recent: &[String]) -> Result<Self> {
         ensure!(files::visible_path(path), "path excluded");
-        let index = Self::collect(root, |out| Git::list(root, Some(&[path]), out))?;
-        ensure!(
-            index.paths == [path],
-            "file is not in the project inventory"
-        );
+        // When an agent alternates between pages, recheck previously
+        // requested names in the same Git operation. Never merge snapshots
+        // or expand a request to an entire directory on a miss.
+        let index = if recent.is_empty() {
+            Self::collect(root, |out| Git::list(root, Some(&[path]), out))?
+        } else {
+            let dir = files::directory(root)?;
+            let mut names = vec![path];
+            names.extend(
+                recent
+                    .iter()
+                    .map(String::as_str)
+                    .filter(|p| regular(&dir, p)),
+            );
+            Self::collect(root, |out| Git::list(root, Some(&names), out))?
+        };
+        ensure!(index.contains(path), "file is not in the project inventory");
         Ok(index)
     }
 
     pub(crate) fn for_files(root: &Path, paths: &[&str]) -> Result<Self> {
         let dir = files::directory(root)?;
-        // An invalid directory argument must not expand the pathspec into
-        // a whole tree and prevent unrelated valid batch items from succeeding.
-        let mut files: Vec<_> = paths
-            .iter()
-            .copied()
-            .filter(|path| {
-                path.len() <= 4096
-                    && files::open_relative(&dir, path, false)
-                        .and_then(|f| Ok(f.metadata()?))
-                        .is_ok_and(|m| m.is_file())
-            })
-            .collect();
+        // Filter out directory arguments that would expand a pathspec and
+        // prevent unrelated valid batch items from succeeding.
+        let mut files: Vec<_> = paths.iter().copied().filter(|p| regular(&dir, p)).collect();
         files.sort_unstable();
         files.dedup();
         Self::collect(root, |out| Git::list(root, Some(&files), out))
@@ -186,51 +186,5 @@ impl Index {
 
     pub fn summary(&self) -> &ProjectMap {
         self.map.get_or_init(|| self.build_map())
-    }
-
-    fn build_map(&self) -> ProjectMap {
-        let start = Instant::now();
-        let mut dirs = BTreeMap::new();
-        let mut exts = BTreeMap::new();
-        let mut entries = BinaryHeap::with_capacity(33);
-        let mut truncated = false;
-        for path in &self.paths {
-            let folder = path.split_once('/').map_or(".", |p| p.0);
-            *dirs.entry(folder).or_default() += 1;
-            let name = path.rsplit('/').next().unwrap();
-            let ext = name
-                .rsplit_once('.')
-                .map(|p| p.1)
-                .filter(|e| e.len() <= 16)
-                .unwrap_or("other");
-            *exts.entry(ext).or_default() += 1;
-            if ENTRIES.contains(&name) || super::packages::marker(name) {
-                // Match the stable inventory ordering without copying or
-                // sorting every manifest path in a large monorepo.
-                entries.push((
-                    memchr::memchr_iter(b'/', path.as_bytes()).count(),
-                    path.len(),
-                    path,
-                ));
-                if entries.len() > 32 {
-                    entries.pop();
-                    truncated = true;
-                }
-            }
-        }
-        truncated |= dirs.len() > 48 || exts.len() > 16;
-        ProjectMap {
-            files: self.paths.len(),
-            directories: top(dirs, 48),
-            extensions: top(exts, 16),
-            entrypoints: entries
-                .into_sorted_vec()
-                .into_iter()
-                .map(|(_, _, p)| p.clone())
-                .collect(),
-            excluded: self.excluded,
-            truncated,
-            build_ms: (self.inventory_time + start.elapsed()).as_secs_f64() * 1000.,
-        }
     }
 }

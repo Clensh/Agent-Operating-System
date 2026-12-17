@@ -1,6 +1,6 @@
 //! Name-only package discovery. Never evaluate build scripts or load a
 //! repository's package manager to find out which subprojects exist.
-use super::{Index, context, files, index::MANIFESTS};
+use super::{Index, context, files, index::manifest};
 use anyhow::{Result, ensure};
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -27,7 +27,7 @@ fn parent(path: &str) -> (&str, &str) {
 }
 
 pub(super) fn marker(name: &str) -> bool {
-    MANIFESTS.contains(&name)
+    manifest(name)
         || matches!(
             name,
             "pytest.ini"

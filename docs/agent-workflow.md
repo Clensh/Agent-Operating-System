@@ -62,6 +62,8 @@ The two impact queries share a single import graph. If Git-visible changes requi
 
 Keep the MCP connection open when navigating a project. A cold read of a known file can work even if a full map would exceed the 250,000-path, 32 MiB name or current memory budget. A later project-wide request always checks the full inventory. On Linux, a watched inventory expires after 30 seconds. Partial watch coverage uses a three-second expiry. A quiet connection releases the expired inventory and can be reused. Request `refresh: true` to force a new listing.
 
+When you revisit a file in a persistent session, Agent OS can ask Git to recheck up to 16 recently requested names together. A first pass through unrelated files still uses narrow requests. The session keeps names for paging and reopens file contents on each read. Supply the previous SHA-256 when continuing a read so that a change fails the request. A refresh drops the hints. A project map, search or impact query still needs a complete inventory.
+
 Use `aos lines PATH 1-3,9,20-24 [SHA256]` for up to 16 ranges and 80 distinct lines from one version. A range has a one-based inclusive start and end. Check `truncated_lines` for lines longer than 400 characters.
 
 For a known file at the terminal, `aos read PATH` returns the first page with its SHA-256. A single read, outline or guarded edit asks Git about just that literal path. `aos context PATH` builds an inventory to find related files and likely tests. Use `aos outline PATH` for declarations and `aos read PATH LINE SHA256` for the next page of the original text. The outline labels the parser used. A lexical match can be a comment or string. Continue a large outline with `aos outline PATH OFFSET SHA256`.

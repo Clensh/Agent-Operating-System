@@ -172,3 +172,85 @@ fn another_backend_can_map_and_search_without_git_or_its_path_format() {
     assert!(trace.results[1].test_candidate);
     assert!(!root.join(".git").exists());
 }
+
+#[test]
+fn summary_ranks_tied_names_and_counts_scattered_root_files_once() {
+    use agent_os::project::{Changes, Inventory};
+    use std::{collections::BTreeMap, path::Path};
+
+    struct Unsorted(Vec<String>);
+    impl VersionControl for Unsorted {
+        fn inventory(&self, _: &Path, out: &mut Inventory) -> anyhow::Result<()> {
+            for path in self.0.iter().rev() {
+                out.add(path.as_bytes())?;
+            }
+            out.add(b"a/start.rs")?;
+            out.add(b".env")
+        }
+        fn changes(&self, _: &Path) -> anyhow::Result<Changes> {
+            anyhow::bail!("read-only snapshot")
+        }
+    }
+
+    let root = tempfile::tempdir().unwrap();
+    let mut paths: Vec<String> = [
+        "a/start.rs",
+        "a/b/end.rs",
+        "z",
+        "a.txt",
+        "a.x/y",
+        "µ.toml",
+        "c/README.md",
+        ".gitignore",
+        "y.dll",
+        "main.go",
+        "q.0123456789abcdef0",
+        "c/file.",
+    ]
+    .into_iter()
+    .map(String::from)
+    .collect();
+    for i in 0..117 {
+        paths.push(format!("f{i:03}/pkg/Cargo.toml"));
+        for k in 0..=i % 4 {
+            paths.push(format!("f{i:03}/a.file{k}.ext{}", i % 23));
+        }
+    }
+    let mut dirs = BTreeMap::new();
+    let mut exts = BTreeMap::new();
+    let mut entries = Vec::new();
+    for p in &paths {
+        *dirs
+            .entry(p.split_once('/').map_or(".", |pair| pair.0))
+            .or_insert(0usize) += 1;
+        let name = p.rsplit('/').next().unwrap();
+        let ext = name
+            .rsplit_once('.')
+            .map(|pair| pair.1)
+            .filter(|e| e.len() <= 16)
+            .unwrap_or("other");
+        *exts.entry(ext).or_insert(0usize) += 1;
+        if matches!(name, "Cargo.toml" | "main.go" | "README.md") {
+            entries.push(p.clone());
+        }
+    }
+    fn ranked(totals: BTreeMap<&str, usize>, cap: usize) -> Vec<(String, usize)> {
+        let mut pairs = totals
+            .into_iter()
+            .map(|(name, n)| (name.to_owned(), n))
+            .collect::<Vec<_>>();
+        pairs.sort_by_key(|(_, n)| std::cmp::Reverse(*n));
+        pairs.truncate(cap);
+        pairs
+    }
+    entries.sort_by_key(|s| (s.matches('/').count(), s.len(), s.clone()));
+    let index = Index::from_backend(root.path(), &Unsorted(paths.clone())).unwrap();
+    let report = index.summary();
+    assert_eq!(
+        (report.files, report.excluded, report.truncated),
+        (paths.len(), 1, true)
+    );
+    assert_eq!(report.directories, ranked(dirs, 48));
+    assert_eq!(report.extensions, ranked(exts, 16));
+    assert_eq!(report.entrypoints, entries[..32]);
+}
