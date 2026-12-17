@@ -1,11 +1,12 @@
 //! An exact subtree can be consumed in one byte comparison. Otherwise
 //! punctuation and primitive tokens follow the validated reference. Object
 //! members are the only tokens that can move relative to one another.
+mod runs;
 use super::super::bytes;
 use super::{Cursor, Item, Plan};
 use std::time::Instant;
 
-const PREFIX_MIN: usize = 4096;
+use super::array::PREFIX_MIN;
 
 // Remember a proven byte prefix and the unequal byte immediately after it.
 // A nested value at the same relative offset is either wholly inside the
@@ -34,17 +35,22 @@ impl Pass {
 
     #[inline]
     fn exact(&mut self, pos: usize, original: &[u8], check: &Cursor<'_>) -> bool {
-        let bytes = &check.doc[check.pos..];
         if original.len() < PREFIX_MIN {
-            return bytes.starts_with(original);
+            return check.doc[check.pos..].starts_with(original);
         }
+        self.common(pos, original, check) == original.len()
+    }
+
+    #[inline]
+    fn common(&mut self, pos: usize, original: &[u8], check: &Cursor<'_>) -> usize {
         if let Some(prior) = &self.prefix
             && let Some(offset) = pos.checked_sub(prior.expected)
             && offset <= prior.len
             && prior.actual + offset == check.pos
         {
-            return original.len() <= prior.len - offset;
+            return original.len().min(prior.len - offset);
         }
+        let bytes = &check.doc[check.pos..];
         let candidate = &bytes[..bytes.len().min(original.len())];
         if let Some(len) = bytes::difference(original, candidate) {
             self.prefix = Some(Prefix {
@@ -52,9 +58,9 @@ impl Pass {
                 actual: check.pos,
                 len,
             });
-            false
+            len
         } else {
-            true
+            original.len()
         }
     }
 }
@@ -141,8 +147,14 @@ impl Plan {
             return false;
         }
         let mut next = id + 1;
-        // In preorder, one item per child proves there are no descendants.
-        let flat = item.size as usize + next == item.next as usize;
+        if item.indexed_array() {
+            let Some(after) = self.array_runs::<SPACED>(id, item, check, pass) else {
+                return false;
+            };
+            next = after;
+        }
+        let flat = item.flat(id);
+        let learn = next.max(id + 2);
         let mut gap = None;
         while next < item.next as usize {
             // Learn the first comma and surrounding whitespace. Reuse
@@ -159,7 +171,7 @@ impl Plan {
                     return false;
                 }
                 check.leading::<SPACED>();
-                if next == id + 2
+                if next == learn
                     && check.pos - start <= 8
                     && let Some(s) = check.doc[start..].first_chunk::<8>()
                 {

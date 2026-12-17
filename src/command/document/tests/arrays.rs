@@ -55,3 +55,70 @@ fn a_new_separator_disables_the_prediction_and_does_not_skip_values() {
         }
     }
 }
+
+#[test]
+fn sparse_layout_changes_do_not_hide_late_errors_or_change_offsets() {
+    // All values are unique. A one-byte prefix of a longer number cannot
+    // cause an unchecked comma, extra value or second exponent to disappear.
+    let values: Vec<_> = (10000..14096).map(|i| i.to_string()).collect();
+    let source = format!("[{}]", values.join(","));
+    let plan = load(&source);
+    let mut formatted = values.clone();
+    for index in [0, 1, 73, 1024, 2999, 4094, 4095] {
+        formatted[index] = format!("\r\n {} \t", values[index]);
+    }
+    let valid = format!(" \t[{}]\n", formatted.join(","));
+    assert!(run(&plan, &valid));
+    for index in [0, 1, 73, 513, 2701, 2999, 3650, 4094, 4095] {
+        let start = valid.find(&values[index]).unwrap();
+        let end = start + values[index].len();
+        let mut wrong = valid.as_bytes().to_vec();
+        wrong[start + 3] = b'x';
+        assert_eq!(plan.compare(&wrong, limit()), Err(start));
+        let mut extra = valid.clone();
+        extra.insert(end, '0');
+        assert_eq!(plan.compare(extra.as_bytes(), limit()), Err(end));
+        for n in [start, start + 1, end - 1, end] {
+            let at = if n < end { start } else { end };
+            assert_eq!(plan.compare(&valid.as_bytes()[..n], limit()), Err(at));
+        }
+    }
+    let mut wrong = valid.into_bytes();
+    let n = wrong.iter().rposition(|&b| b == b']').unwrap();
+    wrong[n] = b',';
+    assert_eq!(plan.compare(&wrong, limit()), Err(n));
+}
+
+#[test]
+fn large_arrays_keep_whole_subtrees_and_all_duplicate_checks() {
+    for mixed in [false, true] {
+        let mut rows: Vec<_> = (0..1800)
+            .map(|i| {
+                if mixed && i % 5 == 1 {
+                    format!(r#"[{i},{{"tags":["a","z"]}}]"#)
+                } else {
+                    format!(r#"{{"id":{i},"value":["n",0]}}"#)
+                }
+            })
+            .collect();
+        let document = |list: &[String]| format!(r#"{{"later":0,"data":[{}]}}"#, list.join(","));
+        let plan = load(&document(&rows));
+        for i in [0, 93, 540, 1000, 1799] {
+            rows[i] = format!(r#"{{"value":["\u006e",0],"id": {i}}}"#);
+        }
+        let good = document(&rows);
+        assert!(run(&plan, &good));
+        for i in [0, 500, 1400, 1799] {
+            let keep = std::mem::replace(&mut rows[i], format!(r#"{{"id":{i},"\u0069d":{i}}}"#));
+            let bad = document(&rows);
+            assert_eq!(
+                plan.compare(bad.as_bytes(), limit()),
+                Err(bad.find(r#""\u0069d""#).unwrap())
+            );
+            rows[i] = keep;
+        }
+        let cut = good.find("1400").unwrap();
+        assert_eq!(plan.compare(&good.as_bytes()[..cut + 2], limit()), Err(cut));
+        assert!(run(&plan, &good));
+    }
+}

@@ -227,3 +227,4 @@ fn escaped_value_cannot_consume_the_next_token_or_read_past_its_limit() {
 
 mod arrays;
 mod fields;
+mod reference;

@@ -1,0 +1,100 @@
+use super::{build, load, run};
+
+#[test]
+fn keep_literal_number_spelling_without_numeric_conversion() {
+    for s in [
+        "-0",
+        "0e+0",
+        "1.230000",
+        "-12.30E-41",
+        "1e999999999999999",
+        "99",
+        "123456789012345678901234567890",
+    ] {
+        let doc = format!(r#"[{s},{{"num":{s}}},true,false,null]"#);
+        let plan = load(&doc);
+        assert!(run(&plan, &doc.replace(',', ", ")));
+        assert!(!run(&plan, &doc.replacen(s, &format!("{s}0"), 1)));
+    }
+}
+
+#[test]
+fn malformed_reference_cannot_become_a_successful_byte_match() {
+    for s in [
+        "",
+        "+9",
+        "-",
+        "01",
+        "-01",
+        "00",
+        "-.5",
+        ".1",
+        "1.",
+        "1.d",
+        "0E+",
+        "0.E1",
+        "0e-",
+        "1E.9",
+        "0x0",
+        "NaN",
+        "-Infinity",
+        "1_0",
+        "trUe",
+        "fals",
+        "nul",
+        "nullx",
+        "\u{b}1",
+        "0 false",
+        "TRUE",
+        "[1,]",
+        "[,]",
+        "[1,,3]",
+        "[1 2]",
+        r#"{"x":0 "q":1}"#,
+        r#"{"x":0,}"#,
+        r#"{"x"2}"#,
+        r#"{"x":}"#,
+        r#"{"x":1]"#,
+        r#""\x01""#,
+        r#""\ud800""#,
+        r#""\udc00""#,
+        "\u{feff}[]",
+    ] {
+        for input in [
+            s.to_owned(),
+            format!("[null,{s},1]"),
+            format!(r#"{{"k":{s}}}"#),
+        ] {
+            assert!(build(input.into_bytes()).is_err(), "{s:?}");
+        }
+    }
+    for bad in (0..32).chain([0x80, 0xc0, 0xf5, 0xff]) {
+        for mut bytes in [br#"{"key":"str"}"#.to_vec(), br#"["abc","def"]"#.to_vec()] {
+            for i in [3, 9] {
+                let b = bytes[i];
+                bytes[i] = bad;
+                assert!(build(bytes.clone()).is_err(), "{bytes:?}");
+                bytes[i] = b;
+            }
+        }
+    }
+}
+
+#[test]
+fn nested_block_indexes_share_space_with_escaped_names() {
+    let rows = (0..131)
+        .map(|i| format!(r#"{{"\t":{{"\t":{i}}},"w":["word",null,1]}}"#))
+        .collect::<Vec<_>>()
+        .join(",");
+    let doc = format!(r#"{{"\n":[{rows}],"z":[{rows}],"\r":0}}"#);
+    let p = load(&doc);
+    assert!(p.names.len() <= doc.len());
+    let last = rows.rfind("130").unwrap();
+    let mut formatted = rows.clone();
+    formatted.insert_str(last, "\n    ");
+    let actual = format!(r#"{{"z":[{formatted}],"\u000d":0,"\n":[{formatted}]}}"#);
+    assert!(run(&p, &actual));
+    assert!(!run(&p, &actual.replacen("130", "1300", 1)));
+    assert!(!run(&p, &actual.replacen(r#""w":"#, r#""\u0009":"#, 1)));
+    assert!(run(&p, &actual));
+}

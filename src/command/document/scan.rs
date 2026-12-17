@@ -1,7 +1,7 @@
 use std::borrow::Cow;
 
-// Strings without escapes borrow the original bytes. Reference syntax has
-// already been checked. On output, matching a borrowed slice against the
+// Strings without escapes borrow the original bytes. The indexer checks
+// UTF-8 before parsing. On output, matching a borrowed slice against the
 // validated reference also proves UTF-8 validity. Raw controls are forbidden.
 pub(super) struct Cursor<'a> {
     pub doc: &'a [u8],
@@ -115,4 +115,57 @@ fn marker<const CHECK: bool>(bytes: &[u8]) -> Option<usize> {
         return None;
     }
     Some(at + last)
+}
+// Called only for a value in the reference. The enclosing array,
+// object or root must still verify the delimiter after this token.
+impl Cursor<'_> {
+    pub(super) fn scalar(&mut self) -> bool {
+        let bytes = &self.doc[self.pos..];
+        let width = match bytes.first() {
+            Some(b'n') if bytes.starts_with(b"null") => 4,
+            Some(b't') if bytes.starts_with(b"true") => 4,
+            Some(b'f') if bytes.starts_with(b"false") => 5,
+            Some(b'-' | b'0'..=b'9') => {
+                let Some(end) = number(bytes) else {
+                    return false;
+                };
+                end
+            }
+            _ => return false,
+        };
+        self.pos += width;
+        true
+    }
+}
+
+// Read the JSON grammar directly. Never allocate a number or round it
+// through a machine type. Requiring a digit also rules out empty exponents.
+#[inline]
+fn digits(bytes: &[u8], mut at: usize) -> Option<usize> {
+    let first = at;
+    while matches!(bytes.get(at), Some(b'0'..=b'9')) {
+        at += 1;
+    }
+    (at != first).then_some(at)
+}
+
+#[inline]
+fn number(bytes: &[u8]) -> Option<usize> {
+    let mut at = usize::from(bytes[0] == b'-');
+    if bytes.get(at) == Some(&b'0') {
+        at += 1;
+    } else {
+        at = digits(bytes, at)?;
+    }
+    if bytes.get(at) == Some(&b'.') {
+        at = digits(bytes, at + 1)?;
+    }
+    if matches!(bytes.get(at), Some(b'e' | b'E')) {
+        at += 1;
+        if matches!(bytes.get(at), Some(b'-' | b'+')) {
+            at += 1;
+        }
+        at = digits(bytes, at)?;
+    }
+    Some(at)
 }

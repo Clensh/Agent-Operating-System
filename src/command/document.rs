@@ -1,6 +1,7 @@
 //! Match test output against one bounded, validated JSON reference.
 //! The array order and exact number tokens belong to the contract. A key
 //! lookup always compares decoded bytes, even after a matching hash.
+mod array;
 mod compare;
 mod lookup;
 mod output;
@@ -24,12 +25,13 @@ const _: () = assert!(MAX_MIB * (MIB as u64) < DECODED as u64);
 
 // Items form a flat preorder traversal. next jumps over the full subtree,
 // so an array never needs child pointers. Every object owns a sorted range
-// in keys. Only escaped names need their own byte pool.
+// in keys. Names and sparse indexes share one bounded byte pool.
 #[derive(Default, Copy, Clone)]
 struct Item {
     begin: u32,
     end: u32,
     next: u32,
+    // Start of this object's keys or this array's block index.
     first: u32,
     size: u32,
 }
@@ -149,10 +151,9 @@ impl Plan {
             (1..=MAX_MIB).contains(&max_mib) && text.len() <= max_mib as usize * MIB,
             "JSON fixture exceeds max_mib"
         );
-        // RawValue validates syntax and UTF-8 without rounding numbers
-        // through f64 or discarding a repeated object member.
-        serde_json::from_slice::<&serde_json::value::RawValue>(&text)
-            .context("invalid JSON fixture")?;
+        // Validate UTF-8 once. The bounded index walk checks the syntax
+        // and token limits together, before a byte can be used as evidence.
+        std::str::from_utf8(&text).context("invalid JSON fixture")?;
         let (items, keys) = capacities(text.len());
         let mut plan = Plan {
             limit: max_mib as usize * MIB,
@@ -170,6 +171,13 @@ impl Plan {
         plan.text = text;
         plan.index(deadline)?;
         Ok(plan)
+    }
+
+    fn reserve_index(&mut self, len: usize) -> Result<()> {
+        if self.names.capacity() == 0 {
+            self.names.try_reserve_exact(len)?;
+        }
+        Ok(())
     }
 
     // Each pending key stays until its owning object closes. Sorting a
@@ -192,14 +200,12 @@ impl Plan {
             ensure!(pending.len() < MAX_OPEN_KEYS, "too many open keys");
             let start_byte = p.pos + 1;
             let name = p
-                .string::<false>()
+                .string::<true>()
                 .context("invalid or oversized JSON key")?;
             let stop = if matches!(name, std::borrow::Cow::Borrowed(_)) {
                 (start_byte + name.len()) as u32
             } else {
-                if self.names.capacity() == 0 {
-                    self.names.try_reserve_exact(p.doc.len())?;
-                }
+                self.reserve_index(p.doc.len())?;
                 let index = self.names.len() as u32;
                 self.names
                     .extend_from_slice(&(name.len() as u32).to_le_bytes());
@@ -280,22 +286,18 @@ impl Plan {
                 }
             }
             Some(b'"') => {
-                p.string::<false>()
+                p.string::<true>()
                     .context("invalid or oversized JSON string")?;
             }
-            Some(_) => {
-                let left = &p.doc[p.pos..];
-                let width = left
-                    .iter()
-                    .position(|c| matches!(c, b' ' | b'\t' | b'\r' | b'\n' | b',' | b'}' | b']'))
-                    .unwrap_or(left.len());
-                ensure!(width > 0, "invalid scalar");
-                p.pos += width;
-            }
+            Some(_) => ensure!(p.scalar(), "invalid JSON literal"),
             None => bail!("missing token"),
         }
         item.end = p.pos as u32;
         item.next = self.items.len() as u32;
+        if item.indexed_array() && p.doc[item.begin as usize] == b'[' && !item.flat(id) {
+            self.reserve_index(p.doc.len())?;
+            self.index_array(id, &mut item);
+        }
         self.items[id] = item;
         Ok(())
     }

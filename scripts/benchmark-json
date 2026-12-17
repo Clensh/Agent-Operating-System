@@ -1,0 +1,77 @@
+#!/usr/bin/env python3
+"""Compare preparation, per-check time and CPU for two trusted Linux JSON SDKs."""
+import argparse
+import hashlib
+import json
+import runpy
+import subprocess
+import time
+from pathlib import Path
+
+MIB = 1 << 20
+
+
+def sdk(binary):
+    info = json.loads(subprocess.check_output(
+        [binary.resolve(strict=True), "ci", "sdk"], timeout=10,
+    ))
+    library = Path(info["json"]["library"]).resolve(strict=True)
+    wrapper = Path(info["checks"]["python"]).resolve(strict=True)
+    if library != wrapper.with_name("libaos_json.so.1"):
+        raise ValueError("Expected the library and Python wrapper in the same release")
+    return hashlib.sha256(library.read_bytes()).hexdigest(), runpy.run_path(str(wrapper))["json"]
+
+
+def read(path):
+    with path.open("rb") as f:
+        doc = f.read(16 * MIB + 1)
+    if not 0 < len(doc) <= 16 * MIB:
+        raise ValueError("Use nonempty files up to 16 MiB")
+    return doc
+
+
+def measure(prepare, reference, actual, limit, repeats):
+    before = time.perf_counter_ns()
+    with prepare(reference, max_mib=limit) as plan:
+        prepared = time.perf_counter_ns() - before
+        # The same reference must reject a deliberately incomplete document.
+        if plan.first_difference(reference.rstrip(b" \r\n\t")[:-1]) is None:
+            raise RuntimeError("The negative control unexpectedly passed")
+        plan.assert_equal(actual)
+        cpu = time.process_time_ns()
+        start = time.perf_counter_ns()
+        for _ in range(repeats):
+            plan.assert_equal(actual)
+        elapsed = time.perf_counter_ns() - start
+        used = time.process_time_ns() - cpu
+    return dict(prepare_ns=prepared, checks_ns=elapsed, checks_cpu_ns=used)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("previous", type=Path, help="path to the first verified aos binary")
+    parser.add_argument("current", type=Path, help="path to the other verified aos binary")
+    parser.add_argument("reference", type=Path)
+    parser.add_argument("actual", type=Path, help="output expected to match the reference")
+    parser.add_argument("--rounds", default=8, type=int, choices=range(2, 33, 2))
+    parser.add_argument("--repeats", default=32, type=int)
+    args = parser.parse_args()
+    if not 1 <= args.repeats <= 10000:
+        parser.error("--repeats must be between 1 and 10000")
+    reference, actual = read(args.reference), read(args.actual)
+    limit = (max(len(reference), len(actual)) + MIB - 1) // MIB
+    previous, current = sdk(args.previous), sdk(args.current)
+    if previous[0] == current[0]:
+        parser.error("Choose different JSON libraries")
+    order = [("previous", previous), ("current", current)]
+    for cycle in range(-1, args.rounds):
+        for label, (digest, prepare) in (order if cycle % 2 == 0 else reversed(order)):
+            result = measure(prepare, reference, actual, limit, args.repeats)
+            print(json.dumps(dict(result, library_sha256=digest, version=label,
+                                  cycle=cycle, repeats=args.repeats,
+                                  reference_bytes=len(reference), actual_bytes=len(actual))),
+                  flush=True)
+
+
+if __name__ == "__main__":
+    main()

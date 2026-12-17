@@ -148,3 +148,39 @@ fn an_unrelated_hint_table_cannot_validate_a_different_key() {
         assert!(!run(&plan, r#"{"two":2,"three":3,"\u0074wo":2}"#));
     }
 }
+
+#[test]
+fn short_fields_ignore_only_bytes_beyond_the_exact_span() {
+    // Every key, colon and member length crosses the word and vector
+    // boundaries in either compact or pretty-printed input.
+    for n in 0..=35 {
+        let value = "v".repeat(n);
+        let key = "k".repeat(n);
+        let expected = format!(r#"{{"{key}":"{value}","p":0,"rest":"{}"}}"#, "x".repeat(34));
+        let p = load(&expected);
+        for gap in ["", " ", "\r\n  "] {
+            let actual = format!(
+                r#"{{"p":0,{gap}"{key}":{gap}"{value}","rest":{gap}"{}"}}"#,
+                "x".repeat(34)
+            );
+            assert!(run(&p, &actual));
+            let start = actual.find(&format!(r#""{key}":"#)).unwrap();
+            let end = start + 5 + gap.len() + 2 * n;
+            for i in start..end {
+                let mut bytes = actual.as_bytes().to_vec();
+                bytes[i] = 0x1f;
+                assert!(
+                    !run(&p, std::str::from_utf8(&bytes).unwrap()),
+                    "byte {i} of {actual:?}"
+                );
+            }
+            // A short final buffer uses the bounded tail comparison.
+            let last = format!(
+                r#"{{"p":0,"rest":"{}",{gap}"{key}":{gap}"{value}"}}"#,
+                "x".repeat(34)
+            );
+            assert!(run(&p, &last));
+            assert!(!run(&p, &last[..last.len() - 2]));
+        }
+    }
+}

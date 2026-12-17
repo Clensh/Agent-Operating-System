@@ -70,6 +70,8 @@ impl Plan {
         // a colon and either a comma or the opening brace). An escape
         // saves at least one byte. Its value has at least one more,
         // even if it is just the closing brace of a nested object.
+        // Array indexes use four bytes per 64 children. The 63 or more
+        // commas in each such block belong to none of these field counts.
         self.directory = self.names.len();
         self.stride = SLOTS.min((self.text.len() - self.directory) / self.keys.len());
         ensure!(self.stride >= 2, "invalid JSON key table");
@@ -135,6 +137,45 @@ pub(super) struct Fields<'a> {
     short: &'a [u8],
 }
 
+// Compare short slices in two full windows. When the input is too
+// short for a 32-byte load, compare the requested span directly.
+#[inline]
+fn same_member(current: &[u8], original: &[u8], span: usize) -> bool {
+    if span <= 32
+        && let Some(a) = current.first_chunk::<32>()
+        && let Some(b) = original.first_chunk::<32>()
+    {
+        #[cfg(all(target_arch = "x86_64", target_feature = "sse2"))]
+        {
+            use std::arch::x86_64::*;
+            // SAFETY: Each input has 32 readable bytes and the target
+            // guarantees SSE2. Both pairs of unaligned loads fit.
+            let equal = unsafe {
+                let x = a.as_ptr().cast::<__m128i>();
+                let y = b.as_ptr().cast::<__m128i>();
+                let lo = _mm_cmpeq_epi8(_mm_loadu_si128(x), _mm_loadu_si128(y));
+                let hi = _mm_cmpeq_epi8(_mm_loadu_si128(x.add(1)), _mm_loadu_si128(y.add(1)));
+                _mm_movemask_epi8(lo) as u32 | ((_mm_movemask_epi8(hi) as u32) << 16)
+            };
+            return equal.trailing_ones() as usize >= span;
+        }
+        #[cfg(not(all(target_arch = "x86_64", target_feature = "sse2")))]
+        {
+            let lo = u128::from_le_bytes(*a.first_chunk::<16>().unwrap())
+                ^ u128::from_le_bytes(*b.first_chunk::<16>().unwrap());
+            let hi = u128::from_le_bytes(*a.last_chunk::<16>().unwrap())
+                ^ u128::from_le_bytes(*b.last_chunk::<16>().unwrap());
+            let offset = if lo != 0 {
+                lo.trailing_zeros()
+            } else {
+                128 + hi.trailing_zeros()
+            };
+            return offset as usize >= span * 8;
+        }
+    }
+    current.starts_with(&original[..span])
+}
+
 impl Fields<'_> {
     #[inline]
     pub fn direct<const SPACED: bool>(
@@ -156,7 +197,7 @@ impl Fields<'_> {
         let span = m.span();
         if (!SPACED || m.stop & DECODED != 0)
             && span != 0
-            && current.starts_with(&plan.text[start..start + span])
+            && same_member(current, &plan.text[start..], span)
         {
             check.pos += span;
             return Some((at, true));
@@ -164,17 +205,20 @@ impl Fields<'_> {
         if m.stop & DECODED != 0 {
             return None;
         }
-        let expected = &plan.text[start..=m.stop as usize];
-        let bytes = current.strip_prefix(expected)?;
-        check.pos += expected.len();
+        let width = m.stop as usize + 1 - start;
+        if !same_member(current, &plan.text[start..], width) {
+            return None;
+        }
+        let bytes = &current[width..];
+        check.pos += width;
         let field = &plan.items[m.item()];
-        let value = &plan.text[field.begin as usize..field.end as usize];
-        if value.len() <= SHORT
+        let size = (field.end - field.begin) as usize;
+        if size <= SHORT
             && bytes
                 .strip_prefix(b": ")
-                .is_some_and(|s| s.starts_with(value))
+                .is_some_and(|s| same_member(s, &plan.text[field.begin as usize..], size))
         {
-            check.pos += 2 + value.len();
+            check.pos += 2 + size;
             return Some((at, true));
         }
         Some((at, false))
