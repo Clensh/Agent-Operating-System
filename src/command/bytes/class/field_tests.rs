@@ -1,5 +1,6 @@
+use super::super::band::all;
 use super::super::{Mask, Query, contains};
-use super::{Field, all};
+use super::Field;
 
 fn table(mask: u8, value: u8) -> Mask {
     let mut bits = [0; 32];

@@ -79,3 +79,50 @@ test('precedence, captured values, numeric expressions and side effects stay in 
     assert.equal(calls, bytes.length)
     assert.equal(stats().calls, before)
 })
+
+test('conditional increments, complements and literal-first comparisons use the same byte domain', () => {
+    const data = new Uint8Array(65592).subarray(7, 65543)
+    for (let i = 0; i < data.length; i++) data[i] = i
+    const before = stats().calls
+    assert.equal(data.reduce((n, b) => 48 <= b && b < 58 ? n + 1 : n, 0), 2560)
+    assert.equal(data.reduceRight((n, b) => b < 32 || 126 < b ? n : n + 1, 0), 24320)
+    assert.equal(data.reduce((n, b) => n + (b >= 65 && b <= 90 ? 0 : 1), 0), 58880)
+    assert.equal(data.reduce((n, b) => !((b | 32) < 97 || (b | 32) > 122) ? n + 1 : n, 0), 13312)
+    assert.equal(data.reduce((total, byte) => (0b11 === byte) ? total + 1 : total, 0), 256)
+    assert.equal(data.reduceRight((n, b) => b === 0xff ? n : n + 1, 0), 65280)
+    assert.equal(data.reduce((n, b) => n + (!(b === 0 || 0xff === b)), 0), 65024)
+    assert.equal(data.findIndex(b => 0x7f < b), 128)
+    assert.equal(data.findLastIndex(b => !(0x7f < b)), data.length - 129)
+    assert.equal(stats().calls - before, 9)
+})
+
+test('literal-first comparisons preserve direction at every boundary', () => {
+    const checks = [b => 0 > b, b => 1 >= b, b => 128 !== b,
+        b => 254 < b, b => 255 <= b, b => !(32 > b || 126 < b)]
+    const data = Buffer.alloc(2057)
+    const before = stats().calls
+    for (let i = 0; i <= 255; i++) {
+        data.fill(i)
+        for (const predicate of checks) assert.equal(data.some(predicate), predicate(i))
+    }
+    assert.equal(stats().calls - before, 256 * checks.length)
+})
+
+test('similar branches with side effects, captured limits and nonzero seeds stay in JS', () => {
+    const data = new Uint8Array(2048).fill(11)
+    const before = stats().calls
+    const low = 10
+    let calls = 0
+    assert.equal(data.reduce((n, b) => b > 10 ? (calls++, n + 1) : n, 0), data.length)
+    assert.equal(calls, data.length)
+    assert.equal(data.reduce((n, b) => low < b ? n + 1 : n, 0), data.length)
+    assert.equal(data.reduce((n, b) => b > 10 ? n + 2 : n, 0), 2 * data.length)
+    assert.equal(data.reduce((n, b) => b > 10 ? n + 1 : n, 13), data.length + 13)
+    assert.equal(data.reduce((n, b) => b > 10 ? n + 1 : n), data.length + 10)
+    assert.equal(data.reduce((n, b) => b > 10 ? n + 1 : n, '0').length, data.length + 1)
+    assert.equal(data.reduce((n, b) => n + (b > 10 ? 0 : 2), 0), 0)
+    assert.equal(data.some(b => !(b === 11) || ++calls), true)
+    assert.equal(calls, data.length + 1)
+    assert.equal(data.every(b => !b === false), true)
+    assert.equal(stats().calls, before)
+})

@@ -75,14 +75,15 @@ A matching reduction uses an ordinary fixed-length `Uint8Array` or Node `Buffer`
 | Minimum | `(a, b) => a < b ? a : b` | 255 | 5 |
 | Maximum | `(a, b) => a > b ? a : b` | 0 | 6 |
 
-For counts, start at zero. The expression `a + (b === 10)` also works, as do the compound conditions below. The other operations allow an omitted seed for nonempty arrays. An empty array keeps the normal [typed array behavior](https://tc39.es/ecma262/multipage/indexed-collections.html#sec-%typedarray%.prototype.reduce), including exceptions.
+For counts, start at zero. You can add a Boolean as in `a + (b === 10)` or choose between zero and one with `a + (b === 10 ? 0 : 1)`. A conditional can also choose between the unchanged count and the count plus one, in either order. The condition may only inspect the byte. The other operations allow an omitted seed for nonempty arrays. An empty array keeps the normal [typed array behavior](https://tc39.es/ecma262/multipage/indexed-collections.html#sec-%typedarray%.prototype.reduce), including exceptions.
 
 ### Find the first or last matching byte
 
-For inputs from 1,024 to 4,294,967,295 bytes, the same opt-in covers `every`, `some`, `find`, `findLast`, `findIndex` and `findLastIndex`. Use a single-parameter arrow that compares the byte with decimal, hexadecimal or binary integer literals from 0 to 255. Use `===`, `!==`, `<`, `<=`, `>` or `>=` with the byte parameter on the left. Combine comparisons with parentheses, `&&` and `||`. The adapter computes which of the 256 byte values satisfy the expression. It recognizes a contiguous interval or its complement and uses a 32-byte membership table for other sets. It never evaluates source text.
+For inputs from 1,024 to 4,294,967,295 bytes, the same opt-in covers `every`, `some`, `find`, `findLast`, `findIndex` and `findLastIndex`. Use a single-parameter arrow that compares the byte with decimal, hexadecimal or binary integer literals from 0 to 255. Use `===`, `!==`, `<`, `<=`, `>` or `>=` with the byte parameter on either side. Combine comparisons with parentheses, `&&` and `||`. To negate a condition, put parentheses around the whole condition as in `!(b >= 48 && b <= 57)`. The adapter computes which of the 256 byte values satisfy the expression. It recognizes a contiguous interval or its complement and uses a 32-byte membership table for other sets. It never evaluates source text.
 
 ```ts
-const printable = packet.every((b: number) => b >= 32 && b <= 126)
+const printable = packet.every((b: number) => 32 <= b && b <= 126)
+const nonPrintable = packet.reduce((n, b) => !(32 <= b && b <= 126) ? n + 1 : n, 0)
 const invalid = packet.findIndex(b => b < 32 || b > 126)
 const digit = packet.findLast(b => b > 47 && b < 58)
 const other = packet.some(b => b <= 47 || b >= 58)
@@ -195,9 +196,17 @@ Use `+` to combine individual values and inclusive ranges. Each matching positio
 
 All four searches accept sets. As before, their results are one-based positions or zero for no match. The complement includes all 256 possible byte values outside the set.
 
-A membership table can express a bit test even when the caller uses a language without a native adapter. On inputs of at least 16 KiB, the [shared kernel](../src/command/bytes/class/field.rs) checks whether the entire table agrees with `(byte & bits) == value` or its complement. It reconstructs all 256 entries before choosing the simpler instruction sequence. A single discrepancy keeps the ordinary lookup. Grouped counts use that path only when every participating set qualifies.
+### Ranges and fixed bits
 
-AVX2 and NEON searches check up to 4 KiB at the requested end using the ordinary table first. They check the remaining span for a late match only if the first part misses. The return value still counts from the beginning of the supplied view, including for reverse searches. The same specialization covers counts on the WebAssembly fallback. Other targets keep their usual search routines.
+On inputs of at least 16 KiB, native counts can replace a table lookup with a simpler test. This also applies to languages that call the SDK through a binding. The [fixed-bit check](../src/command/bytes/class/field.rs) reconstructs the whole table for `(byte & bits) == value` or its complement. The [interval check](../src/command/bytes/class/band.rs) counts changes between neighboring bits, including the boundary between 255 and 0.
+
+* Two changes describe one interval or its complement.
+* Four changes can describe two equal intervals that differ by a single bit. The check proves that clearing that bit maps the entire second interval onto the first. For example, `65..90+97..122` covers both cases of ASCII letters.
+* Other shapes keep the table lookup. There is no sampling or approximate match.
+
+Grouped counts require every set in the group to qualify. AVX2 can handle up to four intervals together. NEON uses at most two together, or four when all sets are fixed-bit tests. The WebAssembly fallback specializes single counts.
+
+AVX2 and NEON searches check the requested end first. On views of at least 16 KiB, AVX2 scans the first 4 KiB in the requested direction before checking the shape. NEON scans 1 KiB first. When a rule qualifies, a single test can rule out four vectors at once. The first matching block is searched in the requested order. Reverse searches still return positions from the beginning of the view. Other targets keep their usual search routines.
 
 For native code, pass 32 initialized bytes to `aos_classify_bytes_v1`. The flag for `b` is bit `b & 7` in byte `b >> 3`. For example, count tabs, spaces and newlines with the same mask on either endianness.
 

@@ -24,16 +24,17 @@ pub(super) fn run(q: Query, set: &Mask, bytes: &[u8]) -> u64 {
         Query::Find { outside, reverse } => {
             // SAFETY: The unaligned load covers two complete 16-byte banks.
             let table = unsafe { vld1q_u8_x2(set.as_ptr()) };
-            super::field::find(
+            super::band::find(
                 set,
                 bytes,
                 reverse,
+                #[inline(always)]
                 |part| {
                     super::find::<16, 4>(set, part, outside, reverse, |block| {
                         flags(vmvnq_u8(hits(block, table)))
                     })
                 },
-                |rule, part| locate(rule, set, part, outside, reverse),
+                |rule, part| locate(rule, part, outside, reverse),
             )
         }
     }
@@ -55,26 +56,111 @@ fn flags(bits: uint8x16_t) -> u64 {
     vget_lane_u64::<0>(vreinterpret_u64_u8(packed))
 }
 
+#[derive(Clone, Copy)]
+struct Interval {
+    bits: uint8x16_t,
+    start: uint8x16_t,
+    len: uint8x16_t,
+}
+impl Interval {
+    #[inline]
+    #[target_feature(enable = "neon")]
+    fn new(b: super::band::Band) -> Self {
+        Self {
+            bits: vdupq_n_u8(b.bits),
+            start: vdupq_n_u8(b.start),
+            len: vdupq_n_u8(b.len),
+        }
+    }
+
+    #[inline]
+    #[target_feature(enable = "neon")]
+    fn accepts(self, block: &[u8; 16]) -> uint8x16_t {
+        // SAFETY: Each block contains 16 initialized bytes.
+        let input = unsafe { vld1q_u8(block.as_ptr()) };
+        vcltq_u8(vsubq_u8(vandq_u8(input, self.bits), self.start), self.len)
+    }
+}
+
+// Keep the four-vector loop out of the near-hit path.
+#[inline(never)]
 #[target_feature(enable = "neon")]
-fn locate(f: super::field::Field, mask: &Mask, bytes: &[u8], outside: bool, reverse: bool) -> u64 {
-    let rule = (vdupq_n_u8(f.bits), vdupq_n_u8(f.value));
-    super::find::<16, 4>(mask, bytes, outside, reverse, |block| {
-        f.misses(flags(matches(block, rule)))
-    })
+fn locate(f: super::band::Band, bytes: &[u8], outside: bool, reverse: bool) -> Option<u64> {
+    if f.len == 1 {
+        let rule = (vdupq_n_u8(f.bits), vdupq_n_u8(f.start));
+        scan(bytes, outside != f.inverted, reverse, |part| {
+            matches(part, rule)
+        })
+    } else if f.bits == u8::MAX {
+        let rule = Interval::new(super::band::Band { bits: u8::MAX, ..f });
+        scan(bytes, outside != f.inverted, reverse, |part| {
+            rule.accepts(part)
+        })
+    } else {
+        let rule = Interval::new(f);
+        scan(bytes, outside != f.inverted, reverse, |part| {
+            rule.accepts(part)
+        })
+    }
+}
+
+#[inline]
+#[target_feature(enable = "neon")]
+fn scan(
+    bytes: &[u8],
+    invert: bool,
+    reverse: bool,
+    select: impl Fn(&[u8; 16]) -> uint8x16_t,
+) -> Option<u64> {
+    let flip = if invert { u64::MAX } else { 0 };
+    super::band::wide::<64, 16, 4, _>(
+        bytes,
+        reverse,
+        select,
+        |a, b| {
+            if invert {
+                vandq_u8(a, b)
+            } else {
+                vorrq_u8(a, b)
+            }
+        },
+        |m| flags(m) ^ flip,
+    )
 }
 
 #[inline]
 #[target_feature(enable = "neon")]
 pub(super) fn counts<const N: usize>(masks: [&Mask; N], bytes: &[u8]) -> [u64; 4] {
     if bytes.len() >= super::field::MIN_BYTES
-        && let Some(fields) = super::field::all(masks)
+        && let Some(bands) = super::band::all(masks)
     {
-        let rules = fields.map(|f| (vdupq_n_u8(f.bits), vdupq_n_u8(f.value)));
+        if bands.iter().all(|b| b.len == 1) {
+            let rules = bands.map(|f| (vdupq_n_u8(f.bits), vdupq_n_u8(f.start)));
+            return tally(
+                masks,
+                bytes,
+                |j, block| matches(block, rules[j]),
+                |j| bands[j].inverted,
+            );
+        }
+        if N == 1 && bands[0].bits == u8::MAX {
+            let rule = Interval::new(super::band::Band {
+                bits: u8::MAX,
+                ..bands[0]
+            });
+            return tally(
+                masks,
+                bytes,
+                |_, block| rule.accepts(block),
+                |_| bands[0].inverted,
+            );
+        }
+        let rules = bands.map(|b| Interval::new(b));
         return tally(
             masks,
             bytes,
-            |j, block| matches(block, rules[j]),
-            |j| fields[j].inverted,
+            |i, block| rules[i].accepts(block),
+            |i| bands[i].inverted,
         );
     }
     let tables = masks.map(|m| {

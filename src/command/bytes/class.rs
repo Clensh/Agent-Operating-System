@@ -6,6 +6,14 @@
     target_arch = "x86_64",
     target_arch = "wasm32"
 ))]
+#[path = "class/band.rs"]
+mod band;
+#[cfg(any(
+    test,
+    target_arch = "aarch64",
+    target_arch = "x86_64",
+    target_arch = "wasm32"
+))]
 #[path = "class/field.rs"]
 mod field;
 #[path = "class/group.rs"]
@@ -131,16 +139,28 @@ fn find<const N: usize, const BITS: u32>(
     } else {
         u64::MAX >> (64 - N as u32 * BITS)
     };
-    let (blocks, tail) = bytes.as_chunks::<N>();
-    // A final unaligned load covers the tail. It stays inside the slice.
-    // None of its overlapping lanes can displace an earlier match.
-    let hit = |start: usize, block| {
+    visit(bytes, last, reverse, |block| {
         let hits = misses(block) ^ invert;
-        if hits == 0 {
-            return None;
-        }
-        Some(start as u64 + position::<BITS>(hits, reverse))
-    };
+        (hits != 0).then(|| position::<BITS>(hits, reverse))
+    })
+}
+
+// A final unaligned load covers the tail. It stays inside the slice.
+// None of its overlapping lanes can displace an earlier match.
+#[cfg(any(
+    target_arch = "aarch64",
+    target_arch = "x86_64",
+    target_arch = "wasm32"
+))]
+#[inline(always)]
+fn visit<const N: usize>(
+    bytes: &[u8],
+    last: &[u8; N],
+    reverse: bool,
+    position: impl Fn(&[u8; N]) -> Option<u64>,
+) -> u64 {
+    let (blocks, tail) = bytes.as_chunks::<N>();
+    let hit = |start: usize, block| position(block).map(|p| start as u64 + p);
     let partial = || {
         if tail.is_empty() {
             None

@@ -131,7 +131,7 @@ pub(super) fn run(q: Query, mask: &Mask, bytes: &[u8]) -> u64 {
     }
     match q {
         Query::Count => counts([mask], bytes)[0],
-        Query::Find { outside, reverse } => super::field::find(
+        Query::Find { outside, reverse } => super::band::find(
             mask,
             bytes,
             reverse,
@@ -142,7 +142,7 @@ pub(super) fn run(q: Query, mask: &Mask, bytes: &[u8]) -> u64 {
                     search::<false>(mask, part, outside, reverse)
                 }
             },
-            |rule, part| locate(rule, mask, part, outside, reverse),
+            |rule, part| locate(rule, part, outside, reverse),
         ),
     }
 }
@@ -168,36 +168,116 @@ fn matches(block: &[u8; 32], rule: (__m256i, __m256i)) -> __m256i {
     _mm256_cmpeq_epi8(_mm256_and_si256(input, rule.0), rule.1)
 }
 
+// Translate unsigned [0,len) into signed [-128,len-128). With
+// a single accepted value we can use equality instead.
+#[derive(Clone, Copy)]
+struct Interval {
+    bits: __m256i,
+    origin: __m256i,
+    end: __m256i,
+}
+impl Interval {
+    #[inline]
+    #[target_feature(enable = "avx2")]
+    fn new(b: super::band::Band) -> Self {
+        Self {
+            bits: _mm256_set1_epi8(b.bits as i8),
+            origin: _mm256_set1_epi8(b.start.wrapping_add(128) as i8),
+            end: _mm256_set1_epi8(b.len.wrapping_add(128) as i8),
+        }
+    }
+
+    #[inline]
+    #[target_feature(enable = "avx2")]
+    fn accepts(self, block: &[u8; 32]) -> __m256i {
+        // SAFETY: Each block contains 32 initialized bytes.
+        let input = unsafe { _mm256_loadu_si256(block.as_ptr().cast()) };
+        _mm256_cmpgt_epi8(
+            self.end,
+            _mm256_sub_epi8(_mm256_and_si256(input, self.bits), self.origin),
+        )
+    }
+}
+
+#[inline]
 #[target_feature(enable = "avx2")]
-fn locate(f: super::field::Field, mask: &Mask, bytes: &[u8], outside: bool, reverse: bool) -> u64 {
-    let rule = (
-        _mm256_set1_epi8(f.bits as i8),
-        _mm256_set1_epi8(f.value as i8),
-    );
-    super::find::<64, 1>(mask, bytes, outside, reverse, |block| {
-        let halves = block.as_chunks::<32>().0;
-        let lo = _mm256_movemask_epi8(matches(&halves[0], rule));
-        let hi = _mm256_movemask_epi8(matches(&halves[1], rule));
-        f.misses(u64::from(lo as u32) | (u64::from(hi as u32) << 32))
-    })
+fn locate(f: super::band::Band, bytes: &[u8], outside: bool, reverse: bool) -> Option<u64> {
+    if f.len == 1 {
+        let rule = (
+            _mm256_set1_epi8(f.bits as i8),
+            _mm256_set1_epi8(f.start as i8),
+        );
+        scan(bytes, outside != f.inverted, reverse, |part| {
+            matches(part, rule)
+        })
+    } else if f.bits == u8::MAX {
+        let rule = Interval::new(super::band::Band { bits: u8::MAX, ..f });
+        scan(bytes, outside != f.inverted, reverse, |part| {
+            rule.accepts(part)
+        })
+    } else {
+        let rule = Interval::new(f);
+        scan(bytes, outside != f.inverted, reverse, |part| {
+            rule.accepts(part)
+        })
+    }
+}
+
+#[inline]
+#[target_feature(enable = "avx2")]
+fn scan(
+    bytes: &[u8],
+    invert: bool,
+    reverse: bool,
+    select: impl Fn(&[u8; 32]) -> __m256i,
+) -> Option<u64> {
+    let flip = if invert { u32::MAX } else { 0 };
+    super::band::wide::<128, 32, 1, _>(
+        bytes,
+        reverse,
+        select,
+        |a, b| {
+            if invert {
+                _mm256_and_si256(a, b)
+            } else {
+                _mm256_or_si256(a, b)
+            }
+        },
+        |m| u64::from((_mm256_movemask_epi8(m) as u32) ^ flip),
+    )
 }
 
 #[inline]
 #[target_feature(enable = "avx2")]
 pub(super) fn counts<const N: usize>(masks: [&Mask; N], bytes: &[u8]) -> [u64; 4] {
     if bytes.len() >= super::field::MIN_BYTES
-        && let Some(fields) = super::field::all(masks)
+        && let Some(bands) = super::band::all(masks)
     {
-        let rules = fields.map(|f| {
-            (
-                _mm256_set1_epi8(f.bits as i8),
-                _mm256_set1_epi8(f.value as i8),
-            )
-        });
+        if bands.iter().all(|b| b.len == 1) {
+            let rules = bands.map(|f| {
+                (
+                    _mm256_set1_epi8(f.bits as i8),
+                    _mm256_set1_epi8(f.start as i8),
+                )
+            });
+            return tally::<N>(
+                bytes,
+                |i, block| matches(block, rules[i]),
+                |i| bands[i].inverted,
+            );
+        }
+        if N == 1 && bands[0].bits == u8::MAX {
+            let rule = Interval::new(super::band::Band {
+                bits: u8::MAX,
+                ..bands[0]
+            });
+            return tally::<N>(bytes, |_, block| rule.accepts(block), |_| bands[0].inverted);
+        }
+        let rules = bands.map(|b| Interval::new(b));
         return tally::<N>(
             bytes,
-            |i, block| matches(block, rules[i]),
-            |i| fields[i].inverted,
+            |i, block| rules[i].accepts(block),
+            |i| bands[i].inverted,
         );
     }
     // Called after short() or for groups of at least one full vector.

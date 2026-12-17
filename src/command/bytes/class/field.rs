@@ -13,7 +13,7 @@ pub(super) struct Field {
 }
 
 impl Field {
-    fn recognize(mask: &Mask) -> Option<Self> {
+    pub(super) fn recognize(mask: &Mask) -> Option<Self> {
         let mut words = [0u64; 4];
         let mut size = 0;
         for (word, &part) in words.iter_mut().zip(mask.as_chunks::<8>().0) {
@@ -72,12 +72,6 @@ impl Field {
         })
     }
 
-    #[cfg(any(target_arch = "aarch64", target_arch = "x86_64"))]
-    #[inline(always)]
-    pub fn misses(self, equal: u64) -> u64 {
-        if self.inverted { equal } else { !equal }
-    }
-
     #[cfg(test)]
     fn matches(self, b: u8) -> bool {
         b & self.bits == self.value
@@ -85,51 +79,3 @@ impl Field {
 }
 
 pub(super) const MIN_BYTES: usize = 16 * 1024;
-
-#[inline(never)]
-pub(super) fn all<const N: usize>(masks: [&Mask; N]) -> Option<[Field; N]> {
-    let mut fields = [Field::default(); N];
-    for (field, mask) in fields.iter_mut().zip(masks) {
-        *field = Field::recognize(mask)?;
-    }
-    Some(fields)
-}
-
-// Start with the existing table. Only inspect the fixed bits after a full
-// page misses. Neither path revisits a byte in the preceding part.
-#[cfg(any(target_arch = "aarch64", target_arch = "x86_64"))]
-#[inline(always)]
-pub(super) fn find(
-    set: &Mask,
-    bytes: &[u8],
-    reverse: bool,
-    ordinary: impl Fn(&[u8]) -> u64,
-    fixed: impl FnOnce(Field, &[u8]) -> u64,
-) -> u64 {
-    const PREFIX: usize = 4096;
-    if bytes.len() < MIN_BYTES {
-        return ordinary(bytes);
-    }
-    let cut = if reverse {
-        bytes.len() - PREFIX
-    } else {
-        PREFIX
-    };
-    let Some((a, b)) = bytes.split_at_checked(cut) else {
-        return ordinary(bytes);
-    };
-    let (edge, rest) = if reverse { (b, a) } else { (a, b) };
-    let at = ordinary(edge);
-    if at != 0 {
-        return if reverse { cut as u64 + at } else { at };
-    }
-    let found = match all([set]) {
-        Some([rule]) => fixed(rule, rest),
-        None => ordinary(rest),
-    };
-    if reverse || found == 0 {
-        found
-    } else {
-        found + cut as u64
-    }
-}

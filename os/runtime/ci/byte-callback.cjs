@@ -81,9 +81,18 @@ function identify(s) {
         case a + '>' + b + '?' + a + ':' + b: return {code: 6, initial: 0, arg: 0}
     }
     const prefix = a + '+('
-    if (!startsWith(body, prefix) || !endsWith(body, ')')) return null
-    const end = endsWith(body, '?1:0)') ? -5 : -1
-    return predicate(b, slice(body, prefix.length, end), true)
+    if (startsWith(body, prefix) && endsWith(body, ')')) {
+        const invert = endsWith(body, '?0:1)')
+        const end = invert || endsWith(body, '?1:0)') ? -5 : -1
+        return predicate(b, slice(body, prefix.length, end), true, invert)
+    }
+    // Both branches must return the bare accumulator or add exactly
+    // one. Only the byte parameter may appear in the condition.
+    const add = '?' + a + '+1:' + a
+    const skip = '?' + a + ':' + a + '+1'
+    const invert = endsWith(body, skip)
+    if (!invert && !endsWith(body, add)) return null
+    return predicate(b, slice(body, 0, -add.length), true, invert)
 }
 
 // Bits in the table are answers for byte values 0..255. Each input bit
@@ -118,7 +127,7 @@ function comparison(op, bit) {
 // A comparison of a byte and a literal has exactly 256 possible inputs.
 // Combine their truth tables with normal JS precedence. Reject the entire
 // plan on anything outside this grammar, including a partial match.
-function predicate(key, body, count) {
+function predicate(key, body, count, invert = false) {
     let i = 0
     function take(text) {
         if (!startsWith(body, text, i)) return false
@@ -146,7 +155,18 @@ function predicate(key, body, count) {
         if (digits === i || (radix === 10 && i - digits > 1 && body[digits] === '0')) return null
         return n
     }
+    function operator() {
+        const start = i
+        if (!take('===') && !take('!==') && !take('<=') && !take('>=') && !take('<') && !take('>')) return null
+        return slice(body, start, i)
+    }
     function atom() {
+        // Require an explicit boolean expression inside the parentheses.
+        // !b === 0 negates the byte itself and must stay in JavaScript.
+        if (take('!(')) {
+            const value = union()
+            return value !== null && take(')') ? all ^ value : null
+        }
         let bitwise, operand
         if (take('(')) {
             const start = i
@@ -161,10 +181,17 @@ function predicate(key, body, count) {
                 const value = union()
                 return take(')') ? value : null
             }
-        } else if (!take(key)) return null
-        const start = i
-        if (!take('===') && !take('!==') && !take('<=') && !take('>=') && !take('<') && !take('>')) return null
-        const op = slice(body, start, i)
+        } else if (!take(key)) {
+            const n = literal()
+            if (n === null) return null
+            let op = operator()
+            if (!op || !take(key)) return null
+            if (op[0] === '<') op = '>' + slice(op, 1)
+            else if (op[0] === '>') op = '<' + slice(op, 1)
+            return comparison(op, 1n << integer(n))
+        }
+        const op = operator()
+        if (!op) return null
         const n = literal()
         if (n === null) return null
         const flags = comparison(op, 1n << integer(n))
@@ -188,8 +215,9 @@ function predicate(key, body, count) {
         }
         return left
     }
-    const mask = union()
-    if (mask === null || i !== body.length) return null
+    const truth = union()
+    if (truth === null || i !== body.length) return null
+    const mask = invert ? all ^ truth : truth
     if (count) {
         if (mask && (mask & (mask - 1n)) === 0n) return {code: 4, initial: 0, arg: index(mask)}
     } else {
