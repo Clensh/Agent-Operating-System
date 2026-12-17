@@ -1,11 +1,13 @@
 //! Sample only while work is waiting. A slow or blocked test can lend its
 //! CPU time without giving up memory, process slots or its position on disk.
 mod sample;
+mod window;
 use super::spec::{Reservation, Suite};
 use crate::system::{Budget, IoWindow};
 use anyhow::{Result, ensure};
 use sample::Sample;
 use std::time::{Duration, Instant};
+use window::Window;
 
 // The first CPU sample should also be long enough to recheck stale I/O pressure.
 const FIRST: Duration = IoWindow::MIN_SAMPLE;
@@ -52,9 +54,7 @@ pub(super) struct Lanes {
     pub live_mib: u64,
     allowed: usize,
     pair_cap: usize,
-    previous: Instant,
-    interval: Duration,
-    sample: Option<crate::system::CpuSample>,
+    window: Window,
     stalls: IoWindow,
     solo: bool,
     io_constrained: bool,
@@ -93,9 +93,6 @@ impl Lanes {
             && budget.cpu_millicores >= MIN_MILLICORES
             && (!fractional || multiple_waits);
         let ceiling = if may_lend { cap.min(base * 4) } else { base };
-        let sample = (ceiling > base)
-            .then(crate::system::CpuSample::start)
-            .flatten();
         let mut this = Self {
             base,
             fractional,
@@ -107,9 +104,7 @@ impl Lanes {
             live_mib: u64::MAX,
             allowed: base,
             pair_cap: 0,
-            previous: Instant::now(),
-            interval: if sample.is_some() { FIRST } else { STEADY },
-            sample,
+            window: Window::new(ceiling > base),
             stalls,
             solo: false,
             io_constrained: budget.io_pressure_10s > 5.,
@@ -121,17 +116,11 @@ impl Lanes {
     }
 
     pub fn pairing_width(&self) -> usize {
-        if self.sample.is_some() { self.base } else { 0 }
+        if self.window.enabled() { self.base } else { 0 }
     }
 
     pub fn allowed(&self, pairs: usize) -> usize {
         self.allowed.max((self.base + pairs).min(self.pair_cap))
-    }
-
-    fn restart_sample(&mut self) {
-        self.sample = crate::system::CpuSample::start();
-        self.previous = Instant::now();
-        self.interval = FIRST;
     }
 
     pub fn refresh(
@@ -145,21 +134,21 @@ impl Lanes {
     ) -> Result<()> {
         if self.fractional && waiting_only != self.waiting_only {
             self.waiting_only = waiting_only;
-            if waiting_only && self.sample.is_some() {
+            if waiting_only && self.window.enabled() {
                 // Start serially and measure the waiting phase by itself.
-                self.restart_sample();
+                self.window.restart();
             } else {
                 // A stale hint must revoke loans before the next launch.
                 self.requested = self.base;
                 self.allowed = self.allowed.min(self.base);
             }
         }
-        if solo != self.solo && self.sample.is_some() {
+        if solo != self.solo && self.window.enabled() {
             self.solo = solo;
             if running_before_wake > 0 {
                 // A step can now enter or leave while we're running. Avoid
                 // mixing two different CPU allowances in the same sample.
-                self.restart_sample();
+                self.window.restart();
             }
         }
         // Recheck before refilling borrowed slots. Several waits can end
@@ -167,13 +156,13 @@ impl Lanes {
         if active < running_before_wake
             && (self.allowed > self.base || running_before_wake > self.base)
         {
-            self.interval = FIRST;
+            self.window.expedite();
         }
         // An idle pool can have space for a small group but only large
         // groups left. Recheck live memory after the previous group exits.
         let retry =
             self.allowed == 0 || (running_before_wake > 0 && self.live_mib < self.largest_mib);
-        if self.previous.elapsed() >= self.interval || (active == 0 && retry) {
+        if self.window.due(active == 0 && retry, self.base) {
             let (budget, recovered) = Budget::tests(&mut self.stalls);
             // While another step owns CPU, measure against our reservation.
             // Once it finishes, a busy group using one of two available
@@ -185,12 +174,7 @@ impl Lanes {
                 self.base
             };
             let cap_millis = budget.cpu_millicores.min(capacity * 1000);
-            let load = self
-                .sample
-                .as_mut()
-                .and_then(|meter| meter.read(cap_millis))
-                .unwrap_or_default();
-            self.previous = Instant::now();
+            let load = self.window.read(cap_millis);
             let previous = self.requested;
             let pressure = budget.io_pressure_10s > 5. || budget.memory_pressure_10s > 2.;
             // After a pressure-limited launch, two working threads can
@@ -215,7 +199,7 @@ impl Lanes {
             } else {
                 self.base
             };
-            self.interval = if self.requested > previous {
+            let interval = if self.requested > previous {
                 self.increases += 1;
                 QUICK
             } else if self.waiting_only
@@ -229,6 +213,7 @@ impl Lanes {
             } else {
                 Duration::from_millis(100)
             };
+            self.window.schedule(interval);
             let old = self.allowed;
             self.cap(budget, active, active_mib, load.can_pair)?;
             // Count a transition out of a pressure cap only once. More
@@ -238,24 +223,15 @@ impl Lanes {
             }
             self.io_constrained = budget.io_pressure_10s > 5.;
         }
-        // A new group can wait on I/O even if its predecessor saturated
-        // the only CPU. Do this after any due capacity check. Short groups
-        // share one sample window instead of restarting it on each exit.
-        if active == 0
-            && running_before_wake == 1
-            && self.allowed == 1
-            && self.interval > QUICK
-            && self.sample.is_some()
-        {
-            self.restart_sample();
-        }
+        self.window
+            .after_exit(running_before_wake, active, self.allowed, self.base);
         Ok(())
     }
 
     // Only poll between completions if a new sample could add a process.
     pub fn wake_after(&self) -> Option<Duration> {
-        (self.allowed < self.base || (self.sample.is_some() && self.allowed < self.ceiling))
-            .then(|| self.interval.saturating_sub(self.previous.elapsed()))
+        (self.allowed < self.base || (self.window.enabled() && self.allowed < self.ceiling))
+            .then(|| self.window.delay())
     }
 
     fn cap(&mut self, b: Budget, active: usize, active_mib: u64, reliable: bool) -> Result<()> {

@@ -17,7 +17,7 @@ pub use mode::Mode;
 mod resources;
 pub(crate) use capacity::{build_cap, wake::recheck};
 pub use resources::resources;
-pub(crate) use resources::{CommandCpu, CpuSample, WorkerMeter, Workloads, slots};
+pub(crate) use resources::{CommandCpu, CpuLoad, CpuSample, WorkerMeter, Workloads, slots};
 pub mod t3;
 pub mod terminal;
 mod updates;

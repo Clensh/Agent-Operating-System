@@ -22,22 +22,23 @@ pub(crate) struct Load {
     pub contended: bool,
 }
 
+fn field(data: &str, key: &str) -> Option<u64> {
+    data.lines()
+        .find_map(|line| line.strip_prefix(key)?.trim().parse::<u64>().ok())
+}
+
 impl Reading {
     fn at(path: &Path) -> Option<Self> {
         let fields = counters::report(path).ok()?;
-        let get = |data: &str, key: &str| {
-            data.lines()
-                .find_map(|line| line.strip_prefix(key)?.trim().parse::<u64>().ok())
-        };
         Some(Self {
-            used: get(&fields, "usage_usec ")?,
-            throttled: get(&fields, "nr_throttled ").unwrap_or(0),
-            blocked_us: get(&fields, "throttled_usec "),
+            used: field(&fields, "usage_usec ")?,
+            throttled: field(&fields, "nr_throttled ").unwrap_or(0),
+            blocked_us: field(&fields, "throttled_usec "),
             // cpu.stat covers this group's quota. cpu.stat.local can
             // also show delays imposed by an enclosing service or slice.
             local_delay_us: counters::report(path.with_file_name("cpu.stat.local"))
                 .ok()
-                .and_then(|v| get(&v, "throttled_usec ")),
+                .and_then(|v| field(&v, "throttled_usec ")),
             runnable_stall_us: crate::system::capacity::stall(
                 &path.with_file_name("cpu.pressure"),
                 "some ",
@@ -116,17 +117,34 @@ pub(crate) struct CommandCpu {
 
 pub(crate) struct CpuSample {
     path: PathBuf,
-    previous: Reading,
+    previous: Option<Reading>,
     since: Instant,
 }
 
-impl CpuSample {
-    pub fn start() -> Option<Self> {
-        let path = Path::new(capacity::CGROUP_ROOT)
+fn source() -> Option<PathBuf> {
+    Some(
+        Path::new(capacity::CGROUP_ROOT)
             .join(capacity::current_group()?)
-            .join("cpu.stat");
+            .join("cpu.stat"),
+    )
+}
+
+impl CpuSample {
+    #[cfg(test)]
+    pub(crate) fn fixture(path: PathBuf, since: Instant) -> Self {
+        Self {
+            since,
+            ..Self::at(path).unwrap()
+        }
+    }
+
+    pub fn start() -> Option<Self> {
+        Self::at(source()?)
+    }
+
+    fn at(path: PathBuf) -> Option<Self> {
         Some(Self {
-            previous: Reading::at(&path)?,
+            previous: Some(Reading::at(&path)?),
             path,
             since: Instant::now(),
         })
@@ -136,17 +154,26 @@ impl CpuSample {
     // Extra graph steps require observable CPU pressure and throttle time.
     pub fn for_commands() -> Option<Self> {
         let sample = Self::start()?;
-        sample.previous.runnable_stall_us?;
-        sample.previous.blocked_us?;
+        let initial = sample.previous?;
+        initial.runnable_stall_us?;
+        initial.blocked_us?;
         Some(sample)
     }
 
     pub fn command_cpu(self) -> Option<CommandCpu> {
-        let next = Reading::at(&self.path)?;
+        self.command_at(source()?)
+    }
+
+    fn command_at(self, path: PathBuf) -> Option<CommandCpu> {
+        if self.path != path {
+            return None;
+        }
+        let old = self.previous?;
+        let next = Reading::at(&path)?;
         Some(CommandCpu {
-            used: next.used.checked_sub(self.previous.used)?,
-            lost: next.lost_us(self.previous)?,
-            stalled: next.stalled(self.previous)?,
+            used: next.used.checked_sub(old.used)?,
+            lost: next.lost_us(old)?,
+            stalled: next.stalled(old)?,
         })
     }
 
@@ -154,23 +181,81 @@ impl CpuSample {
         self.command_cpu().map(|cpu| cpu.lost)
     }
 
+    pub fn elapsed(&self) -> std::time::Duration {
+        self.since.elapsed()
+    }
+
+    // Only skip an optional early poll. Normal admission still uses the
+    // full measurement, including throttle, PSI and current live limits.
+    pub fn saturated(&self, slots: usize) -> bool {
+        let Some(old) = self.previous else {
+            return false;
+        };
+        let Ok(raw) = counters::report(&self.path) else {
+            return false;
+        };
+        let usage = field(&raw, "usage_usec ").and_then(|now| now.checked_sub(old.used));
+        let us = self.elapsed().as_micros();
+        us > 0 && usage.is_some_and(|cost| u128::from(cost) * 100 >= us * slots as u128 * 95)
+    }
+
     pub fn read(&mut self, capacity_millicores: usize) -> Option<Load> {
-        let next = Reading::at(&self.path)?;
+        self.read_at(capacity_millicores, source())
+    }
+
+    fn read_at(&mut self, capacity_millicores: usize, scope: Option<PathBuf>) -> Option<Load> {
+        // Never compare counters across cgroups, or over an interval with
+        // a missing endpoint. The next good reading starts a fresh window.
+        let previous = self.previous.take();
+        let path = scope?;
+        let next = Reading::at(&path)?;
         let instant = Instant::now();
-        let load = next.measure(
-            self.previous,
-            (instant - self.since).as_micros(),
-            capacity_millicores,
-        );
-        self.previous = next;
+        let elapsed = instant.duration_since(self.since);
+        self.previous = Some(next);
         self.since = instant;
-        load
+        if self.path != path {
+            self.path = path;
+            return None;
+        }
+        next.measure(previous?, elapsed.as_micros(), capacity_millicores)
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cpu_intervals_cannot_span_a_move_or_a_missing_reading() {
+        let root = tempfile::tempdir().unwrap();
+        let a = root.path().join("first");
+        let b = root.path().join("second");
+        for name in [&a, &b] {
+            std::fs::write(name, "usage_usec 99\nnr_throttled 0\n").unwrap();
+        }
+        let start = || CpuSample::at(a.clone()).unwrap();
+        assert_eq!(start().command_at(a.clone()).unwrap().used, 0);
+        assert!(start().command_at(b.clone()).is_none());
+        let mut sample = start();
+        let measure = |sample: &mut CpuSample, name: &Path| {
+            sample.since = Instant::now() - std::time::Duration::from_secs(1);
+            sample
+                .read_at(1000, Some(name.to_owned()))
+                .map(|l| l.percent)
+        };
+        // Both groups can have identical counters when neither is running.
+        assert_eq!(measure(&mut sample, &a), Some(Some(0)));
+        assert_eq!(measure(&mut sample, &b), None);
+        assert_eq!(measure(&mut sample, &b), Some(Some(0)));
+        assert!(sample.read_at(1000, None).is_none());
+        assert_eq!(measure(&mut sample, &b), None);
+        assert_eq!(measure(&mut sample, &b), Some(Some(0)));
+        std::fs::write(&b, "incomplete\n").unwrap();
+        assert_eq!(measure(&mut sample, &b), None);
+        std::fs::write(&b, "usage_usec 103\n").unwrap();
+        assert_eq!(measure(&mut sample, &b), None);
+        assert_eq!(measure(&mut sample, &b), Some(Some(0)));
+    }
 
     #[test]
     fn a_parent_quota_can_stall_the_group_without_a_local_quota_event() {
