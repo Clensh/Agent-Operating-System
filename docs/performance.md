@@ -2,6 +2,10 @@
 
 Agent OS runs on Ubuntu 24.04 LTS. The useful comparison is how quickly a specific job finishes on the same machine. Agent OS can schedule independent work, shorten a dependency chain's idle time, share file reads and move a build into review time. It cannot change a provider's response time or the CPU's peak throughput.
 
+## Agent OS 0.9.28 for constrained suites and byte checks
+
+With two slots and a 160 MiB suite budget, 48 fresh runs took **17.0% less wall time on Linux** and **19.3% less on the Mac** than 0.9.27. Total CPU time rose 1.8% and 1.2% respectively. A nine-language workload with one private copy slot took 9.7% less time. The first Linux controls took 3.4% longer. Separate JavaScript and TypeScript packet tests with native byte checks enabled took **45.2% less time across complete processes**. See [the controls, individual checks and scheduling bounds](benchmarks/0.9.28.md).
+
 ## Agent OS 0.9.27 for command previews and test execution
 
 On the same two-CPU VPS, the median time to compare 16 command plans fell from **6.06 to 1.38 ms**. In 20 paired Node processes with native byte checks enabled, total elapsed time fell **50.6%** and CPU time fell **47.8%**. Across 100 separate CI suite pairs covering nine languages and controls, total elapsed time fell **5.9%** while individual child durations were nearly unchanged. See [the methods, resource limits and slower cases](benchmarks/0.9.27.md) for what each comparison measured.
