@@ -38,7 +38,7 @@ Both roles start by default. An administrator can switch an idle host with `sudo
 
 The same Rust implementation serves the `aos` command, project tools in the console and a local MCP server registered with Codex and Claude. Run in a Git working tree. Start with the [agent workflow](docs/agent-workflow.md). The [shared check queue](docs/checks.md) has 19 built-in runners and accepts other tools through a project's CI manifest. The console shows which match the selected checkout.
 
-The read-only catalog includes 32 tools, including the new `ci_plan` preview. An agent can follow imports from a changed file to likely tests, locate a failing assertion, preview a multi-file repair, then verify the exact Git inputs. Use the terminal to apply edits and the terminal or authenticated console to run checks. See [the measured costs and limits](docs/performance.md).
+The read-only catalog includes 32 tools. [Batch several impact queries](docs/agent-workflow.md#read-related-files-together) with a verification plan to share a single pass through the project's imports. An agent can follow imports from a changed file to likely tests, locate a failing assertion, preview a multi-file repair, then verify the exact Git inputs. Use the terminal to apply edits and the terminal or authenticated console to run checks. See [the measured costs and limits](docs/performance.md).
 
 ```sh
 aos guide
