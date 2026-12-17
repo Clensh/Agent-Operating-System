@@ -5,6 +5,8 @@ mod argument;
 mod browsers;
 mod cache;
 mod execute;
+mod foreground;
+pub use foreground::foreground;
 mod history;
 mod init;
 mod inputs;
@@ -298,7 +300,7 @@ pub fn terminal(args: &[String]) -> Result<()> {
     let root = std::env::current_dir()?.canonicalize()?;
     let paths = Paths::from_env();
     let (action, options) = args.split_first().context(
-        "expected aos ci init, plan, prime, run, browsers, assert-json, assert-records, reduce or sdk",
+        "expected aos ci init, exec, plan, prime, run, browsers, assert-json, assert-records, reduce or sdk",
     )?;
     if matches!(action.as_str(), "assert-json" | "assert-records" | "reduce") {
         return crate::command::assertions::session(action, options);
@@ -360,7 +362,7 @@ pub fn terminal(args: &[String]) -> Result<()> {
             ensure!(value["ok"] == true, "CI failed");
         }
         _ => bail!(
-            "expected aos ci init, plan, prime, run, browsers, assert-json, assert-records, reduce or sdk"
+            "expected aos ci init, exec, plan, prime, run, browsers, assert-json, assert-records, reduce or sdk"
         ),
     }
     Ok(())

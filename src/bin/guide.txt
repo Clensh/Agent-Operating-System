@@ -30,6 +30,8 @@ aos patch <<'JSON'
 JSON
 
 CI in a trusted checkout. Inspect .aos/ci.json before executing project code.
+aos ci exec --plan -- npm test         Check admission without running the command
+aos ci exec -- npm test                Run the existing command and preserve its streams and exit
 aos ci init [RUNNER ...]                Create the manifest without replacing an existing one
 aos ci sdk [--include|--object|--library|--json-library|--records-library|--node-preload]  Locate the Linux test SDK
 aos ci reduce OP[,OP...] COUNT MAX_MIB   Print ID and up to 32 results per length-prefixed buffer
