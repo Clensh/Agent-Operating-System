@@ -5,6 +5,43 @@ use crate::{
 };
 
 #[test]
+fn repeated_console_reads_see_commits_and_release_the_wal_snapshot() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("jobs.db");
+    let mut worker = Store::open(&path).unwrap();
+    let viewer = Store::open_readonly(&path).unwrap();
+    let mut revision = viewer.revision().unwrap();
+    for task in [Task::TestRust, Task::TestGo, Task::CheckDiff] {
+        let request = Submit {
+            id: uuid::Uuid::new_v4().to_string(),
+            task,
+            project: "engine".into(),
+            expected_sha256: task.is_test().then(|| "b".repeat(64)),
+        };
+        assert!(viewer.get(&request.id).unwrap().is_none());
+        let job = worker.submit(&request).unwrap();
+        assert_ne!(revision, viewer.revision().unwrap());
+        assert_eq!(viewer.recent().unwrap()[0].id, job.id);
+        assert_eq!(worker.claim(true).unwrap().unwrap().id, job.id);
+        let running = viewer.get(&job.id).unwrap().unwrap();
+        assert_eq!(running.task, task);
+        assert_eq!(running.expected_sha256, request.expected_sha256);
+        assert_eq!(running.state, "running");
+        revision = viewer.revision().unwrap();
+        worker.finish(&job.id, &Report::new(true, "ok")).unwrap();
+        assert_ne!(revision, viewer.revision().unwrap());
+        assert_eq!(viewer.get(&job.id).unwrap().unwrap().state, "passed");
+        assert_eq!(worker.submit(&request).unwrap().state, "passed");
+        revision = viewer.revision().unwrap();
+    }
+    let busy: i32 = worker
+        .conn
+        .query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(busy, 0);
+}
+
+#[test]
 fn shared_worker_spreads_slots_across_projects_and_makes_room_for_the_next_pipeline() {
     let dir = tempfile::tempdir().unwrap();
     let mut store = Store::open(&dir.path().join("jobs.db")).unwrap();

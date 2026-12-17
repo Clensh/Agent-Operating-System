@@ -12,7 +12,15 @@ fn has_data(block: &[u8]) -> bool {
     if cfg!(debug_assertions) || block.len() != PAGE {
         return block != &ZERO[..block.len()];
     }
-    block[0] != 0 || block.iter().fold(0_u8, |bits, &byte| bits | byte) != 0
+    // Check 64-byte cache lines with vectorized OR and short-circuit on the
+    // first non-zero line so dense pages with a leading zero byte exit early.
+    block.as_chunks::<64>().0.iter().any(|line| {
+        line.as_chunks::<8>()
+            .0
+            .iter()
+            .fold(0_u64, |bits, &word| bits | u64::from_ne_bytes(word))
+            != 0
+    })
 }
 
 /// Only used for repeated copies of a large in-memory seed. Failure to

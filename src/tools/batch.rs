@@ -9,12 +9,15 @@ use super::{
 };
 mod reply;
 mod search;
-use crate::project::Index;
+use crate::project::{Index, with_read_limit};
 use anyhow::{Result, bail, ensure};
 use reply::{Page, finish};
 use serde::Deserialize;
 use serde_json::{Value, json};
-use std::thread;
+use std::{
+    sync::atomic::{AtomicUsize, Ordering},
+    thread,
+};
 
 pub(super) const MAX_CALLS: usize = 16;
 
@@ -43,7 +46,7 @@ fn work(tool: &str) -> Work {
 
 impl Toolset {
     pub(super) fn batch<R: Destination>(&mut self, args: &Value) -> Result<R> {
-        let Batch { calls, refresh } = serde_json::from_value(args.clone())?;
+        let Batch { calls, refresh } = Batch::deserialize(args)?;
         ensure!(
             (1..=MAX_CALLS).contains(&calls.len()),
             "expected 1–{MAX_CALLS} calls"
@@ -104,44 +107,89 @@ impl Toolset {
             order.push(pos);
         }
         let mut pages: Vec<Option<Page<R>>> = (0..unique.len()).map(|_| None).collect();
-        let shared = match index.as_ref() {
-            Some(Ok(i)) if unique.len() > 1 => search::combine(i, &unique, &mut pages),
-            _ => 0,
-        };
-        let remaining: Vec<_> = (0..pages.len()).filter(|&i| pages[i].is_none()).collect();
-        let simple = |&i: &usize| work(&unique[i].tool) == Work::Inline;
-        // Large scans parallelize their own file reads. Never multiply
-        // their reader pools by the number of simultaneous tool calls.
-        let scan = |&i: &usize| work(&unique[i].tool) == Work::Scan;
-        let parallel =
-            if remaining.len() <= 1 || remaining.iter().all(simple) || remaining.iter().any(scan) {
-                1
+        let mut others = Vec::new();
+        let mut scans = Vec::new();
+        for (i, c) in unique.iter().enumerate() {
+            if work(&c.tool) == Work::Scan {
+                scans.push(i)
             } else {
-                crate::system::Budget::local().read_parallelism
+                others.push(i)
+            }
+        }
+        let scan = || {
+            let saved = match index.as_ref() {
+                Some(Ok(i)) if scans.len() > 1 => search::combine(i, &root, &unique, &mut pages),
+                _ => 0,
             };
-        for group in remaining.chunks(parallel) {
-            if group.len() == 1 || group.iter().all(simple) {
-                for &i in group {
+            for &i in &scans {
+                if pages[i].is_none() {
                     pages[i] = read(unique[i]);
                 }
-                continue;
             }
-            thread::scope(|scope| {
-                let mut tasks = Vec::new();
-                for &i in &group[1..] {
-                    let call = unique[i];
-                    tasks.push(thread::Builder::new().spawn_scoped(scope, move || read(call)));
+            saved
+        };
+
+        // One scan owner. Other lanes draw independent reads from one queue,
+        // with nested Git and project helpers limited to the assigned share.
+        let concurrent = unique.len() > 1
+            && others
+                .iter()
+                .any(|&i| work(&unique[i].tool) == Work::Normal);
+        let width = if concurrent {
+            let live = crate::system::Budget::local();
+            live.read_parallelism.min(live.command_parallelism)
+        } else {
+            1
+        };
+        let helpers = if scans.is_empty() {
+            width.min(others.len()).saturating_sub(1)
+        } else {
+            width.saturating_sub(1).min(1)
+        };
+        if helpers == 0 {
+            // A live cap of one also rules out nested Git and reader workers.
+            // A single call or scan-only batch may still use all its own lanes.
+            let cap = if concurrent { 1 } else { usize::MAX };
+            let saved = with_read_limit(cap, scan);
+            return with_read_limit(cap, || {
+                for i in others {
+                    pages[i] = read(unique[i]);
                 }
-                pages[group[0]] = read(unique[group[0]]);
-                for (task, &i) in tasks.into_iter().zip(&group[1..]) {
-                    pages[i] = match task {
-                        Ok(handle) => handle
-                            .join()
-                            .unwrap_or_else(|_| Some(Page::error("Read interrupted"))),
-                        Err(_) => read(unique[i]),
-                    };
-                }
+                finish(&pages, &order, saved)
             });
+        }
+        let next = AtomicUsize::new(0);
+        let work = || {
+            let mut replies = Vec::new();
+            while let Some(&i) = others.get(next.fetch_add(1, Ordering::Relaxed)) {
+                replies.push((i, read(unique[i])));
+            }
+            replies
+        };
+        let (shared, replies) = thread::scope(|scope| {
+            let mut handles = Vec::with_capacity(helpers);
+            for _ in 0..helpers {
+                if let Ok(h) =
+                    thread::Builder::new().spawn_scoped(scope, || with_read_limit(1, work))
+                {
+                    handles.push(h);
+                }
+            }
+            let slots = width - handles.len();
+            let saved = with_read_limit(slots, scan);
+            let mut replies = with_read_limit(slots, work);
+            for worker in handles {
+                if let Ok(rows) = worker.join() {
+                    replies.extend(rows)
+                }
+            }
+            (saved, replies)
+        });
+        for (i, page) in replies {
+            pages[i] = page;
+        }
+        for i in others {
+            pages[i].get_or_insert_with(|| Page::error("Read interrupted"));
         }
         finish(&pages, &order, shared)
     }

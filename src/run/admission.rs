@@ -210,26 +210,38 @@ impl<'a> Pool<'a> {
     }
 
     pub fn fits(&self, next: &Step) -> bool {
-        self.fits_with(next, false, None)
+        self.fits_with(next, false, None, true)
+    }
+
+    // True when a step would fit the initial envelope alongside active steps
+    // and is only held back by a transient live capacity or pressure dip.
+    pub fn held_by_live_pressure(&self, next: &Step) -> bool {
+        self.fits_with(next, false, None, false)
     }
 
     // Look ahead one eligible waiter without mutating reservations.
     // The full check runs again against live capacity before any launch.
     pub fn room_after(&self, first: usize, next: usize) -> bool {
-        self.fits_with(&self.plan.steps[next], true, Some(first))
+        self.fits_with(&self.plan.steps[next], true, Some(first), true)
     }
 
-    fn fits_with(&self, next: &Step, overlap: bool, pending: Option<usize>) -> bool {
-        let now = self.current;
+    fn fits_with(&self, next: &Step, overlap: bool, pending: Option<usize>, live: bool) -> bool {
+        let now = if live { self.current } else { self.initial };
         let limit = if overlap {
             now.hints_after(self.initial)
-        } else {
+        } else if live {
             self.limit.min(self.plan.concurrency(now))
+        } else {
+            self.limit
         };
         if self.active.len() + usize::from(pending.is_some()) >= limit {
             return false;
         }
-        let available = self.capacity(false);
+        let available = if live {
+            self.capacity(false)
+        } else {
+            self.initial.cpu_millicores
+        };
         let mut automatic = next.automatic_cpu();
         let mut cpu = next.cpu(available);
         // Keep a single unestimated step possible in a small container.
@@ -253,14 +265,21 @@ impl<'a> Pool<'a> {
             cpu += self.active_cpu(idx, available);
             let cost = self.cost(idx);
             total.add(cost);
-            if !self.active_at_sample.contains(&idx) {
+            if live && !self.active_at_sample.contains(&idx) {
                 fresh.add(cost);
             }
         }
-        (cpu <= self.capacity(automatic) || (overlap && automatic))
+        let cpu_limit = if live {
+            self.capacity(automatic)
+        } else if automatic && self.initial.shares_after(self.initial) {
+            available.next_multiple_of(1000)
+        } else {
+            available
+        };
+        (cpu <= cpu_limit || (overlap && automatic))
             && total.commands <= self.command_limit()
             && total.fits(self.initial)
-            && fresh.fits(now)
+            && (!live || fresh.fits(now))
     }
 
     // A measurement may lend CPU time, never an explicit reservation,
@@ -287,7 +306,8 @@ impl<'a> Pool<'a> {
     }
 
     pub fn can_overlap(&self, i: usize, targets: &[Target]) -> bool {
-        targets[i].can_wait(&self.plan.steps[i]) && self.fits_with(&self.plan.steps[i], true, None)
+        targets[i].can_wait(&self.plan.steps[i])
+            && self.fits_with(&self.plan.steps[i], true, None, true)
     }
 
     fn cost(&self, i: usize) -> Reservation {

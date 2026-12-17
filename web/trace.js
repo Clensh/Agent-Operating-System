@@ -140,11 +140,21 @@ export function traceControls() {
   select(metric);
   for (const el of document.querySelectorAll('[data-metric]')) el.onclick = () => select(el.dataset.metric);
   const bound = x => Math.max(0,Math.min(x,1));
+  let frame = 0, pendingX = 0;
   paper.onpointermove = event => {
-    const rect = paper.getBoundingClientRect();
-    inspect(bound((event.clientX - rect.x)/rect.width));
+    pendingX = event.clientX;
+    if (frame) return;
+    frame = requestAnimationFrame(() => {
+      frame = 0;
+      if (!paper.isConnected) return;
+      const rect = paper.getBoundingClientRect();
+      if (rect.width) inspect(bound((pendingX - rect.x)/rect.width));
+    });
   };
-  paper.onpointerleave = plot.onblur = () => inspect(null);
+  paper.onpointerleave = plot.onblur = () => {
+    if (frame) { cancelAnimationFrame(frame); frame = 0; }
+    inspect(null);
+  };
   plot.onkeydown = event => {
     if (event.key==='Escape') inspect(null);
     if (!['ArrowLeft','ArrowRight'].includes(event.key)) return;

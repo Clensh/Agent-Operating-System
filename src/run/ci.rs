@@ -4,6 +4,7 @@ mod affinity;
 mod argument;
 mod browsers;
 mod cache;
+mod digest;
 mod execute;
 mod foreground;
 pub use foreground::foreground;

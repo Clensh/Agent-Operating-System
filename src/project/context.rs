@@ -28,52 +28,53 @@ pub(super) fn declaration_name(line: &str) -> Option<&str> {
     if ["//", "#", "*", "/*"].iter().any(|p| line.starts_with(p)) {
         return None;
     }
-    const KINDS: &[&str] = &[
-        "fn",
-        "func",
-        "def",
-        "function",
-        "class",
-        "struct",
-        "module",
-        "trait",
-        "interface",
-        "type",
-        "enum",
-        "const",
-        "let",
-        "var",
-        "record",
-        "object",
-        "impl",
-        "mod",
-        "static",
-    ];
-    const MODS: &[&str] = &[
-        "pub",
-        "async",
-        "pub(crate)",
-        "pub(super)",
-        "public",
-        "private",
-        "protected",
-        "export",
-        "default",
-        "declare",
-        "sealed",
-        "abstract",
-        "internal",
-        "open",
-        "final",
-        "override",
-        "inline",
-        "extern",
-        "unsafe",
-        "partial",
-    ];
     let mut tokens = line.split_whitespace();
-    let kind = tokens.find(|t| !MODS.contains(t))?;
-    if !KINDS.contains(&kind) {
+    let kind = tokens.find(|&t| {
+        !matches!(
+            t,
+            "pub"
+                | "async"
+                | "pub(crate)"
+                | "pub(super)"
+                | "public"
+                | "private"
+                | "protected"
+                | "export"
+                | "default"
+                | "declare"
+                | "sealed"
+                | "abstract"
+                | "internal"
+                | "open"
+                | "final"
+                | "override"
+                | "inline"
+                | "extern"
+                | "unsafe"
+                | "partial"
+        )
+    })?;
+    if !matches!(
+        kind,
+        "fn" | "func"
+            | "def"
+            | "function"
+            | "class"
+            | "struct"
+            | "module"
+            | "trait"
+            | "interface"
+            | "type"
+            | "enum"
+            | "const"
+            | "let"
+            | "var"
+            | "record"
+            | "object"
+            | "impl"
+            | "mod"
+            | "static"
+    ) {
         return None;
     }
     let mut name = tokens.next()?;

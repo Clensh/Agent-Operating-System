@@ -5,7 +5,8 @@ fn normalized(parent: &str, spec: &str) -> Option<String> {
     if spec.is_empty() || spec.len() > 512 || spec.contains(['\\', ':', '\0']) {
         return None;
     }
-    let mut path = PathBuf::from(parent);
+    let mut path = PathBuf::with_capacity(parent.len() + spec.len() + 1);
+    path.push(parent);
     for part in Path::new(spec).components() {
         match part {
             Component::Normal(name) => path.push(name),
@@ -23,6 +24,10 @@ pub(super) struct Resolver<'a> {
 }
 
 impl<'a> Resolver<'a> {
+    pub fn new(index: &'a Index, source: &'a str) -> Self {
+        Self { index, source }
+    }
+
     fn lookup(&self, path: &str) -> Option<&'a str> {
         let i = self
             .index
@@ -34,9 +39,26 @@ impl<'a> Resolver<'a> {
     }
 
     fn extensions(&self, path: &str, suffixes: &[&str]) -> Option<&'a str> {
-        suffixes
-            .iter()
-            .find_map(|s| self.lookup(&format!("{path}{s}")))
+        // Once the first candidate has been found, the remaining paths
+        // sharing this prefix are contiguous, in suffix order.
+        let paths = &self.index.paths;
+        let start = paths.partition_point(|s| s.as_str() < path);
+        let tail = &paths[start..];
+        let first = tail.first()?.as_str();
+        let extension = first.strip_prefix(path)?;
+        if tail.get(1).is_none_or(|next| !next.starts_with(path)) {
+            return (first != self.source && suffixes.contains(&extension)).then_some(first);
+        }
+        let matches = &tail[..tail.partition_point(|s| s.starts_with(path))];
+        for &suffix in suffixes {
+            if let Ok(i) = matches.binary_search_by(|name| name[path.len()..].cmp(suffix)) {
+                let found = matches[i].as_str();
+                if found != self.source {
+                    return Some(found);
+                }
+            }
+        }
+        None
     }
 
     fn rust(&self, parent: &str, form: Form, name: &str) -> Option<&'a str> {

@@ -223,6 +223,11 @@ impl Task {
         }
     }
 
+    pub(super) fn parse(name: &str) -> Self {
+        use serde::de::value::{BorrowedStrDeserializer, Error};
+        Self::deserialize(BorrowedStrDeserializer::<Error>::new(name)).unwrap_or(Self::Unsupported)
+    }
+
     pub fn is_test(self) -> bool {
         self == Self::Ci || self.check().is_some()
     }
@@ -235,6 +240,17 @@ mod tests {
         for check in super::CHECKS {
             assert_eq!(serde_json::to_value(check.task).unwrap(), check.name);
             assert_eq!(check.task.name(), check.name);
+            assert_eq!(super::Task::parse(check.name), check.task);
         }
+        for task in [
+            super::Task::CheckDiff,
+            super::Task::VerifyGit,
+            super::Task::Map,
+            super::Task::Ci,
+            super::Task::Unsupported,
+        ] {
+            assert_eq!(super::Task::parse(task.name()), task);
+        }
+        assert_eq!(super::Task::parse("future_check"), super::Task::Unsupported);
     }
 }

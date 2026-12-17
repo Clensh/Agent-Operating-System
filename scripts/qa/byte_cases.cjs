@@ -252,9 +252,19 @@ test('classification preserves match state and avoids user accessors', () => {
     assert.equal(actual, total)
     assert.equal(capture, 'first')
     assert.equal(stats().calls, before + 1)
-    assert.equal(Uint8Array.prototype.reduce.name, 'reduce')
-    assert.equal(Uint8Array.prototype.reduce.length, 1)
-    assert.throws(() => new Uint8Array.prototype.reduce(), TypeError)
+    for (const name of ['reduce','reduceRight','every','some','findIndex','findLastIndex','find','findLast']) {
+        const method = Uint8Array.prototype[name]
+        assert.equal(method.name, name)
+        assert.equal(method.length, 1)
+        assert.throws(() => new method(), TypeError)
+        assert.equal(Object.prototype.propertyIsEnumerable.call(Uint8Array.prototype, name), false)
+        // Signed and wider views keep the native intrinsics.
+        assert.equal(Int8Array.prototype[name], Object.getPrototypeOf(Uint8Array.prototype)[name])
+    }
+    const sentinel = {}
+    const visit = function (v) { assert.equal(this, sentinel); return v === 255 }
+    assert.equal(data.some(visit, sentinel, 'extra'), true)
+    assert.equal(data.findIndex(visit, sentinel), 0)
 })
 
 test('plans stay immutable and new closures keep the selected operation', () => {

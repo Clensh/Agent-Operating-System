@@ -10,6 +10,53 @@ pub(crate) fn digest(text: &str) -> String {
 pub const MAX_FILE_BYTES: usize = 512 * 1024;
 pub(super) const EDIT_PREFIX: &str = ".aos-edit-";
 
+fn excluded_extension(ext: &str) -> bool {
+    [
+        "pem", "key", "p12", "pfx", "kdbx", "jks", "sqlite", "sqlite3", "db",
+    ]
+    .iter()
+    .any(|bad| ext.eq_ignore_ascii_case(bad))
+}
+
+fn excluded_name(p: &str) -> bool {
+    p.is_empty()
+        || p.starts_with(EDIT_PREFIX)
+        || matches!(
+            p,
+            "." | ".."
+                | ".git"
+                | ".ssh"
+                | ".gnupg"
+                | ".aws"
+                | ".t3"
+                | ".claude"
+                | ".codex"
+                | ".cache"
+                | ".venv"
+                | "node_modules"
+                | "target"
+                | "dist"
+                | "build"
+                | "coverage"
+                | "__pycache__"
+                | "id_rsa"
+                | "id_ed25519"
+                | "id_ecdsa"
+                | ".npmrc"
+                | ".netrc"
+                | "credentials"
+                | "credentials.json"
+                | "auth.json"
+                | "secrets.json"
+                | "secrets.toml"
+                | "secrets.yaml"
+                | "secrets.yml"
+        )
+        || (p.starts_with(".env") && p != ".env.example" && p != ".env.sample")
+        || p.rsplit_once('.')
+            .is_some_and(|(_, ext)| excluded_extension(ext))
+}
+
 /// Keep common private files out of tool results even if they were committed.
 /// This is defense in depth. A project may still contain secrets in ordinary text.
 pub fn visible_path(path: &str) -> bool {
@@ -20,62 +67,25 @@ pub fn visible_path(path: &str) -> bool {
             .any(|b| b.is_ascii_control() || *b == b'\\')
         && (path.is_ascii() || !path.chars().any(char::is_control))
         && path.split('/').all(|part| {
-            let folded;
-            let p = if part.bytes().any(|b| b.is_ascii_uppercase()) {
-                folded = part.to_ascii_lowercase();
-                folded.as_str()
-            } else {
-                part
-            };
-            !p.is_empty()
-                && !p.starts_with(EDIT_PREFIX)
-                && !matches!(
-                    p,
-                    "." | ".."
-                        | ".git"
-                        | ".ssh"
-                        | ".gnupg"
-                        | ".aws"
-                        | ".t3"
-                        | ".claude"
-                        | ".codex"
-                        | ".cache"
-                        | ".venv"
-                        | "node_modules"
-                        | "target"
-                        | "dist"
-                        | "build"
-                        | "coverage"
-                        | "__pycache__"
-                        | "id_rsa"
-                        | "id_ed25519"
-                        | "id_ecdsa"
-                        | ".npmrc"
-                        | ".netrc"
-                        | "credentials"
-                        | "credentials.json"
-                        | "auth.json"
-                        | "secrets.json"
-                        | "secrets.toml"
-                        | "secrets.yaml"
-                        | "secrets.yml"
-                )
-                && !(p.starts_with(".env") && p != ".env.example" && p != ".env.sample")
-                && !matches!(
-                    p.rsplit_once('.'),
-                    Some((
-                        _,
-                        "pem"
-                            | "key"
-                            | "p12"
-                            | "pfx"
-                            | "kdbx"
-                            | "jks"
-                            | "sqlite"
-                            | "sqlite3"
-                            | "db"
-                    ))
-                )
+            if !part.bytes().any(|b| b.is_ascii_uppercase()) {
+                return !excluded_name(part);
+            }
+            if part.len() <= 64 {
+                let mut stack = [0u8; 64];
+                let slice = &mut stack[..part.len()];
+                slice.copy_from_slice(part.as_bytes());
+                slice.make_ascii_lowercase();
+                // ASCII lowercasing preserves UTF-8 validity.
+                let folded = std::str::from_utf8(slice).expect("valid utf8 after ascii fold");
+                return !excluded_name(folded);
+            }
+            // All exact excluded names are <= 16 bytes; long names only need prefix/suffix checks.
+            let bytes = part.as_bytes();
+            !bytes[..EDIT_PREFIX.len()].eq_ignore_ascii_case(EDIT_PREFIX.as_bytes())
+                && !bytes[..4].eq_ignore_ascii_case(b".env")
+                && !part
+                    .rsplit_once('.')
+                    .is_some_and(|(_, ext)| excluded_extension(ext))
         })
 }
 
@@ -115,24 +125,31 @@ pub(crate) fn open_relative(root: &File, path: &str, directory: bool) -> Result<
 pub(crate) fn read_data(root: &File, path: &str, bytes: &mut Vec<u8>) -> Result<bool> {
     use std::os::unix::fs::PermissionsExt;
     bytes.clear();
-    let mut file = open_relative(root, path, false)?;
+    let file = open_relative(root, path, false)?;
     let meta = file.metadata()?;
     ensure!(
         meta.is_file() && meta.len() <= MAX_FILE_BYTES as u64,
         "not a small regular file"
     );
     let expected = meta.len() as usize;
-    // A single short read normally covers a tiny regular file. Request one
-    // extra byte so growth or a short transfer takes the bounded slow path.
-    if expected <= 4096 {
-        bytes.resize(expected + 1, 0);
-        let n = file.read(bytes)?;
-        bytes.truncate(n);
-        if n == expected {
-            return Ok(meta.permissions().mode() & 0o111 != 0);
+    // Read regular files up to MAX_FILE_BYTES in a single uninitialized read.
+    // Request one extra byte so growth or a short transfer falls through.
+    bytes.reserve(expected + 1);
+    let spare = &mut bytes.spare_capacity_mut()[..expected + 1];
+    let n = loop {
+        match rustix::io::read(&file, &mut *spare) {
+            Ok((init, _)) => break init.len(),
+            Err(rustix::io::Errno::INTR) => continue,
+            Err(err) => return Err(err.into()),
         }
+    };
+    // SAFETY: rustix::io::read initialized the first `n` bytes of `spare`.
+    unsafe {
+        bytes.set_len(n);
     }
-    bytes.reserve((expected + 1).saturating_sub(bytes.len()));
+    if n == expected {
+        return Ok(meta.permissions().mode() & 0o111 != 0);
+    }
     file.take((MAX_FILE_BYTES + 1 - bytes.len()) as u64)
         .read_to_end(bytes)?;
     ensure!(bytes.len() <= MAX_FILE_BYTES, "oversized file");

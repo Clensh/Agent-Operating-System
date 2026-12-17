@@ -2,11 +2,11 @@
 //! names or open file contents. A measurement is not a deletion policy.
 use super::{Index, files};
 use anyhow::{Result, ensure};
+use foldhash::{HashSet, HashSetExt};
 use rustix::fs::{self, AtFlags, Dir, FileType, Mode, OFlags};
 use serde::Serialize;
 use serde_json::{Value, json};
 use std::{
-    collections::HashSet,
     ffi::CStr,
     fs::File,
     time::{Duration, Instant},
@@ -49,7 +49,11 @@ struct Budget {
     until: Instant,
 }
 
-fn open_dir(parent: &File, name: &CStr, device: fs::Dev) -> rustix::io::Result<File> {
+fn open_dir(
+    parent: &File,
+    name: impl rustix::path::Arg + Copy,
+    device: fs::Dev,
+) -> rustix::io::Result<File> {
     let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
     #[cfg(target_os = "linux")]
     {
@@ -74,6 +78,16 @@ fn open_dir(parent: &File, name: &CStr, device: fs::Dev) -> rustix::io::Result<F
 }
 
 impl Budget {
+    fn descend(&mut self, parent: &File, name: &CStr, depth: usize, usage: &mut Usage) {
+        if depth == MAX_DEPTH
+            || open_dir(parent, name, self.device)
+                .and_then(|d| self.walk(d, depth + 1, usage))
+                .is_err()
+        {
+            usage.incomplete = true;
+            usage.skipped += 1;
+        }
+    }
     fn walk(&mut self, dir: File, depth: usize, usage: &mut Usage) -> rustix::io::Result<()> {
         for entry in Dir::read_from(&dir)? {
             let item = entry?;
@@ -81,11 +95,24 @@ impl Budget {
             if matches!(name.to_bytes(), b"." | b"..") {
                 continue;
             }
-            if self.entries == MAX_ENTRIES || Instant::now() >= self.until {
+            if self.entries == MAX_ENTRIES
+                || (self.entries & 63 == 0 && Instant::now() >= self.until)
+            {
                 usage.incomplete = true;
                 break;
             }
             self.entries += 1;
+            match item.file_type() {
+                FileType::Directory => {
+                    self.descend(&dir, name, depth, usage);
+                    continue;
+                }
+                FileType::RegularFile | FileType::Unknown => {}
+                _ => {
+                    usage.skipped += 1;
+                    continue;
+                }
+            }
             let info = match fs::statat(&dir, name, AtFlags::SYMLINK_NOFOLLOW) {
                 Ok(stat) if stat.st_dev == self.device => stat,
                 _ => {
@@ -108,14 +135,7 @@ impl Budget {
                     usage.allocated_bytes = usage.allocated_bytes.saturating_add(allocated);
                 }
                 FileType::Directory => {
-                    if depth == MAX_DEPTH
-                        || open_dir(&dir, name, self.device)
-                            .and_then(|d| self.walk(d, depth + 1, usage))
-                            .is_err()
-                    {
-                        usage.incomplete = true;
-                        usage.skipped += 1;
-                    }
+                    self.descend(&dir, name, depth, usage);
                 }
                 _ => usage.skipped += 1,
             }
@@ -147,8 +167,7 @@ impl Index {
                 area: name,
                 ..Usage::default()
             };
-            let fixed = std::ffi::CString::new(name)?;
-            match open_dir(&parent, &fixed, budget.device) {
+            match open_dir(&parent, name, budget.device) {
                 Ok(dir) => {
                     if budget.walk(dir, 1, &mut row).is_err() {
                         row.incomplete = true;

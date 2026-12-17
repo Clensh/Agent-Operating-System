@@ -3,15 +3,17 @@
 use super::{Index, Language, NOTE, extract, files};
 use crate::project::context;
 use anyhow::{Result, ensure};
+use foldhash::{HashMap, HashMapExt, HashSet, HashSetExt};
 use serde_json::{Value, json};
 use std::{
-    collections::{HashMap, HashSet, VecDeque},
+    collections::VecDeque,
     time::{Duration, Instant},
 };
 
 const MAX_FILES: usize = 4096;
 const MAX_EDGES: usize = 16_384;
 const MAX_BYTES: usize = 16 * 1024 * 1024;
+const BATCH: usize = 24;
 
 pub(in crate::project) struct Graph<'a> {
     reverse: HashMap<&'a str, Vec<(&'a str, usize)>>,
@@ -30,6 +32,18 @@ pub(in crate::project) struct Importer<'a> {
     pub test_candidate: bool,
 }
 
+fn parse<'a>(
+    index: &'a Index,
+    (path, lang): (&'a str, Language),
+    buf: &mut Vec<u8>,
+) -> (usize, Option<super::Links<'a>>) {
+    let links = files::read_into(&index.root, path, buf)
+        .ok()
+        .and_then(|()| std::str::from_utf8(buf).ok())
+        .map(|body| extract(index, path, body, lang));
+    (buf.len(), links)
+}
+
 impl<'a> Graph<'a> {
     pub fn load(index: &'a Index, directory: &str) -> Result<Self> {
         let start = Instant::now();
@@ -37,42 +51,74 @@ impl<'a> Graph<'a> {
         let mut reverse = HashMap::<&str, Vec<(&str, usize)>>::new();
         let (mut files_read, mut bytes, mut skipped, mut unresolved, mut edges) = (0, 0, 0, 0, 0);
         let mut partial = false;
-        let mut buf = Vec::new();
-        for candidate in paths {
-            let Some(lang) = Language::from_path(candidate) else {
-                continue;
-            };
-            if files_read >= MAX_FILES
-                || edges >= MAX_EDGES
-                || bytes >= MAX_BYTES
-                || start.elapsed() > Duration::from_millis(350)
-            {
-                partial = true;
-                break;
-            }
-            files_read += 1;
-            let body = files::read_into(&index.root, candidate, &mut buf)
-                .and_then(|_| Ok(std::str::from_utf8(&buf)?));
-            bytes += buf.len();
-            let Ok(body) = body else {
-                skipped += 1;
-                continue;
-            };
-            let links = extract(index, candidate, body, lang);
-            partial |= links.truncated;
-            unresolved += links.unresolved;
-            for link in links.found {
-                if edges == MAX_EDGES {
-                    partial = true;
-                    break;
+        // One lookahead detects a truncated graph without materializing
+        // every supported path in a large workspace.
+        let candidates: Vec<_> = paths
+            .iter()
+            .filter_map(|p| Language::from_path(p).map(|lang| (p.as_str(), lang)))
+            .take(MAX_FILES + 1)
+            .collect();
+        let workers = if candidates.len() >= 128 {
+            crate::project::prefetch::lanes(false)
+        } else {
+            1
+        };
+        let expired = || start.elapsed() > Duration::from_millis(350);
+        let mut scratch = Vec::new();
+        crate::project::prefetch::chunks(
+            &candidates,
+            BATCH,
+            workers,
+            |items, buf| {
+                let mut work = Vec::with_capacity(items.len());
+                let mut read = 0;
+                for &item in items {
+                    if read >= 256 << 10 || expired() {
+                        break;
+                    }
+                    let row = parse(index, item, buf);
+                    read += row.0;
+                    work.push(row);
                 }
-                reverse
-                    .entry(link.path)
-                    .or_default()
-                    .push((candidate, link.line));
-                edges += 1;
-            }
-        }
+                work
+            },
+            |_, items, block| {
+                let mut ready = block.into_iter().flatten();
+                for &item in items {
+                    if files_read >= MAX_FILES
+                        || edges >= MAX_EDGES
+                        || bytes >= MAX_BYTES
+                        || expired()
+                    {
+                        partial = true;
+                        return Ok(false);
+                    }
+                    let (size, links) = ready
+                        .next()
+                        .unwrap_or_else(|| parse(index, item, &mut scratch));
+                    files_read += 1;
+                    bytes += size;
+                    let Some(links) = links else {
+                        skipped += 1;
+                        continue;
+                    };
+                    partial |= links.truncated;
+                    unresolved += links.unresolved;
+                    for link in links.found {
+                        if edges == MAX_EDGES {
+                            partial = true;
+                            break;
+                        }
+                        reverse
+                            .entry(link.path)
+                            .or_default()
+                            .push((item.0, link.line));
+                        edges += 1;
+                    }
+                }
+                Ok(true)
+            },
+        )?;
 
         Ok(Self {
             reverse,
@@ -124,18 +170,61 @@ impl<'a> Graph<'a> {
     }
 }
 
+/// Keep each requested file and its original guard independent. A batch
+/// walks one graph per directory and never keeps it across requests.
+pub(crate) struct Impact<'p> {
+    path: &'p str,
+    depth: usize,
+    limit: usize,
+    target: String,
+    sha256: String,
+}
+
+pub(crate) struct Analysis<'a> {
+    index: &'a Index,
+    pub(in crate::project) graph: Graph<'a>,
+    directory: &'a str,
+}
+
 impl Index {
-    pub(crate) fn impact(
+    pub(crate) fn prepare_impact<'p>(
         &self,
-        path: &str,
-        directory: &str,
+        path: &'p str,
         depth: usize,
         limit: usize,
         expected: Option<&str>,
-    ) -> Result<Value> {
+    ) -> Result<Impact<'p>> {
         ensure!((1..=4).contains(&depth), "depth must be 1–4");
         let (target, sha256) = self.verified_text(path, expected)?;
-        let graph = Graph::load(self, directory)?;
+        Ok(Impact {
+            path,
+            depth,
+            limit,
+            target,
+            sha256,
+        })
+    }
+
+    pub(crate) fn analysis<'a>(&'a self, directory: &'a str) -> Result<Analysis<'a>> {
+        Ok(Analysis {
+            index: self,
+            graph: Graph::load(self, directory)?,
+            directory,
+        })
+    }
+}
+
+impl Analysis<'_> {
+    pub(crate) fn report(&self, request: Impact<'_>) -> Result<Value> {
+        let Impact {
+            path,
+            depth,
+            limit,
+            target,
+            sha256,
+        } = request;
+        let graph = &self.graph;
+        let directory = self.directory;
         let mut importers = vec![];
         let mut tests = vec![];
         let mut omitted = 0;
@@ -150,7 +239,7 @@ impl Index {
             }
         });
         ensure!(
-            files::read_text(&self.root, path)? == target,
+            files::read_text(&self.index.root, path)? == target,
             "target changed during analysis"
         );
         Ok(

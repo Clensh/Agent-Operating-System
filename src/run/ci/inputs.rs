@@ -13,8 +13,9 @@ use std::{
     ffi::OsString,
     fs::{self, File},
     io,
-    os::unix::fs::{MetadataExt, PermissionsExt},
+    os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt},
     path::{Path, PathBuf},
+    sync::Mutex,
 };
 use tokio::process::Command;
 
@@ -25,16 +26,25 @@ struct Input {
     executable: bool,
 }
 
-pub(super) type Identity = (u64, u64, u64, i64, i64);
+pub(super) type Identity = (u64, u64, u64, i64, i64, i64, i64);
 
 pub(super) fn file_identity(s: &fs::Metadata) -> Identity {
-    (s.dev(), s.ino(), s.len(), s.ctime(), s.ctime_nsec())
+    (
+        s.dev(),
+        s.ino(),
+        s.len(),
+        s.ctime(),
+        s.ctime_nsec(),
+        s.mtime(),
+        s.mtime_nsec(),
+    )
 }
 
 fn identity(path: &Path) -> io::Result<Identity> {
     Ok(file_identity(&path.metadata()?))
 }
 
+#[derive(Clone)]
 struct Compiler {
     exe: PathBuf,
     id: Identity,
@@ -58,20 +68,52 @@ fn compiler(name: &str, path: &OsString) -> Result<Compiler> {
             .find(|p| executable(p))
             .context("compiler unavailable")?
     };
-    ensure!(executable(&exe), "compiler must be an executable file");
-    let id = identity(&exe)?;
-    ensure!(id.2 <= 512 << 20, "compiler too large to fingerprint");
-    let mut sha = Sha256::new();
-    io::copy(&mut File::open(&exe)?, &mut sha)?;
+    let meta = exe.metadata()?;
     ensure!(
-        identity(&exe)? == id,
+        meta.is_file() && meta.mode() & 0o111 != 0,
+        "compiler must be an executable file"
+    );
+    let id = file_identity(&meta);
+    ensure!(meta.len() <= 512 << 20, "compiler too large to fingerprint");
+
+    // Reuse only system executables outside the worker's write authority.
+    // Always read local and user-managed toolchains, even on coarse clocks.
+    static CACHE: Mutex<Vec<Compiler>> = Mutex::new(Vec::new());
+    let reusable =
+        meta.uid() == 0 && meta.mode() & 0o022 == 0 && !rustix::process::geteuid().is_root();
+    if reusable
+        && let Ok(guard) = CACHE.lock()
+        && let Some(tool) = guard.iter().find(|t| t.exe == exe && t.id == id)
+    {
+        return Ok(tool.clone());
+    }
+    let file = File::options()
+        .read(true)
+        .custom_flags(libc::O_NONBLOCK)
+        .open(&exe)?;
+    let mut sha = Sha256::new();
+    ensure!(
+        file_identity(&file.metadata()?) == id,
+        "compiler changed before fingerprinting"
+    );
+    super::digest::hash_exact(&file, io::sink(), meta.len(), &mut sha)?;
+    ensure!(
+        file_identity(&file.metadata()?) == id && identity(&exe)? == id,
         "compiler changed during fingerprinting"
     );
-    Ok(Compiler {
+    let tool = Compiler {
         exe,
         id,
         digest: sha.finalize().into(),
-    })
+    };
+    if reusable && let Ok(mut guard) = CACHE.lock() {
+        guard.retain(|t| t.exe != tool.exe);
+        if guard.len() >= 32 {
+            guard.remove(0);
+        }
+        guard.push(tool.clone());
+    }
+    Ok(tool)
 }
 
 pub(super) struct Snapshot {

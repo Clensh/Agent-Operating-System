@@ -8,6 +8,33 @@ use std::{path::Path, process::Command, time::Duration};
 
 pub struct Git;
 
+// A failed thread reservation must not turn a read-only query into a
+// process panic. Keep one task on the caller, including on single-core
+// machines and when memory or process slots are tight.
+pub(super) fn lanes() -> usize {
+    super::prefetch::lanes(true)
+}
+
+pub(super) fn pair<A: Send, B>(
+    available: usize,
+    left: impl Fn() -> Result<A> + Sync,
+    right: impl FnOnce() -> Result<B>,
+) -> Result<(A, B)> {
+    if available <= 1 {
+        return Ok((left()?, right()?));
+    }
+    std::thread::scope(|scope| {
+        let Ok(worker) = std::thread::Builder::new().spawn_scoped(scope, &left) else {
+            return Ok((left()?, right()?));
+        };
+        let b = right();
+        let a = worker
+            .join()
+            .map_err(|_| anyhow::anyhow!("Git read interrupted"))??;
+        Ok((a, b?))
+    })
+}
+
 /// Shared by the read-only CLI, MCP, console and queued Git checks.
 pub(crate) fn inspection(root: &Path) -> Command {
     let mut cmd = Command::new("git");

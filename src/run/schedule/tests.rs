@@ -141,3 +141,48 @@ async fn independent_checks_overlap_without_taking_a_thread_from_the_next_build(
         .unwrap();
     assert_eq!(result["ok"], true);
 }
+
+#[tokio::test]
+async fn ready_step_launches_when_transient_live_pressure_clears() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    static CALLS: AtomicUsize = AtomicUsize::new(0);
+    CALLS.store(0, Ordering::SeqCst);
+    fn sample() -> Budget {
+        let mut budget = two_slots();
+        // Call 0: Scheduler::new initial healthy budget.
+        // Call 1: transient headroom dip when `gate` finishes and `second` becomes ready.
+        // Call 2+: live headroom recovered.
+        if CALLS.fetch_add(1, Ordering::SeqCst) == 1 {
+            budget.command_memory_mib = Some(16);
+        }
+        budget
+    }
+    let plan: Plan = serde_json::from_value(json!({"parallelism":2,"timeout_ms":2000,"steps":[
+        {"id":"first","argv":["first"],"memory_mib":64},
+        {"id":"gate","argv":["gate"],"memory_mib":16},
+        {"id":"second","argv":["second"],"after":["gate"],"memory_mib":64}
+    ]}))
+    .unwrap();
+    let scheduler = Scheduler::new(&plan, vec![vec![], vec![], vec![1]], sample).unwrap();
+    let second_started = tokio::sync::Notify::new();
+    let result = tokio::time::timeout(
+        Duration::from_secs(2),
+        scheduler.run(|i, _, _| {
+            let second_started = &second_started;
+            async move {
+                match i {
+                    0 => second_started.notified().await,
+                    1 => tokio::time::sleep(Duration::from_millis(110)).await,
+                    2 => second_started.notify_one(),
+                    _ => unreachable!(),
+                }
+                Ok(json!({"ok":true}))
+            }
+        }),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    assert_eq!(result["ok"], true);
+    assert_eq!(result["peak_parallelism"], 2);
+}

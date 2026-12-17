@@ -148,3 +148,131 @@ fn hidden_external_or_linked_dependees_do_not_become_read_capabilities() {
     assert_eq!(unsupported["supported"], false);
     assert_eq!(unsupported["partial"], true);
 }
+
+#[test]
+fn batch_impact_shares_only_the_requested_scope_and_preserves_each_guard() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut t = repo(
+        dir.path(),
+        &[
+            ("src/core.ts", "export const x = 1"),
+            ("src/api.ts", "import './core'"),
+            ("src/site.ts", "import './core'\nimport './api'"),
+            ("tests/api.ts", "import '../src/api'"),
+        ],
+    );
+    let digest = t
+        .call("file_context", &json!({"path":"src/api.ts"}))
+        .unwrap()["sha256"]
+        .clone();
+    let queries = [
+        json!({"path":"src/core.ts","limit":1}),
+        json!({"path":"src/api.ts","expected_sha256":digest}),
+        json!({"path":"src/site.ts","depth":1}),
+        json!({"path":"src/api.ts","directory":"src"}),
+        json!({"path":"src/api.ts","expected_sha256":"stale"}),
+        json!({"path":"src/core.ts","depth":8}),
+        json!({"path":"../outside.ts"}),
+        json!({"path":"src/site.ts","directory":"../bad"}),
+    ];
+    let calls: Vec<_> = queries
+        .iter()
+        .map(|q| json!({"tool":"change_impact","arguments":q}))
+        .collect();
+    let batch = json!({"calls":calls});
+    let results = t.call("batch", &batch).unwrap();
+    assert_eq!(results["scans_saved"], 2);
+    for (i, q) in queries.iter().enumerate() {
+        let row = &results["results"][i];
+        let single = t.call("change_impact", q);
+        if i < 4 {
+            assert_eq!(single.unwrap(), row["result"]);
+        } else {
+            assert_eq!(
+                single.unwrap_err().to_string(),
+                row["error"].as_str().unwrap()
+            );
+        }
+    }
+    fs::write(dir.path().join("src/api.ts"), "export const y = 2").unwrap();
+    let updated = t.call("batch", &batch).unwrap();
+    assert_eq!(updated["scans_saved"], 1);
+    assert!(updated["results"][1]["error"].is_string());
+    assert_eq!(
+        updated["results"][0]["result"]["importers"][0]["path"],
+        "src/site.ts"
+    );
+}
+
+#[test]
+fn ambiguous_extensions_follow_language_priority_even_across_large_prefix_groups() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut t = repo(
+        dir.path(),
+        &[
+            (
+                "src/consumer.ts",
+                "import './lib';\nimport './self';\nimport './components';\nimport './other';",
+            ),
+            ("src/lib.ts", ""),
+            ("src/lib.js", ""),
+            ("src/lib.tsx", ""),
+            ("src/self.ts", "import './self';"),
+            ("src/self.tsx", ""),
+            ("src/components/index.ts", ""),
+            ("src/components/index.js", ""),
+            ("src/other.tsx", ""),
+        ],
+    );
+    for n in 0..28 {
+        fs::write(dir.path().join(format!("src/lib-{n}.ts")), "").unwrap();
+    }
+    assert_eq!(
+        deps(&mut t, "src/consumer.ts"),
+        [
+            "src/lib.ts",
+            "src/self.ts",
+            "src/components/index.ts",
+            "src/other.tsx"
+        ]
+    );
+    assert_eq!(deps(&mut t, "src/self.ts"), ["src/self.tsx"]);
+}
+
+#[test]
+fn batch_uses_the_planners_graph_only_after_the_git_observation_and_only_at_root() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let mut t = repo(
+        root,
+        &[
+            ("src/core.ts", "export const entry = 1"),
+            ("tests/unit.test.ts", "import '../src/core'"),
+        ],
+    );
+    support::git(root, &["add", "."]);
+    support::git(root, &["commit", "-qm", "base"]);
+    let query = json!({"calls":[
+        {"tool":"change_impact","arguments":{"path":"src/core.ts"}},
+        {"tool":"verification_plan","arguments":{"limit":1}},
+        {"tool":"change_impact","arguments":{"path":"src/core.ts","directory":"src"}}
+    ]});
+    for changed in [false, true] {
+        if changed {
+            fs::write(root.join("src/core.ts"), "export const entry = 2").unwrap();
+        }
+        let result = t.call("batch", &query).unwrap();
+        assert_eq!(result["scans_saved"], u8::from(changed));
+        for (i, c) in query["calls"].as_array().unwrap().iter().enumerate() {
+            let item = t
+                .call(c["tool"].as_str().unwrap(), &c["arguments"])
+                .unwrap();
+            assert_eq!(result["results"][i]["result"], item);
+        }
+        assert_eq!(
+            result["results"][0]["result"]["importers"][0]["path"],
+            "tests/unit.test.ts"
+        );
+        assert_eq!(result["results"][2]["result"]["importers"], json!([]));
+    }
+}

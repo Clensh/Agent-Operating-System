@@ -29,9 +29,14 @@ pub struct Review {
 
 impl Git {
     pub fn review(&self, root: &Path, limit: usize) -> Result<Review> {
+        let (staged, unstaged) = super::git::pair(
+            super::git::lanes(),
+            || stats(root, &["--cached"], limit),
+            || stats(root, &[], limit),
+        )?;
         Ok(Review {
-            staged: stats(root, &["--cached"], limit)?,
-            unstaged: stats(root, &[], limit)?,
+            staged,
+            unstaged,
             includes_untracked: false,
         })
     }

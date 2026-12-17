@@ -12,22 +12,30 @@ use serde_json::{Value, json};
 use std::{process::Stdio, time::Duration};
 use tokio::{process::Command, time};
 
-fn describe(job: Job) -> Value {
-    let mut value = json!(job);
-    if let Some(check) = job.task.check() {
-        value["label"] = json!(check.label);
-    }
-    value
+#[derive(serde::Serialize)]
+pub(super) struct DescribedJob {
+    #[serde(flatten)]
+    job: Job,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    label: Option<&'static str>,
 }
 
-pub(super) async fn jobs(State(app): State<App>) -> Api {
-    let jobs = app.database(|s| s.recent()).await?;
-    Ok(Json(Value::Array(jobs.into_iter().map(describe).collect())))
+fn describe(job: Job) -> DescribedJob {
+    let label = job.task.check().map(|check| check.label);
+    DescribedJob { job, label }
 }
 
-pub(super) async fn details(State(app): State<App>, Path(id): Path<String>) -> Api {
+pub(super) async fn jobs(State(app): State<App>) -> Api<Json<Vec<DescribedJob>>> {
+    let jobs = app.read_database(|s| s.recent()).await?;
+    Ok(Json(jobs.into_iter().map(describe).collect()))
+}
+
+pub(super) async fn details(
+    State(app): State<App>,
+    Path(id): Path<String>,
+) -> Api<Json<DescribedJob>> {
     let job = app
-        .database(move |s| s.get(&id))
+        .read_database(move |s| s.get(&id))
         .await?
         .ok_or_else(Error::missing)?;
     Ok(Json(describe(job)))
@@ -42,7 +50,10 @@ pub(super) async fn live_log(State(app): State<App>, Path(id): Path<String>) -> 
     Ok(Json(tail.unwrap_or(Value::Null)))
 }
 
-pub(super) async fn submit(State(app): State<App>, Json(req): Json<Submit>) -> Api {
+pub(super) async fn submit(
+    State(app): State<App>,
+    Json(req): Json<Submit>,
+) -> Api<Json<DescribedJob>> {
     let _guard = app.actions.lock().await;
     if !app.paths.mode().ci {
         return Err(Error(Code::CONFLICT, "CI is disabled on this host."));
@@ -140,24 +151,26 @@ pub(super) async fn providers(State(app): State<App>) -> Api {
     // This is an explicit user action. Do not fork two large harnesses for
     // every live sample on a memory-constrained server.
     let _permit = app.pairing.try_acquire().map_err(|_| Error::busy())?;
-    let github = output("gh", &["auth", "status", "--hostname", "github.com"])
-        .await
-        .map(|r| r.status.success());
     if !app.paths.mode().agents {
+        let github = output("gh", &["auth", "status", "--hostname", "github.com"])
+            .await
+            .map(|r| r.status.success());
         return Ok(Json(
             json!({"codex": null, "claude": null, "github": github}),
         ));
     }
-    let codex =
-        output("codex", &["login", "status"])
-            .await
-            .and_then(|r| match r.status.code()? {
-                0 => Some(true),
-                1 => Some(false),
-                _ => None,
-            });
-    let claude = output("claude", &["auth", "status", "--json"])
-        .await
-        .and_then(|r| serde_json::from_slice::<Value>(&r.stdout).ok()?["loggedIn"].as_bool());
+    let (github, codex, claude) = tokio::join!(
+        output("gh", &["auth", "status", "--hostname", "github.com"]),
+        output("codex", &["login", "status"]),
+        output("claude", &["auth", "status", "--json"]),
+    );
+    let github = github.map(|r| r.status.success());
+    let codex = codex.and_then(|r| match r.status.code()? {
+        0 => Some(true),
+        1 => Some(false),
+        _ => None,
+    });
+    let claude =
+        claude.and_then(|r| serde_json::from_slice::<Value>(&r.stdout).ok()?["loggedIn"].as_bool());
     Ok(Json(json!({"codex":codex,"claude":claude,"github":github})))
 }

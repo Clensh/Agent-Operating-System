@@ -2,7 +2,7 @@
 //! checkout. A lead is never evidence. Queue requests still recheck the digest.
 use super::{
     Git, Index, context,
-    dependencies::Graph,
+    dependencies::Analysis,
     files,
     packages::{Catalog, marker},
 };
@@ -37,7 +37,11 @@ fn npm_script(index: &Index) -> bool {
 }
 
 impl Index {
-    pub(crate) fn verification_plan(&self, root: &Path, limit: usize) -> Result<Value> {
+    pub(crate) fn plan_with_graph(
+        &self,
+        root: &Path,
+        limit: usize,
+    ) -> Result<(Value, Option<Analysis<'_>>)> {
         ensure!(self.matches_root(root), "checkout changed");
         let mut paths = Vec::new();
         let mut removed = HashSet::new();
@@ -77,8 +81,9 @@ impl Index {
             }
         }
         let mut analysis = Value::Null;
+        let mut observed = None;
         if !paths.is_empty() {
-            let graph = Graph::load(self, ".")?;
+            let graph = &observed.insert(self.analysis(".")?).graph;
             broad |= graph.truncated || graph.skipped > 0;
             graph.walk(paths.iter().map(String::as_str), 3, |hit| {
                 if hit.test_candidate {
@@ -120,11 +125,12 @@ impl Index {
                 .iter()
                 .any(|c| c["related"] == true && c["blocked"].is_null());
         ensure!(self.matches_root(root), "checkout changed");
-        Ok(
+        Ok((
             json!({"current":current,"checks":checks,"test_candidates":hints,"removed":removed.len(),
             "omitted_tests":seen.len().saturating_sub(hints.len()),"packages":packages.iter().take(40).collect::<Vec<_>>(),
             "omitted_packages":packages.len().saturating_sub(40),"analysis":analysis,"review_full_suite":broad,
             "note":"No tests ran. Check root markers, nested packages and tool availability. Commands require a trusted project in the workstation queue. Match test evidence to the final checkout."}),
-        )
+            observed,
+        ))
     }
 }

@@ -159,6 +159,7 @@ fn main() -> Result<()> {
                 paths.database(),
                 rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
             )?;
+            db.busy_timeout(std::time::Duration::from_secs(2))?;
             db.execute_batch("PRAGMA query_only=ON;PRAGMA trusted_schema=OFF;")?;
             let jobs: i64 =
                 db.query_row("SELECT count(*) FROM jobs WHERE ended IS NULL", [], |row| {

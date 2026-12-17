@@ -1,9 +1,9 @@
 //! Concurrent reads, ordered consumption. Start with a short synchronous
 //! prefix so matches near the start never launch threads. After that each
 //! extra reader can have at most one bounded block in flight.
-use crate::{project::files, system::Budget};
+use crate::project::files;
 use anyhow::Result;
-use std::{fs::File, sync::mpsc::sync_channel, thread};
+use std::fs::File;
 
 const PREFIX: usize = 64;
 const BLOCK: usize = 32;
@@ -73,32 +73,22 @@ pub(super) fn walk(
     if rest.is_empty() {
         return Ok(());
     }
-    let lanes = Budget::local().read_parallelism;
-    thread::scope(|scope| {
-        let mut queues = vec![None];
-        for lane in 1..lanes {
-            let (send, recv) = sync_channel(0);
-            let worker = thread::Builder::new().spawn_scoped(scope, move || {
-                let mut buf = Vec::new();
-                for chunk in rest.chunks(BLOCK).skip(lane).step_by(lanes) {
-                    if send.send(Block::load(root, chunk, &mut buf)).is_err() {
-                        break;
-                    }
-                }
-            });
-            queues.push(worker.is_ok().then_some(recv));
-        }
-        for (number, chunk) in rest.chunks(BLOCK).enumerate() {
-            let block = queues[number % lanes].as_ref().and_then(|q| q.recv().ok());
+    let lanes = crate::project::prefetch::lanes(false);
+    crate::project::prefetch::chunks(
+        rest,
+        BLOCK,
+        lanes,
+        |chunk, buf| Block::load(root, chunk, buf),
+        |start, chunk, block| {
             for offset in 0..chunk.len() {
                 let data = block.as_ref().and_then(|b| b.get(offset));
-                if !consume(prefix + number * BLOCK + offset, data)? {
-                    return Ok(());
+                if !consume(prefix + start + offset, data)? {
+                    return Ok(false);
                 }
             }
-        }
-        Ok(())
-    })
+            Ok(true)
+        },
+    )
 }
 
 #[cfg(test)]

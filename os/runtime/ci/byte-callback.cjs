@@ -220,6 +220,14 @@ module.exports = function operation(fn) {
 // the cache that handles full-size inputs.
 module.exports.shortPlan = function shortPlan(fn, recent, earlier) {
     if (typeof fn !== 'function' || isProxy(fn)) return null
+    const cached = get(cache, fn)
+    if (cached !== undefined) {
+        if (!cached) return null
+        if (cached === recent || cached.spelling === recent.spelling) return recent
+        return earlier && (cached === earlier || cached.spelling === earlier.spelling)
+            ? earlier
+            : null
+    }
     const s = source(fn)
     if (s === recent.spelling) return recent
     return earlier && s === earlier.spelling ? earlier : null

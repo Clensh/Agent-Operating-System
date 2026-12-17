@@ -4,30 +4,73 @@ use crate::{
     tools::{self, Toolset},
 };
 use anyhow::{Result, ensure};
-use serde_json::{Value, json};
+use serde_json::{Value, json, value::RawValue};
 use std::io::{BufRead, Read, Write};
+use std::sync::OnceLock;
 
 pub const MAX_REQUEST: u64 = 128 * 1024;
 const CURRENT: &str = "2026-07-28";
 const LEGACY: [&str; 4] = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
 
-fn dispatch(tools: &mut Toolset, message: Value) -> Option<Value> {
+#[derive(serde::Serialize)]
+#[serde(untagged)]
+enum Reply {
+    Message(Value),
+    Catalog {
+        jsonrpc: &'static str,
+        id: Value,
+        result: &'static RawValue,
+    },
+}
+
+fn server() -> Value {
+    json!({"name":"agent-os","version":VERSION})
+}
+
+fn complete(result: &mut Value, cache: bool) {
+    result["resultType"] = json!("complete");
+    result["_meta"]["io.modelcontextprotocol/serverInfo"] = server();
+    // Discovery and lists are static for the lifetime of this process.
+    // Never invite a client to cache a working-tree response.
+    if cache {
+        result["ttlMs"] = json!(60_000);
+        result["cacheScope"] = json!("private");
+    }
+}
+
+fn catalog(modern: bool) -> &'static RawValue {
+    // Keep only encoded, request-independent bytes. Even repeated calls
+    // with an escaped string ID still go through normal frame serialization.
+    static CLASSIC: OnceLock<Box<RawValue>> = OnceLock::new();
+    static CURRENT: OnceLock<Box<RawValue>> = OnceLock::new();
+    let cache = if modern { &CURRENT } else { &CLASSIC };
+    cache.get_or_init(|| {
+        let mut result = json!({});
+        result["tools"] = Value::Array(tools::definitions());
+        if modern {
+            complete(&mut result, true);
+        }
+        serde_json::value::to_raw_value(&result).expect("serializable tool definitions")
+    })
+}
+
+fn dispatch(tools: &mut Toolset, message: Value) -> Option<Reply> {
     let id = message.get("id")?;
-    let error =
-        |code, msg: &str| json!({"jsonrpc":"2.0","id":id,"error":{"code":code,"message":msg}});
+    let error = |code, msg: &str| {
+        Reply::Message(json!({"jsonrpc":"2.0","id":id,"error":{"code":code,"message":msg}}))
+    };
     if message["jsonrpc"] != "2.0" {
         return Some(error(-32600, "Invalid request"));
     }
     let params = &message["params"];
-    let server = || json!({"name":"agent-os","version":VERSION});
     let caps = || json!({"tools":{}});
     let modern = params["_meta"]["io.modelcontextprotocol/protocolVersion"].as_str();
     if let Some(v) = modern
         && v != CURRENT
     {
-        return Some(
+        return Some(Reply::Message(
             json!({"jsonrpc":"2.0","id":id,"error":{"code":-32014,"message":"Unsupported protocol version","data":{"supported":[CURRENT,LEGACY[0]],"requested":v}}}),
-        );
+        ));
     }
     let method = message["method"].as_str()?;
     let mut result = match method {
@@ -44,9 +87,11 @@ fn dispatch(tools: &mut Toolset, message: Value) -> Option<Value> {
         "server/discover" => json!({"supportedVersions":[CURRENT],"capabilities":caps()}),
         "ping" => json!({}),
         "tools/list" => {
-            let mut list = json!({});
-            list["tools"] = Value::Array(tools::definitions());
-            list
+            return Some(Reply::Catalog {
+                jsonrpc: "2.0",
+                id: id.clone(),
+                result: catalog(modern.is_some()),
+            });
         }
         "tools/call" => {
             let Some(name) = params["name"].as_str() else {
@@ -69,18 +114,11 @@ fn dispatch(tools: &mut Toolset, message: Value) -> Option<Value> {
         _ => return Some(error(-32601, "Method not found")),
     };
     if modern.is_some() || method == "server/discover" {
-        result["resultType"] = json!("complete");
-        result["_meta"]["io.modelcontextprotocol/serverInfo"] = server();
-        // Both discovery and paginated lists must implement CacheableResult.
-        // Never invite a client to cache a working-tree query response.
-        if matches!(method, "server/discover" | "tools/list") {
-            result["ttlMs"] = json!(60_000);
-            result["cacheScope"] = json!("private");
-        }
+        complete(&mut result, method == "server/discover");
     }
     let mut reply = json!({"jsonrpc":"2.0","id":id});
     reply["result"] = result;
-    Some(reply)
+    Some(Reply::Message(reply))
 }
 
 pub fn serve(input: impl BufRead, output: impl Write, tools: &mut Toolset) -> Result<()> {
@@ -96,7 +134,10 @@ pub fn stdio(tools: &mut Toolset) -> Result<()> {
         io::{self, BufReader},
         os::fd::AsFd,
     };
-    let reader = BufReader::new(File::from(io::stdin().as_fd().try_clone_to_owned()?));
+    let reader = BufReader::with_capacity(
+        64 * 1024,
+        File::from(io::stdin().as_fd().try_clone_to_owned()?),
+    );
     transport(reader, io::stdout().lock(), tools, |input, tools| {
         while let Some(remaining) = tools.release_expired() {
             if !input.buffer().is_empty() {
@@ -137,9 +178,9 @@ fn transport<R: BufRead>(
         ensure!(size as u64 <= MAX_REQUEST, "request too large");
         let reply = match serde_json::from_slice(&buf) {
             Ok(m) => dispatch(tools, m),
-            Err(_) => Some(
+            Err(_) => Some(Reply::Message(
                 json!({"jsonrpc":"2.0","id":null,"error":{"code":-32700,"message":"Parse error"}}),
-            ),
+            )),
         };
         if let Some(msg) = reply {
             // Assemble the complete frame in the request's allocation. Avoid
@@ -182,11 +223,12 @@ mod tests {
 {broken}
 {"jsonrpc":"2.0","method":"ping"}
 {"jsonrpc":"2.0","id":9,"method":"tools/list"}
+{"jsonrpc":"2.0","id":"a\n\"b","method":"tools/list"}
 "#;
         let mut frames = Frames::default();
         serve(&input[..], &mut frames, &mut Toolset::default()).unwrap();
-        assert_eq!(frames.flushes, 3);
-        assert_eq!(frames.data.len(), 3);
+        assert_eq!(frames.flushes, 4);
+        assert_eq!(frames.data.len(), 4);
         let mut result = Vec::new();
         for frame in frames.data {
             assert_eq!(frame.last(), Some(&b'\n'));
@@ -196,6 +238,8 @@ mod tests {
         assert_eq!(result[0]["id"], "hello\n\"world");
         assert_eq!(result[1]["error"]["code"], -32700);
         assert_eq!(result[2]["id"], 9);
+        assert_eq!(result[3]["id"], "a\n\"b");
+        assert_eq!(result[2]["result"], result[3]["result"]);
         assert!(result[2]["result"]["tools"].as_array().unwrap().len() > 1);
     }
 }

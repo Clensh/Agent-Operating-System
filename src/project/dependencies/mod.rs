@@ -1,7 +1,8 @@
 //! Bounded lexical dependency hints. Resolve only literal references within
 //! this Git inventory. Do not start a build, a language server or a runtime.
 mod impact;
-pub(super) use impact::Graph;
+pub(super) use impact::Analysis;
+pub(crate) use impact::Impact;
 mod resolve;
 mod syntax;
 
@@ -41,10 +42,7 @@ struct Links<'a> {
 }
 
 fn extract<'a>(index: &'a Index, path: &'a str, body: &str, lang: Language) -> Links<'a> {
-    let resolver = Resolver {
-        index,
-        source: path,
-    };
+    let resolver = Resolver::new(index, path);
     let mut links = Links::default();
     let mut attempts = 0;
     for (n, line) in body.lines().enumerate() {

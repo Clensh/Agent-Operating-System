@@ -55,7 +55,7 @@ pub(super) fn finish<D: Destination>(
         scans_saved: shared,
     };
     let error = Page::<D>::error("Batch response budget reached. Request this item separately.");
-    let overhead = serde_json::to_vec(&reply)?.len() + order.len().saturating_sub(1);
+    let overhead = crate::tools::output::encoded_len(&reply)? + order.len().saturating_sub(1);
     // Reserve room for one response per caller. Tiny results can still fit
     // after a larger one is replaced by a budget error.
     let rows = order

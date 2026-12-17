@@ -9,7 +9,7 @@ use sha2::{Digest, Sha256};
 use std::{
     env,
     fs::{self, File, OpenOptions, TryLockError},
-    io::{self, Read},
+    io::{self, Seek, SeekFrom},
     os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt},
     path::{Path, PathBuf},
     time::{Duration, Instant, SystemTime},
@@ -163,9 +163,7 @@ impl Cache {
                     let _ = fs::remove_dir_all(path);
                 }
             } else if hex(name) {
-                let size = stored(&path).map_or(LIMIT, |(_, file)| {
-                    file.metadata().map_or(LIMIT, |m| m.len())
-                });
+                let size = stored_size(&path).unwrap_or(LIMIT);
                 items.push((modified, path, size));
             }
         }
@@ -185,15 +183,28 @@ impl Cache {
 fn hex(name: &str) -> bool {
     name.len() == 64 && name.bytes().all(|c| c.is_ascii_hexdigit())
 }
-fn stored(path: &Path) -> Result<(String, File)> {
-    let dir = files::directory(path)?;
+fn artifact_entry(path: &Path) -> Result<fs::DirEntry> {
     let mut list = path.read_dir()?;
     let item = list.next().context("missing artifact")??;
-    let name = item.file_name().to_string_lossy().into_owned();
     ensure!(
-        list.next().is_none() && hex(&name),
+        list.next().is_none() && item.file_name().to_str().is_some_and(hex),
         "invalid artifact directory"
     );
+    Ok(item)
+}
+
+fn stored_size(path: &Path) -> Result<u64> {
+    let meta = artifact_entry(path)?.metadata()?;
+    ensure!(meta.is_file(), "invalid artifact file");
+    Ok(meta.len())
+}
+
+fn stored(path: &Path) -> Result<(String, File)> {
+    let dir = files::directory(path)?;
+    let name = artifact_entry(path)?
+        .file_name()
+        .to_string_lossy()
+        .into_owned();
     let file = files::open_relative(&dir, &name, false)?;
     Ok((name, file))
 }
@@ -216,28 +227,38 @@ pub(super) struct Artifact {
 }
 
 impl Artifact {
-    pub fn copy(mut from: File, to: &Path) -> Result<Self> {
+    pub fn copy(from: File, to: &Path) -> Result<Self> {
         let meta = from.metadata()?;
         ensure!(
             meta.is_file() && meta.nlink() == 1 && (1..=LIMIT).contains(&meta.len()),
             "artifact must be one regular file of 1 byte to 64 MiB"
         );
         let executable = meta.mode() & 0o111 != 0;
-        let mut dest = File::create_new(to)?;
+        let mut dest = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(to)?;
         let cloned = reflink(&from, &dest);
-        if !cloned {
-            io::copy(&mut (&mut from).take(LIMIT + 1), &mut dest)?;
+        let mut digest = Sha256::new();
+        digest.update([executable as u8]);
+        let bytes = meta.len();
+        if cloned {
+            dest.seek(SeekFrom::Start(0))?;
+            super::digest::hash_exact(&dest, io::sink(), bytes, &mut digest)?;
+        } else {
+            super::digest::hash_exact(&from, &dest, bytes, &mut digest)?;
         }
-        let bytes = dest.metadata()?.len();
-        ensure!(bytes == meta.len(), "artifact changed while copying");
+        ensure!(
+            dest.metadata()?.len() == bytes,
+            "artifact changed while copying"
+        );
         dest.set_permissions(fs::Permissions::from_mode(if executable {
             0o700
         } else {
             0o600
         }))?;
-        let mut digest = Sha256::new();
-        digest.update([executable as u8]);
-        io::copy(&mut File::open(to)?, &mut digest)?;
         Ok(Self {
             bytes,
             hash: format!("{:x}", digest.finalize()),

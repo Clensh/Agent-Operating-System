@@ -22,14 +22,23 @@ export async function overviewList() {
       <span class="datum"><b>${esc(name)}</b><small id="branch-${i}">Reading Git status…</small></span>
       ${icon('arrow')}
     </button>`).join('') || empty;
-  for (const [i,name] of projects.entries()) {
-    if (!box.isConnected) return;
-    const label = $('#branch-'+i,box);
-    try {
-      const git = await tool(name,'git_state');
-      label.innerHTML = `${icon('branch')}${esc(branch(git))} <span>·</span> ${changeCount(git) ? 'Local changes' : 'Clean'}`;
-    } catch { label.textContent = 'Git status unavailable'; }
+  // Match the server's two workspace permits. A slot can take the next
+  // project as soon as its current Git call finishes.
+  const queue = projects.entries();
+  async function loadBranches() {
+    for (const [i,name] of queue) {
+      if (!box.isConnected) return;
+      const label = $('#branch-'+i,box);
+      try {
+        const git = await tool(name,'git_state');
+        if (!label.isConnected) return;
+        label.innerHTML = `${icon('branch')}${esc(branch(git))} <span>·</span> ${changeCount(git) ? 'Local changes' : 'Clean'}`;
+      } catch {
+        if (label.isConnected) label.textContent = 'Git status unavailable';
+      }
+    }
   }
+  await Promise.all([loadBranches(),loadBranches()]);
 }
 
 function list(entries) {

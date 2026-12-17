@@ -3,6 +3,31 @@ use crate::project::{Git, Index, Search, VersionControl};
 use anyhow::{Context, Result, bail};
 use serde_json::Value;
 use std::path::Path;
+fn optional_str<'a>(args: &'a Value, key: &str) -> Result<Option<&'a str>> {
+    args.get(key)
+        .filter(|v| !v.is_null())
+        .map(|s| s.as_str().context("expected a string"))
+        .transpose()
+}
+
+pub(super) fn page_size(args: &Value, default: u64) -> usize {
+    args["limit"].as_u64().unwrap_or(default).clamp(1, 80) as usize
+}
+
+pub(super) fn impact<'a>(
+    index: &Index,
+    args: &'a Value,
+) -> Result<(&'a str, crate::project::Impact<'a>)> {
+    let path = args["path"].as_str().context("path is required")?;
+    let directory = optional_str(args, "directory")?.unwrap_or(".");
+    let depth = args["depth"].as_u64().unwrap_or(2).try_into()?;
+    let expected = optional_str(args, "expected_sha256")?;
+    Ok((
+        directory,
+        index.prepare_impact(path, depth, page_size(args, 25), expected)?,
+    ))
+}
+
 pub(super) fn lines<'a>(
     tool: &str,
     args: &'a Value,
@@ -13,19 +38,14 @@ pub(super) fn lines<'a>(
         "find_references" => Search::Identifier,
         _ => bail!("not a text query"),
     };
-    let optional = |key: &str| {
-        args.get(key)
-            .filter(|v| !v.is_null())
-            .map(|s| s.as_str().context("expected a string"))
-            .transpose()
-    };
+    let optional = |key: &str| optional_str(args, key);
     Ok((
         optional("directory")?.unwrap_or("."),
         crate::project::LineQuery {
             kind,
             text: args["query"].as_str().context("query is required")?,
             cursor: optional("cursor")?,
-            limit: args["limit"].as_u64().unwrap_or(25).clamp(1, 80) as usize,
+            limit: page_size(args, 25),
         },
     ))
 }
@@ -38,15 +58,10 @@ pub(super) fn query<'a, R: Output>(
     snapshot: impl FnOnce() -> Result<&'a Index>,
 ) -> Result<R> {
     let default = if name == "trace_symbols" { 12 } else { 25 };
-    let limit = args["limit"].as_u64().unwrap_or(default).clamp(1, 80) as usize;
+    let limit = page_size(args, default);
     let query = || args["query"].as_str().context("query is required");
 
-    let optional = |key: &str| {
-        args.get(key)
-            .filter(|v| !v.is_null())
-            .map(|value| value.as_str().context("expected a string"))
-            .transpose()
-    };
+    let optional = |key: &str| optional_str(args, key);
     R::ready(match name {
         "ci_plan" => {
             let base = optional("base")?;
@@ -77,7 +92,7 @@ pub(super) fn query<'a, R: Output>(
             snapshot()?.storage(optional("directory")?.unwrap_or("."), optional("area")?)?
         }
         "project_map" => return R::encode(snapshot()?.summary()),
-        "verification_plan" => snapshot()?.verification_plan(root, limit)?,
+        "verification_plan" => snapshot()?.plan_with_graph(root, limit)?.0,
         "project_packages" => snapshot()?.packages(
             optional("directory")?.unwrap_or("."),
             args["offset"].as_u64().unwrap_or(0).try_into()?,
@@ -119,13 +134,11 @@ pub(super) fn query<'a, R: Output>(
             optional("expected_sha256")?,
             limit,
         )?,
-        "change_impact" => snapshot()?.impact(
-            args["path"].as_str().context("path is required")?,
-            optional("directory")?.unwrap_or("."),
-            args["depth"].as_u64().unwrap_or(2).try_into()?,
-            limit,
-            optional("expected_sha256")?,
-        )?,
+        "change_impact" => {
+            let index = snapshot()?;
+            let (directory, target) = impact(index, args)?;
+            index.analysis(directory)?.report(target)?
+        }
         "file_context" => {
             return R::encode(
                 snapshot()?.context(args["path"].as_str().context("path is required")?)?,

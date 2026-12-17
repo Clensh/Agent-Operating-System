@@ -175,6 +175,23 @@ fn branch_review_uses_common_ancestor_and_reports_overlap_without_disclosing_fil
         .unwrap();
     assert_eq!(by_name, report);
     assert_eq!(by_id, report);
+    // An annotated release tag can point to an annotated candidate.
+    // Peel both levels using the pinned tag object and reject non-commits.
+    git(
+        p,
+        &["tag", "-a", "candidate", "-m", "rc", "refs/heads/main"],
+    );
+    git(p, &["tag", "-a", "release", "-m", "final", "candidate"]);
+    git(p, &["tag", "tree-only", "HEAD^{tree}"]);
+    for base in ["candidate", "release", "refs/tags/release"] {
+        let by_tag = tools.call("git_compare", &json!({"base":base})).unwrap();
+        assert_eq!(by_tag, report, "{base}");
+    }
+    assert!(
+        tools
+            .call("git_compare", &json!({"base":"tree-only"}))
+            .is_err()
+    );
 }
 
 #[test]

@@ -191,6 +191,13 @@ impl<'a> Scheduler<'a> {
             }
             observe(&out, running.len());
             let watch = waiting.watch(&pool, &started);
+            let retry = watch.is_none()
+                && Instant::now() < deadline
+                && order.iter().any(|&i| {
+                    !started[i]
+                        && deps[i].iter().all(|&p| out[p]["ok"] == true)
+                        && pool.held_by_live_pressure(&plan.steps[i])
+                });
             // A suite can report extra slots during a poll without a
             // timer, channel or wakeup. Drain those reports even when
             // another command finishes in the same poll.
@@ -206,7 +213,14 @@ impl<'a> Scheduler<'a> {
                     next
                 }
             });
-            let (finished, measured) = idle::wait(next, watch).await;
+            let (finished, measured) = if retry {
+                match tokio::time::timeout(Duration::from_millis(125), next).await {
+                    Ok(done) => (done, None),
+                    Err(_) => (None, None),
+                }
+            } else {
+                idle::wait(next, watch).await
+            };
             grant = measured;
             if let Some((index, page)) = finished {
                 pool.active.retain(|&i| i != index);

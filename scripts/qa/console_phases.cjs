@@ -109,3 +109,46 @@ test('job rows preserve failed steps, worker range and focus during live updates
   assert.equal(await toggle.evaluate(el => el === document.activeElement), true);
   assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
 });
+
+test('overview overlaps two Git reads and keeps out-of-order results with their projects', async t => {
+  const page = await pageFor(t);
+  await page.route('**/api/projects', route => route.fulfill({ json: ['a','b','c','d','e'] }));
+  await page.evaluate(async () => {
+    const { overviewList } = await import('/projects.js');
+    document.body.innerHTML = '<section id="project-list"></section>';
+    const original = window.fetch;
+    const pending = new Map();
+    window.reads = [];
+    window.finish = name => {
+      pending.get(name)();
+      pending.delete(name);
+    };
+    window.fetch = async (url, options) => {
+      if (url !== '/api/tool') return original(url, options);
+      const { project, tool } = JSON.parse(options.body);
+      if (tool !== 'git_state') throw new Error(tool);
+      window.reads.push(project);
+      await new Promise(resolve => pending.set(project, resolve));
+      if (project === 'b') return Response.json({}, { status: 503 });
+      return Response.json({ branch:'dev-'+project, staged:0, modified:0,
+        untracked:Number(project === 'c'), conflicts:0 });
+    };
+    window.rendered = overviewList();
+  });
+  const calls = async count => {
+    await page.waitForFunction(n => window.reads.length >= n, count);
+    return page.evaluate(() => window.reads);
+  };
+  assert.deepEqual(await calls(2), ['a','b']);
+  await page.evaluate(() => window.finish('b'));
+  assert.deepEqual(await calls(3), ['a','b','c']);
+  await page.evaluate(() => window.finish('c'));
+  assert.deepEqual(await calls(4), ['a','b','c','d']);
+  await page.evaluate(async () => {
+    window.finish('d');
+    window.finish('a');
+    await window.rendered;
+  });
+  const labels = await page.locator('#project-list small').allInnerTexts();
+  assert.deepEqual(labels, ['dev-a · Clean','Git status unavailable','dev-c · Local changes','dev-d · Clean']);
+});

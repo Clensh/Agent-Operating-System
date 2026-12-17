@@ -1,6 +1,6 @@
 //! Bound duplicate attribute checks before allocating a DOM. XML validity
 //! stays with roxmltree. Equals signs inside a log or a parameter are data.
-use memchr::{memchr, memchr_iter, memchr3_iter, memmem};
+use memchr::{memchr, memchr_iter, memchr3, memchr3_iter, memmem};
 
 const PER_TAG: usize = 1024;
 const TOTAL: usize = 300_000;
@@ -9,13 +9,23 @@ const NAMESPACES: usize = 1024;
 pub(super) fn allowed(mut data: &[u8]) -> bool {
     // Every attribute requires '=' and at least four bytes. Most reports
     // are provably within both limits without looking inside any tag.
+    // Long text nodes (such as >4 KiB <system-out> logs) still stay on the
+    // fast path whenever the opening tag closes without quotes inside the cap.
     let mut previous = 0;
     if memchr_iter(b'=', data).count() <= TOTAL
         && memmem::find_iter(data, b"xmlns").nth(NAMESPACES).is_none()
         && memchr_iter(b'<', data).chain([data.len()]).all(|end| {
-            let width = end - previous;
+            let start = previous;
             previous = end;
-            width <= 4 * PER_TAG
+            let width = end - start;
+            if width <= 4 * PER_TAG {
+                return true;
+            }
+            if data.get(start) != Some(&b'<') {
+                return true;
+            }
+            let prefix = &data[start + 1..end.min(start + 1 + 4 * PER_TAG)];
+            matches!(memchr3(b'\'', b'"', b'>', prefix), Some(i) if prefix[i] == b'>')
         })
     {
         return true;

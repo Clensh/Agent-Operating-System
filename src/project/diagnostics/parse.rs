@@ -81,10 +81,19 @@ pub(super) fn parse(text: &str) -> Option<Location<'_>> {
 }
 
 pub(super) fn severity(text: &str) -> Option<&'static str> {
-    let s = text.to_ascii_lowercase();
-    for severity in ["error", "warning", "note", "help"] {
+    let s = if text.bytes().any(|b| b.is_ascii_uppercase()) {
+        std::borrow::Cow::Owned(text.to_ascii_lowercase())
+    } else {
+        std::borrow::Cow::Borrowed(text)
+    };
+    for (severity, colon, space) in [
+        ("error", ": error:", ": error "),
+        ("warning", ": warning:", ": warning "),
+        ("note", ": note:", ": note "),
+        ("help", ": help:", ": help "),
+    ] {
         let first = s.starts_with(severity) && s[severity.len()..].starts_with([':', '[', ' ']);
-        if first || s.contains(&format!(": {severity}:")) || s.contains(&format!(": {severity} ")) {
+        if first || s.contains(colon) || s.contains(space) {
             return Some(severity);
         }
     }

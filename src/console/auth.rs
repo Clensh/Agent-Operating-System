@@ -20,17 +20,18 @@ const SESSION: u64 = 86400;
 const CSP: &str = "default-src 'self'; connect-src 'self' ws://127.0.0.1:4710; script-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'";
 
 pub struct Auth {
-    key: Vec<u8>,
+    mac: Hmac<Sha256>,
 }
 
 impl Auth {
     pub fn new(key: Vec<u8>) -> anyhow::Result<Self> {
         anyhow::ensure!(key.len() >= 32, "console credential too short");
-        Ok(Self { key })
+        let mac = Hmac::<Sha256>::new_from_slice(&key).expect("HMAC accepts any key size");
+        Ok(Self { mac })
     }
 
     fn mac(&self, message: &str) -> Hmac<Sha256> {
-        let mut h = Hmac::<Sha256>::new_from_slice(&self.key).expect("HMAC accepts any key size");
+        let mut h = self.mac.clone();
         h.update(message.as_bytes());
         h
     }
@@ -121,9 +122,9 @@ pub async fn perimeter(req: Request, next: Next) -> Response {
     {
         return Code::FORBIDDEN.into_response();
     }
-    let mut res = next.run(req).await;
+    let (mut res, cache_control) = super::assets::serve(req, next).await;
     for (name, value) in [
-        ("cache-control", "no-store"),
+        ("cache-control", cache_control),
         ("content-security-policy", CSP),
         ("x-frame-options", "DENY"),
         ("x-content-type-options", "nosniff"),

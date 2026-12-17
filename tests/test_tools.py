@@ -56,7 +56,7 @@ class WorkspaceTools(unittest.TestCase):
                     trees[name] = {
                         "version": "1.0.0",
                         "tree_sha256": sdk_bundle.extract(name, pins[name], Path(work), seeds),
-                        "staging_bytes": 4096,
+                        "staging_bytes": 4096 * (len(trees) + 1),
                     }
             file.write_text(json.dumps(pins))
         (seeds / "runtime/trees.json").write_text(json.dumps(trees))
@@ -121,6 +121,7 @@ class WorkspaceTools(unittest.TestCase):
 
     def test_corrupt_or_missing_prepared_files_block_an_offline_switch(self):
         programs = providers.prepare(self.manifest, self.root, self.cache)
+        self.assertEqual(list(programs), list(providers.tools_for(self.manifest)))
         entry = programs["t3"]
         previous = entry.read_bytes()
         entry.write_bytes(b"xx" * len(previous))

@@ -55,10 +55,13 @@ unsafe fn read<T>(mut mib: [libc::c_int; 2], out: &mut T) -> bool {
 }
 
 fn physical() -> Option<u64> {
-    let mut bytes = 0u64;
-    // SAFETY: HW_MEMSIZE returns a uint64_t.
-    let ok = unsafe { read([libc::CTL_HW, libc::HW_MEMSIZE], &mut bytes) };
-    (ok && bytes > 0).then_some(bytes)
+    static BYTES: std::sync::OnceLock<Option<u64>> = std::sync::OnceLock::new();
+    *BYTES.get_or_init(|| {
+        let mut bytes = 0u64;
+        // SAFETY: HW_MEMSIZE returns a uint64_t.
+        let ok = unsafe { read([libc::CTL_HW, libc::HW_MEMSIZE], &mut bytes) };
+        (ok && bytes > 0).then_some(bytes)
+    })
 }
 
 fn pages() -> Option<libc::vm_statistics64> {
@@ -93,7 +96,9 @@ pub(super) fn memory() -> Memory {
             vm.inactive_count,
             vm.external_page_count,
         );
-        let bytes = pages.checked_mul(rustix::param::page_size() as u64)?;
+        static PAGE_SIZE: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
+        let page_size = *PAGE_SIZE.get_or_init(|| rustix::param::page_size() as u64);
+        let bytes = pages.checked_mul(page_size)?;
         Some(bytes.min(total.unwrap_or(u64::MAX)))
     });
     Memory { total, available }

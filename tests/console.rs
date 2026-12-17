@@ -365,3 +365,60 @@ async fn authenticated_status_wakes_an_idle_feed_and_events_reuse_the_fresh_samp
     let (_, history) = call(&app, "GET", "/api/history", key, origin, json!({})).await;
     assert!(!history.as_array().unwrap().is_empty());
 }
+
+#[tokio::test]
+async fn static_assets_revalidate_with_etag_while_api_stays_no_store() {
+    let temp = tempfile::tempdir().unwrap();
+    std::fs::write(temp.path().join("app.js"), b"export const ok = true;\n").unwrap();
+    let (app, _) = fixture(temp.path());
+    let get = |uri: &str, etag: Option<&str>| {
+        let mut builder = Request::builder()
+            .method("GET")
+            .uri(uri)
+            .header("Host", "127.0.0.1:4710");
+        if let Some(tag) = etag {
+            builder = builder.header("If-None-Match", tag);
+        }
+        app.clone().oneshot(builder.body(Body::empty()).unwrap())
+    };
+    let first = get("/app.js", None).await.unwrap();
+    assert_eq!(first.status(), StatusCode::OK);
+    assert_eq!(first.headers()["cache-control"], "private, no-cache");
+    let tag = first.headers()["etag"].to_str().unwrap().to_owned();
+    let cached = get("/app.js", Some(&tag)).await.unwrap();
+    assert_eq!(cached.status(), StatusCode::NOT_MODIFIED);
+    assert_eq!(cached.headers()["cache-control"], "private, no-cache");
+    assert_eq!(cached.headers()["etag"], tag);
+    // A replacement may have the same size, release and last-modified second.
+    std::fs::write(temp.path().join("app.js"), b"export const ok = null;\n").unwrap();
+    let changed = get("/app.js", Some(&tag)).await.unwrap();
+    assert_eq!(changed.status(), StatusCode::OK);
+    let next = changed.headers()["etag"].to_str().unwrap().to_owned();
+    assert_ne!(tag, next);
+    assert_eq!(
+        &axum::body::to_bytes(changed.into_body(), 512)
+            .await
+            .unwrap()[..],
+        b"export const ok = null;\n"
+    );
+    let tags = format!("{tag}, W/{next}");
+    assert_eq!(
+        get("/app.js", Some(&tags)).await.unwrap().status(),
+        StatusCode::NOT_MODIFIED
+    );
+    std::fs::write(temp.path().join("desktop.html"), b"<!doctype html>").unwrap();
+    let page = get("/desktop.html", Some(&tag)).await.unwrap();
+    assert_eq!(page.status(), StatusCode::OK);
+    assert_eq!(page.headers()["cache-control"], "no-store");
+    assert!(!page.headers().contains_key("etag"));
+    let api = get("/api/jobs/case.js", Some(&tag)).await.unwrap();
+    assert_eq!(api.status(), StatusCode::UNAUTHORIZED);
+    assert_eq!(api.headers()["cache-control"], "no-store");
+    assert!(!api.headers().contains_key("etag"));
+    let missing = get("/missing.js", Some(&tag)).await.unwrap();
+    assert_eq!(missing.status(), StatusCode::NOT_FOUND);
+    assert_eq!(missing.headers()["cache-control"], "no-store");
+    let health = get("/health", Some(&tag)).await.unwrap();
+    assert_eq!(health.status(), StatusCode::OK);
+    assert_eq!(health.headers()["cache-control"], "no-store");
+}
