@@ -2,6 +2,8 @@
 
 Use this when an API, exporter or code generator already produces UTF-8 bytes and your contract allows different field order and whitespace. The checker validates the reference once, then compares every result against it. It can skip a whole subtree once it has verified **every byte** in that subtree. Hashes narrow the search for a field. Each name still needs an exact match.
 
+Large exports with different formatting can use a bounded vector comparison. The [12-language results](benchmarks/0.9.30.md) show how the gain changes for identical bytes, reordered fields and altered values. Use the same assertion API on all CPUs.
+
 In the [eight-language measurements](benchmarks/0.9.5.md), checking a package in process took 10.46 µs at the median. A pipe took 50.91 µs. Byte-identical documents favored a direct comparison. Time your project with both a passing response and a deliberately changed field before adopting a new check.
 
 | Starting point | Check |
