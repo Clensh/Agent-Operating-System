@@ -1,6 +1,22 @@
 //! Thread hints are per command. A single test program may use a compiler,
 //! an interpreter and one or more independent numeric backends.
+use std::borrow::Cow;
 use tokio::process::Command;
+
+const SMALL: [&str; 65] = [
+    "0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15", "16",
+    "17", "18", "19", "20", "21", "22", "23", "24", "25", "26", "27", "28", "29", "30", "31", "32",
+    "33", "34", "35", "36", "37", "38", "39", "40", "41", "42", "43", "44", "45", "46", "47", "48",
+    "49", "50", "51", "52", "53", "54", "55", "56", "57", "58", "59", "60", "61", "62", "63", "64",
+];
+
+fn digits(n: usize) -> Cow<'static, str> {
+    if let Some(&s) = SMALL.get(n) {
+        Cow::Borrowed(s)
+    } else {
+        Cow::Owned(n.to_string())
+    }
+}
 
 pub(super) fn configure(cmd: &mut Command, slots: usize) {
     // Even an empty or non-UTF-8 inherited value is an explicit setting.
@@ -25,23 +41,28 @@ fn apply(cmd: &mut Command, slots: usize, read: impl Fn(&str) -> Option<String>)
         "DOTNET_PROCESSOR_COUNT",
         "POLARS_MAX_THREADS",
     ] {
-        cmd.env(name, capped(name, slots).to_string());
+        cmd.env(name, digits(capped(name, slots)).as_ref());
     }
 
     // npm 11 warns about unknown npm_config_* options. Its bundled
     // node-gyp reads the package setting first. Keep an inherited legacy
     // setting bounded for older installations, without introducing one.
     let key = "npm_package_config_node_gyp_jobs";
-    let jobs = capped(key, capped("npm_config_jobs", capped("JOBS", slots)));
-    cmd.env(key, jobs.to_string());
-    if count("npm_config_jobs").is_some() {
-        cmd.env("npm_config_jobs", jobs.to_string());
+    let npm_config = count("npm_config_jobs");
+    let jobs = capped(
+        key,
+        npm_config.map_or(capped("JOBS", slots), |v| v.min(capped("JOBS", slots))),
+    );
+    let jobs_text = digits(jobs);
+    cmd.env(key, jobs_text.as_ref());
+    if npm_config.is_some() {
+        cmd.env("npm_config_jobs", jobs_text.as_ref());
     }
 
     // Some builds use OpenMP and others use a private thread pool. An
     // inherited library setting can take precedence over OMP_NUM_THREADS.
     let omp = capped("OMP_NUM_THREADS", slots);
-    cmd.env("OMP_NUM_THREADS", omp.to_string());
+    cmd.env("OMP_NUM_THREADS", digits(omp).as_ref());
     for (name, aliases) in [
         (
             "OPENBLAS_NUM_THREADS",
@@ -50,13 +71,19 @@ fn apply(cmd: &mut Command, slots: usize, read: impl Fn(&str) -> Option<String>)
         ("BLIS_NUM_THREADS", &["BLIS_NT"][..]),
         ("MKL_NUM_THREADS", &[][..]),
     ] {
-        let n = aliases
-            .iter()
-            .fold(capped(name, omp), |n, &key| capped(key, n));
-        cmd.env(name, n.to_string());
-        for key in aliases {
-            if count(key).is_some() {
-                cmd.env(key, n.to_string());
+        let mut n = capped(name, omp);
+        let mut set_aliases = [false; 2];
+        for (slot, &key) in aliases.iter().enumerate() {
+            if let Some(v) = count(key) {
+                n = n.min(v);
+                set_aliases[slot] = true;
+            }
+        }
+        let text = digits(n);
+        cmd.env(name, text.as_ref());
+        for (slot, &key) in aliases.iter().enumerate() {
+            if set_aliases[slot] {
+                cmd.env(key, text.as_ref());
             }
         }
     }
@@ -83,7 +110,7 @@ fn apply(cmd: &mut Command, slots: usize, read: impl Fn(&str) -> Option<String>)
     let limit = count("NUMEXPR_MAX_THREADS").unwrap_or(64);
     cmd.env(
         "NUMEXPR_NUM_THREADS",
-        capped("NUMEXPR_NUM_THREADS", omp.min(limit)).to_string(),
+        digits(capped("NUMEXPR_NUM_THREADS", omp.min(limit))).as_ref(),
     );
 }
 

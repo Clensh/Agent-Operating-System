@@ -213,6 +213,40 @@ impl<'a> Pool<'a> {
         self.fits_with(next, false, None)
     }
 
+    // True when a step would fit the initial envelope alongside active steps
+    // and is only held back by a transient live capacity or pressure dip.
+    pub fn held_by_live_pressure(&self, next: &Step) -> bool {
+        if self.active.len() >= self.limit {
+            return false;
+        }
+        let available = self.initial.cpu_millicores;
+        let mut automatic = next.automatic_cpu();
+        let mut cpu = next.cpu(available);
+        let mut total = Reservation::for_step(
+            next,
+            if self.active.is_empty() {
+                0
+            } else {
+                DEFAULT_MIB
+            },
+        );
+        for &idx in &self.active {
+            let step = &self.plan.steps[idx];
+            if next.exclusive.is_some() && next.exclusive == step.exclusive {
+                return false;
+            }
+            automatic &= step.automatic_cpu();
+            cpu += self.active_cpu(idx, available);
+            total.add(self.cost(idx));
+        }
+        let initial_cap = if automatic && self.initial.shares_after(self.initial) {
+            available.next_multiple_of(1000)
+        } else {
+            available
+        };
+        cpu <= initial_cap && total.commands <= self.command_limit() && total.fits(self.initial)
+    }
+
     // Look ahead one eligible waiter without mutating reservations.
     // The full check runs again against live capacity before any launch.
     pub fn room_after(&self, first: usize, next: usize) -> bool {

@@ -1,8 +1,36 @@
 //! Reuse the wakeups from Tokio's existing wait. A second descriptor and
 //! timer per command would cost more than measuring many short groups.
 use super::Cost;
-use std::{future::poll_fn, io, mem::MaybeUninit, process::ExitStatus, task::Poll};
+use std::{
+    future::poll_fn,
+    io,
+    mem::MaybeUninit,
+    process::ExitStatus,
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
+    task::{Context, Poll, Wake, Waker},
+};
 use tokio::process::Child;
+
+struct ChildWake {
+    woken: AtomicBool,
+    inner: Mutex<Waker>,
+}
+
+impl Wake for ChildWake {
+    fn wake(self: Arc<Self>) {
+        self.wake_by_ref();
+    }
+
+    fn wake_by_ref(self: &Arc<Self>) {
+        self.woken.store(true, Ordering::Release);
+        if let Ok(inner) = self.inner.lock() {
+            inner.wake_by_ref();
+        }
+    }
+}
 
 pub(super) async fn measured_wait(
     child: &mut Child,
@@ -10,8 +38,24 @@ pub(super) async fn measured_wait(
     let pid = child.id()?;
     let mut wait = std::pin::pin!(child.wait());
     let mut cost = None;
+    let mut gate: Option<(Arc<ChildWake>, Waker)> = None;
     poll_fn(|cx| {
-        if cost.is_none() {
+        let (child_wake, waker) = gate.get_or_insert_with(|| {
+            let state = Arc::new(ChildWake {
+                woken: AtomicBool::new(true),
+                inner: Mutex::new(cx.waker().clone()),
+            });
+            let waker = Waker::from(state.clone());
+            (state, waker)
+        });
+        if let Ok(mut inner) = child_wake.inner.lock()
+            && !inner.will_wake(cx.waker())
+        {
+            *inner = cx.waker().clone();
+        }
+        // Only probe waitid on the first poll or after Tokio's SIGCHLD driver
+        // wakes the child future. Pipe-read wakeups in select! skip the syscall.
+        if cost.is_none() && child_wake.woken.swap(false, Ordering::AcqRel) {
             let Ok(observation) = peek(pid) else {
                 // Leave the child to the same ordinary wait as other ABIs.
                 return Poll::Ready(None);
@@ -20,8 +64,9 @@ pub(super) async fn measured_wait(
         }
         // Only this future can reap our child. If it exits between the
         // observation and this poll, its status wins and CPU may be absent.
+        let mut child_cx = Context::from_waker(waker);
         wait.as_mut()
-            .poll(cx)
+            .poll(&mut child_cx)
             .map(|result| Some(result.map(|status| (status, cost))))
     })
     .await
