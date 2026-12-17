@@ -4,33 +4,10 @@
 import os
 import subprocess
 import sys
+from pathlib import Path
 
-
-def download(work: str) -> str:
-    import platform
-    from pathlib import Path
-
-    root = Path(__file__).resolve().parents[1]
-    if sys.version_info < (3, 12):
-        raise SystemExit(
-            "Install Python 3.12+ for automatic download or pass the binary input"
-        )
-    import tomllib
-
-    sys.path[:0] = [str(root / "os/update"), str(root / "scripts")]
-    import cli_assets
-
-    arch = platform.machine()
-    if platform.system() != "Linux" or arch not in cli_assets.MACHINES:
-        raise SystemExit("Pass an aos executable using the binary input for this runner")
-    version = tomllib.loads((root / "Cargo.toml").read_text())["package"]["version"]
-    return cli_assets.download(
-        Path(work),
-        root / "os/trust/release-signers",
-        version,
-        os.environ.get("AOS_ACTION_REF", ""),
-        arch,
-    )
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from runner_setup import download, setup_action
 
 
 def run(binary: str) -> int:
@@ -48,6 +25,14 @@ def run(binary: str) -> int:
 
 def main() -> int:
     binary = os.environ.get("AOS_ACTION_BINARY")
+    mode = os.environ.get("AOS_ACTION_SETUP", "false")
+    if mode == "true":
+        if binary or os.environ.get("AOS_ACTION_BASE"):
+            raise SystemExit("setup-only cannot be combined with binary or base")
+        setup_action()
+        return 0
+    if mode != "false":
+        raise SystemExit("setup-only must be true or false")
     if not binary:
         import shutil
 
@@ -58,7 +43,7 @@ def main() -> int:
     import tempfile
 
     with tempfile.TemporaryDirectory(dir=os.environ.get("RUNNER_TEMP")) as work:
-        return run(download(work))
+        return run(download(work, os.environ.get("AOS_ACTION_REF", "")))
 
 
 if __name__ == "__main__":
