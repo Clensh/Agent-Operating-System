@@ -1,8 +1,11 @@
-use super::equivalent;
+use super::{Layout, equivalent};
 use std::time::{Duration, Instant};
 
 fn prove(padded: &[u8], compact: &[u8]) -> bool {
-    equivalent::<false>(padded, compact, Instant::now() + Duration::from_secs(5))
+    matches!(
+        equivalent::<false>(padded, compact, Instant::now() + Duration::from_secs(5)),
+        Layout::Equal
+    )
 }
 
 #[test]
@@ -102,10 +105,9 @@ fn long_input_checks_deadline_before_accepting() {
     }
     let repeated = format!("[{}0]", " 0, 1, 2 ,".repeat(16384));
     let compact = format!("[{}0]", "0,1,2,".repeat(16384));
-    assert!(!equivalent::<false>(
-        repeated.as_bytes(),
-        compact.as_bytes(),
-        Instant::now()
+    assert!(matches!(
+        equivalent::<false>(repeated.as_bytes(), compact.as_bytes(), Instant::now()),
+        Layout::Unknown
     ));
 }
 
@@ -141,9 +143,66 @@ fn dense_layout_is_selected_while_long_untouched_values_keep_the_normal_matcher(
     let deadline = Instant::now() + Duration::from_secs(5);
     let plain = format!("[{}0]", "10,20,30,".repeat(420));
     let padded = plain.replace(',', ", \n");
-    assert!(super::same(plain.as_bytes(), padded.as_bytes(), deadline));
-    assert!(super::same(padded.as_bytes(), plain.as_bytes(), deadline));
+    assert!(matches!(
+        super::compare(plain.as_bytes(), padded.as_bytes(), deadline),
+        Layout::Equal
+    ));
+    assert!(matches!(
+        super::compare(padded.as_bytes(), plain.as_bytes(), deadline),
+        Layout::Equal
+    ));
     let text = format!("[\"{}\"]", "x".repeat(8192));
     let one_edit = text.replace('[', &format!("[{}", " ".repeat(512)));
-    assert!(!super::same(text.as_bytes(), one_edit.as_bytes(), deadline));
+    assert!(matches!(
+        super::compare(text.as_bytes(), one_edit.as_bytes(), deadline),
+        Layout::Unknown
+    ));
+}
+
+#[test]
+fn locate_verified_children_in_the_actual_document() {
+    if !super::vector::available() {
+        return;
+    }
+    let deadline = Instant::now() + Duration::from_secs(8);
+    let mut raw = String::new();
+    let mut ends = Vec::new();
+    // Exercise every possible position of a separator, including a block
+    // of only whitespace, a quoted delimiter and an odd escape carry.
+    for i in 0..192 {
+        raw.push_str(&format!(
+            r#""a \",b [{}] {}""#,
+            i,
+            "\\".repeat(2 * (i % 33))
+        ));
+        ends.push(raw.len());
+        raw.push(',');
+        raw.push_str(&" ".repeat(i % 89));
+    }
+    raw.push('0');
+    let body = format!("[{raw}]");
+    let mut consumed = 1;
+    let mut pos = 0;
+    for (i, &end) in ends.iter().enumerate() {
+        let start = pos;
+        let space = if i == 0 { 0 } else { (i - 1) % 89 };
+        consumed += end - start - space;
+        assert_eq!(
+            super::position::locate(body.as_bytes(), 1, 1, consumed, deadline),
+            Some(1 + end)
+        );
+        assert_eq!(
+            super::position::locate(body.as_bytes(), 2, 1, consumed, deadline),
+            None
+        );
+        pos = end;
+    }
+    assert_eq!(
+        super::position::locate(body.as_bytes(), 1, 1, usize::MAX, deadline),
+        None
+    );
+    assert_eq!(
+        super::position::locate(body.as_bytes(), 1, 1, consumed, Instant::now()),
+        None
+    );
 }

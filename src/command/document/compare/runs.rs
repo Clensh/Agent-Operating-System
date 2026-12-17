@@ -14,6 +14,31 @@ impl Plan {
         let mut next = id + 1;
         let mut from = item.begin as usize + 1;
         let end = item.end as usize;
+        #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
+        if pass.verified != 0 {
+            // Mapping both offsets needs a second scan of the layout.
+            const RESUME_MIN: usize = 2 * PREFIX_MIN;
+            let root = self.items[pass.root].begin as usize;
+            let cut = root + pass.verified;
+            if cut >= from + RESUME_MIN {
+                let (after, covered) = self.covered_end(id, next, item, cut);
+                // At most one extra scan per comparison. Leave the comma
+                // or closing bracket for the normal delimiter checks.
+                if covered >= from + RESUME_MIN {
+                    pass.verified = 0;
+                    if let Some(pos) = super::layout::position::locate(
+                        check.doc,
+                        check.pos,
+                        from - root,
+                        covered - root,
+                        pass.deadline,
+                    ) {
+                        check.pos = pos;
+                        return Some(after);
+                    }
+                }
+            }
+        }
         while next < item.next as usize && end - from >= PREFIX_MIN {
             // The first pass typically reuses the mismatch found while
             // comparing the parent. Later runs may have different offsets.

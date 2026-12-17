@@ -123,3 +123,43 @@ fn formatted_sequence_checks_reordered_fields_and_reports_actual_offsets() {
     let end = pretty.len();
     assert_eq!(check(&(pretty + " true")), Err(end + 1));
 }
+
+#[test]
+fn late_layout_changes_keep_array_boundaries_and_exact_offsets() {
+    // This array belongs to the second reference. It starts at a different
+    // raw offset in each document, including the enclosing sequence.
+    let row = r#"{"note":"tabs,\tand \"quotes\"","values":[-12.40,90,true]},"#;
+    let prefix = format!(r#"{{"rows":[{}"#, row.repeat(256));
+    let tail = r#"{"n":-12.40,"x":null}],"end":2}"#;
+    let plan = load(&format!(r#"[0,{prefix}{tail}]"#));
+    let root = plan.sequence(2).unwrap().nth(1).unwrap() as usize;
+    let run = |s: &str| plan.compare_at(root, s.as_bytes(), super::limit());
+    let prefix = format!(
+        "\n\t{}",
+        prefix.replace("\":", "\"  : ").replace("},", "},\r\n ")
+    );
+    let doc = format!("{prefix}{tail}");
+    let changed = doc.rfind("-12.40").unwrap();
+    assert_eq!(run(&doc), Ok(()));
+    assert_eq!(
+        run(&format!(r#"{prefix}{{"x": null, "n":-12.40}}],"end":2}}"#)),
+        Ok(())
+    );
+    for invalid in ["-12.4", "- 12.40", "null", "1e+", "0 0"] {
+        let wrong = format!("{}{}{}", &doc[..changed], invalid, &doc[changed + 6..]);
+        assert_eq!(run(&wrong), Err(changed));
+    }
+    for bad in ["12", "0.1", "true", "null", "1 ,", ",,", "\\", "\0", ""] {
+        let comma = prefix.rfind(',').unwrap();
+        let actual = format!("{}{bad}{tail}", &prefix[..comma]);
+        assert_eq!(
+            run(&actual),
+            Err(comma + usize::from(bad == ",,")),
+            "{bad:?}"
+        );
+    }
+    assert_eq!(
+        run(&format!(r#"{prefix}{{"n":-12.40,"n":null}}],"end":2}}"#)),
+        Err(prefix.len() + 12)
+    );
+}

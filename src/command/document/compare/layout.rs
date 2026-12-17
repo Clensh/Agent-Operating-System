@@ -13,18 +13,37 @@ mod vector;
 mod vector;
 use std::time::Instant;
 
-// Probe substantial size differences. Equal-sized and tiny inputs
-// already have inexpensive direct comparisons.
-pub(super) fn same(a: &[u8], b: &[u8], deadline: Instant) -> bool {
-    let (padded, compact) = if a.len() > b.len() { (a, b) } else { (b, a) };
-    compact.len() >= 2048
-        && padded.len() - compact.len() >= compact.len() / 32
-        && equivalent::<true>(padded, compact, deadline)
+pub(super) mod position;
+
+pub(super) enum Layout {
+    Equal,
+    // These leading bytes of a compact reference matched complete
+    // input blocks, excluding only verified formatting.
+    Prefix(usize),
+    Unknown,
 }
 
-fn equivalent<const DENSE: bool>(padded: &[u8], compact: &[u8], deadline: Instant) -> bool {
+// Probe substantial size differences. Equal-sized and tiny inputs
+// already have inexpensive direct comparisons.
+pub(super) fn compare(reference: &[u8], actual: &[u8], deadline: Instant) -> Layout {
+    let reverse = reference.len() > actual.len();
+    let (padded, compact) = if reverse {
+        (reference, actual)
+    } else {
+        (actual, reference)
+    };
+    if compact.len() < 2048 || padded.len() - compact.len() < compact.len() / 32 {
+        return Layout::Unknown;
+    }
+    match equivalent::<true>(padded, compact, deadline) {
+        Layout::Prefix(_) if reverse => Layout::Unknown,
+        result => result,
+    }
+}
+
+fn equivalent<const DENSE: bool>(padded: &[u8], compact: &[u8], deadline: Instant) -> Layout {
     if !vector::available() {
-        return false;
+        return Layout::Unknown;
     }
     // SAFETY: Runtime detection checked all target features used below.
     unsafe { blocks::<DENSE>(padded, compact, deadline) }
@@ -183,7 +202,7 @@ impl Window<'_> {
     target_feature(enable = "avx2,popcnt,pclmulqdq")
 )]
 #[cfg_attr(target_arch = "aarch64", target_feature(enable = "neon"))]
-unsafe fn blocks<const DENSE: bool>(padded: &[u8], data: &[u8], deadline: Instant) -> bool {
+unsafe fn blocks<const DENSE: bool>(padded: &[u8], data: &[u8], deadline: Instant) -> Layout {
     let mut large = Stream::new(padded);
     let mut small = Window {
         source: Stream::new(data),
@@ -201,11 +220,11 @@ unsafe fn blocks<const DENSE: bool>(padded: &[u8], data: &[u8], deadline: Instan
 
     while !large.data.is_empty() {
         if i % 1024 == 0 && Instant::now() >= deadline {
-            return false;
+            return Layout::Unknown;
         }
         i += 1;
         let Some((block, skip)) = large.block() else {
-            return false;
+            return Layout::Unknown;
         };
         // Sparse edits and unmodified array rows favor slice comparisons.
         // Count distinct runs of whitespace in the first 256 bytes.
@@ -213,14 +232,14 @@ unsafe fn blocks<const DENSE: bool>(padded: &[u8], data: &[u8], deadline: Instan
             runs += (skip & !((skip << 1) | prior)).count_ones();
             prior = skip >> 63;
             if i == 4 && runs < 10 {
-                return false;
+                return Layout::Unknown;
             }
         }
         let count = skip.count_zeros() as usize;
         if both && compact.len() < count {
             let left = compact.len();
             let Some(more) = small.refill(left, deadline) else {
-                return false;
+                return Layout::Unknown;
             };
             compact = more;
         }
@@ -228,15 +247,25 @@ unsafe fn blocks<const DENSE: bool>(padded: &[u8], data: &[u8], deadline: Instan
             full
         } else {
             if count > compact.len() {
-                return false;
+                return Layout::Unknown;
             }
             tail[..compact.len()].copy_from_slice(compact);
             &tail
         };
         if !vector::equal(block, source, skip) {
-            return false;
+            // The mismatch block is excluded. In two-sided mode the
+            // packed window has lost its original byte positions.
+            return if both {
+                Layout::Unknown
+            } else {
+                Layout::Prefix(data.len() - compact.len())
+            };
         }
         compact = &compact[count..];
     }
-    compact.is_empty() && large.state.string == 0 && (!both || small.finished())
+    if compact.is_empty() && large.state.string == 0 && (!both || small.finished()) {
+        Layout::Equal
+    } else {
+        Layout::Unknown
+    }
 }

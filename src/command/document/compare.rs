@@ -21,6 +21,8 @@ struct Prefix {
 }
 
 struct Pass {
+    #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
+    verified: usize,
     prefix: Option<Prefix>,
     root: usize,
     used: Vec<u64>,
@@ -84,14 +86,18 @@ impl Plan {
             return Ok(());
         }
         #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
-        if layout::same(original, actual, deadline) {
-            return Ok(());
-        }
+        let verified = match layout::compare(original, actual, deadline) {
+            layout::Layout::Equal => return Ok(()),
+            layout::Layout::Prefix(len) => len,
+            layout::Layout::Unknown => 0,
+        };
         let mut check = Cursor {
             doc: actual,
             pos: 0,
         };
         let mut pass = Pass {
+            #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
+            verified,
             prefix: None,
             // The whole subtree occupies a contiguous range in preorder.
             // Charge just one bit per value in this particular comparison.
