@@ -86,6 +86,18 @@ class Progress(unittest.TestCase):
         self.assertNotIn("workers", lines[2])
 
 
+    def test_worker_range_keeps_both_limits_and_ignores_invalid_lows(self):
+        show = ci.__globals__["report_steps"]
+        stream = io.StringIO()
+        with contextlib.redirect_stdout(stream):
+            for low in (1, 0, True, 4, 5, "invalid"):
+                show([dict(id="check", state="running", min_workers=low, workers=4)], {})
+        self.assertEqual(stream.getvalue().splitlines(), [
+            "running  check · 1–4 workers",
+            *(["running  check · 4 workers"] * 5),
+        ])
+
+
 class Client(unittest.TestCase):
     def submit(self, replies, error=None, job_status=200):
         http = Tunnel(replies, job_status)

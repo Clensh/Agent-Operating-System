@@ -1,7 +1,29 @@
 import { $, bytes, icon, escape as esc, update } from './ui.js';
 
-function workerCount(n) {
-  return Number.isInteger(n) && n>0 ? `${n} worker${n===1?'':'s'}` : '';
+function workerCount(n, minimum) {
+  if (!Number.isInteger(n) || n<1) return '';
+  const range = Number.isInteger(minimum) && minimum>0 && minimum<n;
+  return (range ? minimum+'–' : '')+n+(n===1?' worker':' workers');
+}
+
+function phaseCounts(pool) {
+  if (!pool?.phase_workers || !Array.isArray(pool.env)) return '';
+  const memory = new Set(pool.memory_limited_phases);
+  const tasks = new Set(pool.task_limited_phases);
+  const parts = [];
+  for (const phase of pool.env) {
+    const key = phase?.name;
+    const n = pool.phase_workers[key];
+    if (!key || !Number.isInteger(n) || n<1) return '';
+    const words = key.replace(/_WORKERS$/, '').toLowerCase().replaceAll('_',' ');
+    const name = words.charAt(0).toUpperCase()+words.slice(1);
+    const limits = [];
+    if (memory.has(key)) limits.push('memory');
+    if (tasks.has(key)) limits.push('task');
+    const hint = limits.length ? ' ('+limits.join(' and ')+' budget)' : '';
+    parts.push(name+' '+n+hint);
+  }
+  return parts.join(' · ');
 }
 
 export function preview(form, call) {
@@ -14,9 +36,11 @@ export function preview(form, call) {
     try {
       const plan = await call('ci_plan',{});
       if (!body.isConnected || !block.open) return;
-      const pools = new Set(plan.steps.filter(s=>s.worker_pool).map(s=>s.id));
+      const pools = new Map(plan.steps.filter(s=>s.worker_pool).map(s=>[s.id,s.worker_pool]));
       const label = id => {
         const threads = plan.thread_plan?.[id];
+        const phases = phaseCounts(pools.get(id));
+        if (phases) return `${esc(id)} <small>${esc(phases)}</small>`;
         const count = pools.has(id) ? workerCount(threads) :
           (threads>1 ? `${Number(threads)} threads` : '');
         return count ? `${esc(id)} (${count})` : esc(id);
@@ -107,7 +131,7 @@ export function showSteps(node, steps, elapsed) {
     const hint=step.blocked_by ? `Needs ${step.blocked_by}` : groupSummary(step,elapsed) || [
       step.test_detail || (Number.isInteger(step.reported_tests) && `${step.reported_tests} tests`),
       Number.isInteger(step.overlap_cpu_percent) && `Started at ${step.overlap_cpu_percent}% CPU use`,
-      workerCount(step.workers) || (step.threads>1 && `${step.threads} threads`),
+      workerCount(step.workers,step.min_workers) || (step.threads>1 && `${step.threads} threads`),
       step.scratch==='tmpfs' && 'RAM scratch'
     ].filter(Boolean).join(' · ');
     return `<li>

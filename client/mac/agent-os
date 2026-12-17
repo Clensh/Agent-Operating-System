@@ -166,7 +166,9 @@ def report_steps(steps, previous):
         workers = step.get("workers")
         count = ""
         if type(workers) is int and 1 <= workers <= 64:
-            count = f" · {workers} worker{'s' if workers != 1 else ''}"
+            low = step.get("min_workers")
+            width = f"{low}–{workers}" if type(low) is int and 1 <= low < workers else workers
+            count = f" · {width} worker{'s' if workers != 1 else ''}"
         # A first snapshot can already contain a failed group.
         if state == "running" and previous.get(name) != state:
             print(f"{state:<8} {name}{count}", flush=True)

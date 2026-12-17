@@ -10,6 +10,7 @@
 .ci-waves li { grid-template-columns:66px minmax(0,1fr) }
 .ci-steps li { grid-template-columns:18px minmax(0,1fr) 68px minmax(80px,auto) }
 .ci-waves b, .ci-steps b { color:var(--ink); font-weight:560; overflow-wrap:anywhere }
+.ci-waves b small { display:block; font-size:13px; font-weight:450; color:var(--muted); font-variant-numeric:tabular-nums }
 .ci-steps b { font-size:15px }
 .ci-icon { display:flex }
 .ci-icon .icon { width:17px; height:17px }
