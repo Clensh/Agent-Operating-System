@@ -1,4 +1,6 @@
 mod advance;
+mod collect;
+mod sparse;
 use super::{Index, MAX_LENGTH, Summary};
 use crate::command::compare::Comparison;
 use advance::Advance;
@@ -48,7 +50,7 @@ impl Index {
         data: &[u8],
         deadline: Instant,
     ) -> io::Result<Option<usize>> {
-        if self.text == data {
+        if self.same_records(data, deadline)? {
             return Ok(None);
         }
         if self.counts.is_empty() {
@@ -146,35 +148,70 @@ where
         Some(at)
     }
 
-    fn consume(&mut self, block: &[u8], partial: &mut Vec<u8>) -> bool {
-        let mut begin = 0;
-        let runs = Self::DISTINCT || self.index.grouped;
-        let mut misses = 0;
-        if partial.is_empty() && runs {
-            begin = self.advance(block);
+    // Two consecutive descending IDs predict a reverse traversal. Only
+    // distinct references have exactly one whole record between offsets.
+    fn descending(&mut self, data: &[u8]) -> usize {
+        let keys = &self.index.unique;
+        let mut used = 0;
+        while let Some(id) = self.next.checked_sub(2) {
+            let from = keys[id] as usize;
+            let to = keys[id + 1] as usize;
+            let width = to - from;
+            let Some(actual) = data.get(used..used + width) else {
+                break;
+            };
+            if !super::same_key(&self.index.text[from..to], actual) || !self.charge(id, width - 1) {
+                break;
+            }
+            used += width;
         }
-        while let Some(delta) = memchr::memchr(self.index.separator.byte(), &block[begin..]) {
-            let end = begin + delta;
-            let piece = &block[begin..end];
+        used
+    }
+
+    fn consume(&mut self, block: &[u8], partial: &mut Vec<u8>) -> bool {
+        let delimiter = self.index.separator.byte();
+        let mut begin = 0;
+        // Finish a record split by the previous read first. Once aligned,
+        // both buffered and streamed inputs can take the same bulk paths.
+        if !partial.is_empty() {
+            let end = memchr::memchr(delimiter, block);
+            let piece = &block[..end.unwrap_or(block.len())];
             if piece.len() + partial.len() > MAX_LENGTH {
                 return false;
             }
-            let whole = if partial.is_empty() {
-                piece
-            } else {
-                partial.extend_from_slice(piece);
-                partial.as_slice()
+            partial.extend_from_slice(piece);
+            let Some(end) = end else {
+                return true;
             };
-            let predicted = self.next;
-            if !self.take(whole) {
+            if !self.take(partial) {
                 return false;
             }
             partial.clear();
+            begin = end + 1;
+        }
+        let runs = Self::DISTINCT || self.index.grouped;
+        if runs {
+            begin += self.advance(&block[begin..]);
+        } else if let Some(n) = self.repeat_prefix(&block[begin..]) {
+            begin += n;
+        } else {
+            return false;
+        }
+        let mut misses = 0;
+        while let Some(delta) = memchr::memchr(delimiter, &block[begin..]) {
+            let end = begin + delta;
+            let predicted = self.next;
+            if delta > MAX_LENGTH || !self.take(&block[begin..end]) {
+                return false;
+            }
             begin = end + 1;
             // A confirmed prediction suggests a run. Arbitrary permutations
             // should not pay for another random offset lookup per record.
             if runs && (self.next == predicted + 1 || (!Self::DISTINCT && self.next == predicted)) {
                 begin += self.advance(&block[begin..]);
+                misses = 0;
+            } else if Self::DISTINCT && self.next + 1 == predicted {
+                begin += self.descending(&block[begin..]);
                 misses = 0;
             } else if self.index.unique.len() >= 192 {
                 // Keep small, hot tables on the scalar path. Wait for
@@ -189,7 +226,7 @@ where
             }
         }
         let rest = &block[begin..];
-        if rest.len() + partial.len() > MAX_LENGTH {
+        if rest.len() > MAX_LENGTH {
             return false;
         }
         partial.extend_from_slice(rest);

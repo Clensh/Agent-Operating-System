@@ -173,3 +173,161 @@ async fn repeated_values_use_a_small_index_and_charge_only_the_copies_left() {
         }
     }
 }
+
+#[test]
+fn overdraw_in_a_run_reports_the_first_unavailable_copy() {
+    let gold = (0..257)
+        .map(|id| format!("k-{id:03}\n"))
+        .collect::<Vec<_>>();
+    let data = gold.concat().repeat(53);
+    let deadline = Instant::now() + Duration::from_secs(8);
+    let index = Index::build(data.into_bytes(), Separator::Lf, deadline).unwrap();
+    let groups = gold
+        .into_iter()
+        .rev()
+        .map(|s| s.repeat(53))
+        .collect::<Vec<_>>();
+    let sorted = groups.concat();
+    assert_eq!(
+        index.check_bytes(sorted.as_bytes(), deadline).unwrap(),
+        None
+    );
+    for id in [0, 14, 140, 255] {
+        let at = (id + 1) * 53 * 6;
+        let mut bad = sorted.as_bytes().to_vec();
+        bad.copy_within(at - 6..at, at);
+        let mut stream = index.counted().unwrap();
+        assert_eq!(stream.repeat_prefix(&bad), None);
+        assert_eq!(stream.bytes as usize, at);
+        assert_eq!(stream.matched, at / 6);
+        for cut in [
+            0,
+            1,
+            7,
+            30,
+            31,
+            32,
+            at - 2,
+            at,
+            at + 1,
+            at + 6,
+            at + 7,
+            at + 9,
+        ] {
+            let mut cursor = index.counted().unwrap();
+            let mut partial = Vec::new();
+            assert!(
+                !cursor.consume(&bad[..cut], &mut partial)
+                    || !cursor.consume(&bad[cut..], &mut partial)
+            );
+            assert_eq!(cursor.bytes as usize, at);
+        }
+    }
+}
+
+#[test]
+fn a_short_burst_cannot_disable_the_random_record_path_for_an_entire_block() {
+    let gold = (0..640)
+        .map(|i| format!("v-{i:03}\n"))
+        .collect::<String>()
+        .repeat(16)
+        .into_bytes();
+    let end = Instant::now() + Duration::from_secs(8);
+    let mut mixed = b"v-000\n".repeat(4);
+    mixed.extend_from_slice(&gold[6..]);
+    let index = Index::build(gold, Separator::Lf, end).unwrap();
+    let mut cursor = index.counted().unwrap();
+    let consumed = cursor.repeat_prefix(&mixed).unwrap();
+    assert!((24..=6 * 16).contains(&consumed));
+    assert_eq!(cursor.matched * 6, consumed);
+    assert_eq!(
+        index.check_bytes(&mixed, end).unwrap(),
+        Some((13 * 640 + 3) * 6)
+    );
+}
+
+#[tokio::test]
+async fn split_records_preserve_exact_offsets_on_truncation_or_corruption() {
+    let gold = b"one\ntw0\none\nabc\n".repeat(9_000);
+    let mut altered = gold.clone();
+    altered[..8].copy_from_slice(b"tw0\none\n");
+    let end = Instant::now() + Duration::from_secs(8);
+    let index = Index::build(gold, Separator::Lf, end).unwrap();
+    // Swapping the suffixes of two rows across a cut is not a valid permutation.
+    let split = b"one\nbc\nabc\none\n".repeat(2200);
+    let partial = Index::build(split.clone(), Separator::Lf, end).unwrap();
+    let mut swapped_tails = split;
+    swapped_tails[..7].copy_from_slice(b"obc\nne\n");
+    let (a, b) = swapped_tails.split_at(1);
+    assert_eq!(
+        partial.check(a.chain(b)).await.unwrap().first_difference,
+        Some(1)
+    );
+    for at in [
+        0,
+        1,
+        2,
+        3,
+        7,
+        9,
+        10,
+        15,
+        16,
+        4095,
+        65534,
+        131071,
+        131072,
+        131073,
+        altered.len() - 1,
+    ] {
+        let (a, b) = altered.split_at(at);
+        let same = index.check(a.chain(b)).await.unwrap();
+        assert_eq!(same.first_difference, None);
+        let short = index.check(a).await.unwrap();
+        assert_eq!(short.first_difference, Some(1 + (at / 4 * 4) as u64));
+        assert_eq!(short.records.unwrap().matched, at / 4);
+        let mut bad = altered.clone();
+        bad[at] ^= 0x40;
+        let (a, b) = bad.split_at(at);
+        let result = index.check(a.chain(b)).await.unwrap();
+        assert_eq!(result.actual_bytes as usize, bad.len());
+        assert_eq!(result.first_difference, Some(1 + (at / 4 * 4) as u64));
+        assert_eq!(result.records.unwrap().matched, at / 4);
+    }
+    let extra = index
+        .check(altered.as_slice().chain(b"one\n".as_slice()))
+        .await
+        .unwrap();
+    assert_eq!(extra.first_difference, Some(1 + altered.len() as u64));
+}
+
+#[tokio::test]
+async fn reverse_traversal_stops_before_a_spent_or_incomplete_key() {
+    let source = (0..410)
+        .map(|i| format!("{}-row-{i}\n", "x".repeat(i % 82)))
+        .collect::<Vec<_>>();
+    let end = Instant::now() + Duration::from_secs(8);
+    let gold = source.concat().into_bytes();
+    let index = Index::build(gold, Separator::Lf, end).unwrap();
+    let mut reversed = source.iter().rev().map(String::as_str).collect::<Vec<_>>();
+    let good = reversed.concat().into_bytes();
+    assert_eq!(index.check_bytes(&good, end).unwrap(), None);
+    let at = reversed[..109].iter().map(|s| s.len()).sum::<usize>();
+    reversed[109] = reversed[19];
+    let bad = reversed.concat().into_bytes();
+    for cut in [1, 11, 101, at - 1, at, at + 1, good.len() - 1] {
+        let (a, b) = good.split_at(cut);
+        assert!(
+            index
+                .check(a.chain(b))
+                .await
+                .unwrap()
+                .first_difference
+                .is_none()
+        );
+        let (a, b) = bad.split_at(cut.min(bad.len()));
+        let result = index.check(a.chain(b)).await.unwrap();
+        assert_eq!(result.first_difference, Some(at as u64 + 1));
+        assert_eq!(result.records.unwrap().matched, 109);
+    }
+}

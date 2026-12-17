@@ -4,7 +4,11 @@ mod stream;
 use anyhow::{Result, ensure};
 use memchr::memchr_iter;
 use serde::Serialize;
-use std::{fs::File, hash::BuildHasher, time::Instant};
+use std::{
+    fs::File,
+    hash::{BuildHasher, Hasher},
+    time::Instant,
+};
 
 const MAX_COUNT: usize = 1 << 20;
 // Id 0 is vacant. The high 11 bits store a hash tag, saving a random
@@ -54,6 +58,44 @@ pub(crate) struct Index {
     total: usize,
     // A repeated key outside its first span requires individual lookups.
     grouped: bool,
+}
+
+// Static Linux executables cannot assume that libc dispatches memcmp
+// to a vector implementation. Small paths fit in two overlapping loads.
+#[inline]
+fn same_key(left: &[u8], right: &[u8]) -> bool {
+    debug_assert_eq!(left.len(), right.len());
+    #[inline]
+    fn edges<const N: usize>(a: &[u8], b: &[u8]) -> bool {
+        a.first_chunk::<N>() == b.first_chunk::<N>() && a.last_chunk::<N>() == b.last_chunk::<N>()
+    }
+    if cfg!(any(test, target_env = "musl")) {
+        match left.len() {
+            4..8 => return edges::<4>(left, right),
+            8..16 => return edges::<8>(left, right),
+            16..32 => return edges::<16>(left, right),
+            32.. => return super::bytes::difference(left, right).is_none(),
+            _ => {}
+        }
+    }
+    left == right
+}
+
+#[test]
+fn short_keys_and_vector_tails_compare_every_byte() {
+    for width in 0..=96 {
+        let key = (0..width as u8).collect::<Vec<_>>();
+        let mut candidate = key.clone();
+        assert!(same_key(&key, &candidate));
+        for offset in 0..width {
+            candidate[offset] ^= 0x80;
+            assert!(
+                !same_key(&key, &candidate),
+                "width {width}, offset {offset}"
+            );
+            candidate[offset] ^= 0x80;
+        }
+    }
 }
 
 fn reserved<T>(count: usize) -> Result<Vec<T>> {
@@ -192,7 +234,8 @@ impl Index {
         // this slice would itself be a mismatch.
         let start = start as usize;
         let end = start + piece.len();
-        self.text.get(end) == Some(&self.separator.byte()) && &self.text[start..end] == piece
+        self.text.get(end) == Some(&self.separator.byte())
+            && same_key(&self.text[start..end], piece)
     }
     #[inline]
     fn find(&self, piece: &[u8]) -> Slot {
@@ -200,7 +243,11 @@ impl Index {
     }
     #[inline]
     fn lookup(&self, piece: &[u8]) -> Probe {
-        let hash = self.hash.hash_one(piece);
+        // One complete byte string, never a concatenation. Foldhash already
+        // mixes the byte count in write. Avoid hashing the length twice.
+        let mut state = self.hash.build_hasher();
+        state.write(piece);
+        let hash = state.finish();
         let tag = (hash >> 32) as u32 & !ID_MASK;
         let slot = hash as usize & (self.buckets.len() - 1);
         Probe {

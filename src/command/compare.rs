@@ -10,21 +10,25 @@ use tokio::io::{AsyncRead, AsyncReadExt};
 pub(super) enum Receipt {
     Ready(Comparison),
     Document(Arc<document::Plan>, Vec<u8>),
+    Records(Arc<records::Index>, Vec<u8>, u64),
 }
 
 impl Receipt {
     pub(super) async fn finish(self, deadline: Instant) -> io::Result<Option<Comparison>> {
-        match self {
-            Self::Ready(result) => Ok(Some(result)),
-            Self::Document(_, _) if Instant::now() >= deadline => Ok(None),
-            // Join even on expiry so a new case cannot reuse the memory
-            // reservation while this check still owns its output buffer.
-            Self::Document(plan, data) => {
-                tokio::task::spawn_blocking(move || plan.check(&data, deadline))
-                    .await
-                    .map_err(io::Error::other)
-            }
+        if let Self::Ready(result) = self {
+            return Ok(Some(result));
         }
+        if Instant::now() >= deadline {
+            return Ok(None);
+        }
+        // Join even on expiry so another case cannot reuse the reservation.
+        tokio::task::spawn_blocking(move || match self {
+            Self::Document(plan, data) => Ok(plan.check(&data, deadline)),
+            Self::Records(index, data, actual) => index.finish(&data, actual, deadline),
+            Self::Ready(_) => unreachable!(),
+        })
+        .await
+        .map_err(io::Error::other)?
     }
 }
 
@@ -98,10 +102,10 @@ impl Expected {
             }
             Self::Records(index) => {
                 #[cfg(target_os = "linux")]
-                if index.len() >= 4 << 20 {
+                if index.len() >= 512 << 10 {
                     super::pipe::enlarge(&pipe, 256 << 10);
                 }
-                index.check(pipe).await.map(Receipt::Ready)
+                index.collect(pipe).await
             }
             Self::Document(plan) => plan.collect(pipe).await,
             Self::Checks(stream) => stream.check(pipe).await.map(Receipt::Ready),
@@ -122,6 +126,30 @@ fn ready(file: &File, block: &mut [u8], offset: u64) -> bool {
 #[cfg(not(target_os = "linux"))]
 fn ready(_: &File, _: &mut [u8], _: u64) -> bool {
     false
+}
+
+/// Keep at most `limit` bytes. The caller still drains and counts any excess.
+pub(super) async fn bounded(
+    pipe: &mut (impl AsyncRead + Unpin),
+    mut data: Vec<u8>,
+    limit: usize,
+) -> io::Result<Vec<u8>> {
+    let count = limit - data.len();
+    data.try_reserve_exact(count).map_err(io::Error::other)?;
+    let mut take = pipe.take(count as u64);
+    let mut slice = 0;
+    while data.len() < limit {
+        let n = take.read_buf(&mut data).await?;
+        if n == 0 {
+            break;
+        }
+        slice += n;
+        if slice >= 1 << 20 {
+            tokio::task::yield_now().await;
+            slice = 0;
+        }
+    }
+    Ok(data)
 }
 
 /// Count rejected or excess bytes using a nonempty buffer already owned by the reader.

@@ -5,6 +5,9 @@ use super::Cursor;
 pub(super) trait Advance {
     const DISTINCT: bool;
     fn advance(&mut self, data: &[u8]) -> usize;
+    fn repeat_prefix(&mut self, _data: &[u8]) -> Option<usize> {
+        Some(0)
+    }
 }
 
 impl Advance for Cursor<'_, u8> {
@@ -106,5 +109,55 @@ impl Advance for Cursor<'_, u32> {
         self.next = id;
         self.bytes += (at - start) as u64;
         at - start
+    }
+
+    // Interleaved keys in the reference can still be emitted together.
+    // Skip another probe for each equal, delimiter-terminated copy. On
+    // overdraw, charge exactly the available prefix before rejecting.
+    fn repeat_prefix(&mut self, data: &[u8]) -> Option<usize> {
+        use super::super::{MAX_LENGTH, Slot, groups};
+        let index = self.index;
+        let delimiter = index.separator.byte();
+        if data.len() < 4096
+            || index.total < index.unique.len() * 3
+            || !groups(&data[..4096], delimiter, true)
+                .take(16)
+                .any(|(_, _, n)| n >= 4)
+        {
+            return Some(0);
+        }
+        let mut singles = 0;
+        let mut consumed = 0;
+        for (start, end, n) in groups(data, delimiter, true) {
+            // A burst at the beginning must not force a full block of
+            // otherwise scattered records down the run-oriented path.
+            if n == 1 {
+                singles += 1;
+                if singles == 8 {
+                    break;
+                }
+            } else {
+                singles = 0;
+            }
+            let width = end - start;
+            if width > MAX_LENGTH {
+                return None;
+            }
+            let Slot::Match(slot) = index.find(&data[start..end]) else {
+                return None;
+            };
+            let left = &mut self.counts[slot];
+            let take = (*left).min(n);
+            *left -= take;
+            let bytes = take as usize * (width + 1);
+            self.matched += take as usize;
+            self.bytes += bytes as u64;
+            if take != n {
+                return None;
+            }
+            self.next = slot + usize::from(*left == 0);
+            consumed = start + bytes;
+        }
+        Some(consumed)
     }
 }

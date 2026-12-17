@@ -2,7 +2,7 @@
 //! pipe draining. A closed pipe has no reason to consume the post-exit grace
 //! period while a small CPU allocation is checking a large document.
 use super::Plan;
-use crate::command::compare::{Comparison, Receipt, drain};
+use crate::command::compare::{Comparison, Receipt, bounded, drain};
 use std::{io, sync::Arc, time::Instant};
 use tokio::io::AsyncReadExt;
 
@@ -15,22 +15,7 @@ impl Plan {
         if self.text.len() > 64 << 10 {
             crate::command::pipe::enlarge(&pipe, self.text.len().min(512 << 10));
         }
-        let mut data = Vec::new();
-        data.try_reserve_exact(self.limit)
-            .map_err(io::Error::other)?;
-        let mut take = (&mut pipe).take(self.limit as u64);
-        let mut slice = 0;
-        while data.len() < self.limit {
-            let n = take.read_buf(&mut data).await?;
-            if n == 0 {
-                break;
-            }
-            slice += n;
-            if slice >= 1 << 20 {
-                tokio::task::yield_now().await;
-                slice = 0;
-            }
-        }
+        let mut data = bounded(&mut pipe, Vec::new(), self.limit).await?;
         if data.len() == self.limit && pipe.read(&mut [0]).await? != 0 {
             // The producer has exceeded the limit. Reuse its rejected bytes
             // to drain the pipe so its exit status and cleanup still count.
